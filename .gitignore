@@ -1,0 +1,42 @@
+# OS / editor noise
+*.DS_Store
+Thumbs.db
+
+# Secrets & per-installation config (NEVER commit — credentials leak risk)
+config/database.php
+config/app_key.php
+config/installed.lock
+config/local_dev_password.txt
+.bootstrap_credentials.json
+.env
+
+# Runtime database files & state
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Per-installation runtime directories
+uploads/**
+!uploads/.htaccess
+!uploads/.gitkeep
+backups/**
+!backups/.htaccess
+!backups/.gitkeep
+logs/
+whatsapp-bridge/*.log
+whatsapp-bridge/sessions/
+whatsapp-bridge/node_modules/
+
+# Keep the .gitkeep / deny-htaccess placeholders so directories still ship
+!**/.gitkeep
+!**/uploads/.htaccess
+!**/backups/.htaccess
+
+# Local seed dumps / credential artefacts (never ship)
+db.json
+.bootstrap_credentials.json
+
+# Build / deployment artifacts
+*.zip
+oxyfit_manager.sqlite*
+kai_manager.sqlite*
