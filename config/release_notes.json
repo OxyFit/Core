@@ -1,15 +1,15 @@
 {
   "version": "2.1.0",
-  "title": "OxyFit 2.1 — Historical pricing restored, branch calculator, streamlined Public site and unified Docs/Legal design",
+  "title": "OxyFit 2.1 — Historical pricing restored, branch calculator, restored Public navigation and unified Docs/Legal design",
   "releasedAt": "2026-12-27T12:00:00Z",
   "updates": [
     "Public subscription pricing restored from verified historical presentation: Monthly Rs 1,799, 3 months Rs 5,099, 6 months Rs 9,699 and Yearly Rs 17,990 with all product features included in every billing cycle",
     "Backend-validated branch pricing calculator supports billing frequency, branch count, configurable branch packages, 3-branch 10% discount tier, tax breakdown and Enterprise enquiries",
     "Authorised platform pricing managers (root, tenant administrators and configured pricing managers) can maintain subscription pricing, branch packages and pricing managers with version history and audit logging",
     "Subscription snapshots record the pricing version and remain unchanged when pricing configuration changes later",
-    "Public website streamlined to Home, Pricing, About, Contact and Bug Tracker with header navigation limited to Contact, About and Bug Tracker and obsolete public pages removed",
+    "Public website header navigation restored: Product and Services mega menus, Pricing, direct About/FAQ/Contact/Bug Tracker links and Live Demo CTA with no Company menu or grouping; Product, Features, Services, Demo and FAQ pages restored and /solutions redirected to /services",
     "Public, Docs and Legal share the Plus Jakarta Sans design system, max 10px corner radius, Public-style header/footer, enlarged footer logo, Documentation link, CONZEX copyright wording and CIN",
     "Docs and Legal headers/footers rebuilt to match Public; Legal policy links moved out of the main header into the footer legal section and duplicate ownership blocks removed",
-    "Shared ecosystem release identifier 2026.12.27 and per-project compatibility matrix documented in Docs alongside internal release metadata and changelogs"
+    "Shared ecosystem release identifier 2026.12.27 and per-project compatibility matrix documented in Docs alongside internal release metadata and changelogs; Core, Public, Docs and Legal site software versions aligned at 2.1.0 while the legal policy set remains independent at 1.0"
   ]
 }

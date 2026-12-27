@@ -58,7 +58,7 @@ OxyFit resolves the active organisation from the validated request hostname, nev
 
 | Host pattern | Purpose | Behaviour |
 | --- | --- | --- |
-| `www.oxyfit.org` | Public website | Marketing, product, solutions, company, FAQ, contact, demo booking and public Bug Tracker |
+| `www.oxyfit.org` | Public website | Home, Product overview, Features, Services, Pricing (with branch calculator), About, FAQ, Contact, Demo booking and public Bug Tracker; Product/Services mega navigation and no Company grouping |
 | `oxyfit.org` | Bare public domain | `301` redirect to `https://www.oxyfit.org/` |
 | `docs.oxyfit.org` | Documentation | Docs only; app/API/public paths return `421` |
 | `legal.oxyfit.org` | Legal policies | Standalone OxyFit legal site only; app/API/public paths return `421` |
@@ -254,7 +254,7 @@ The documentation portal is self-contained in `public/docs/` and has 31 sections
 
 ## Public website and contact details
 
-- Public pages live in `public/` and resolve without extensions: `/public/` locally and `/` on `www.oxyfit.org`. Canonical addresses are `https://www.oxyfit.org/` plus `/about`, `/product`, `/features`, `/solutions`, `/company`, `/contact`, `/support`, `/faq`, `/demo`, `/bugs`, `/privacy`, `/terms`, `/cookie` and `/login`. Documentation links point to `https://docs.oxyfit.org/`, and customer login points to `https://oxyfit.app/` (both from central config).
+- Public pages live in `public/` and resolve without extensions: `/public/` locally and `/` on `www.oxyfit.org`. Canonical addresses are `https://www.oxyfit.org/` plus `/product`, `/features`, `/services`, `/pricing`, `/about`, `/faq`, `/contact`, `/demo`, `/bugs` and `/login`; legacy `/solutions` permanently redirects to `/services`. Duplicate legal pages (`/privacy`, `/terms`, `/cookie`) and unused `/company`, `/support` routes are not served; legal links point to `https://legal.oxyfit.org/terms|/privacy|/cookies`. Documentation links point to `https://docs.oxyfit.org/`, and customer login points to `https://oxyfit.app/` (both from central config).
 - Public pricing lives at `/pricing` and is driven by platform-controlled pricing configuration. One branch is included in the base subscription; additional branches are mandatory paid add-ons. The quote endpoint recomputes totals server-side, and checkout remains disabled until the platform owner configures rates and enables checkout. Unconfigured pricing shows a contact-for-quote state instead of invented rates. Tenant membership fees and receipt tax settings are separate.
 - **Book a Demo** and the contact form collect contact details, business name, contact person, email, phone, business category, approximate users, preferred demo date/time/details and message. `/api/public/contact` validates these server-side, uses invisible signed form tokens + honeypot + rate limiting, stores leads in the tenant CRM (`enquiries`) accessible to authorised platform/CRM users, and notifies `OXYFIT_PRODUCT_EMAIL`.
 - **Public Bug Tracker** lives at `https://www.oxyfit.org/bugs` and posts to `/api/public/bug-report`. Reports are stored in the private `public_bug_reports` table (never exposing internal bug reports or customer data) and can be listed/updated only through the platform-operator-only `/api/public-bug-reports` API. Internal Bug Tracker pages and `/api/bug-reports` stay private inside the SaaS app.
