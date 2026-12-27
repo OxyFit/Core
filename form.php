@@ -95,6 +95,19 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
     .alert-info { background: #f8fafc; border: 1px solid var(--border); color: #334155; }
     .alert-success { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .repeat-wrap { grid-column: 1 / -1; }
+    .repeat-row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+    .repeat-row > :first-child { flex: 1; min-width: 0; }
+    .repeat-remove { border: 1px solid var(--border); background: #fff; color: #b91c1c; border-radius: 9px; padding: 8px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .repeat-add { border: 1px dashed #cbd5e1; background: #f8fafc; color: #334155; border-radius: 9px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .repeat-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .terms-box { border: 1px solid var(--border); background: #f8fafc; border-radius: 12px; padding: 12px; grid-column: 1 / -1; }
+    .terms-box .choice { padding: 0; }
+    .cover-image { width: 100%; height: 150px; object-fit: cover; display: block; }
+    body.layout-minimal { background: #fff; }
+    body.layout-minimal .card { box-shadow: none; border-radius: 0; border-left: 0; border-right: 0; }
+    .wrap.wide { max-width: 1020px; }
+    @media (max-width: 520px) { .wrap { padding: 16px 10px 48px; } .card-head, .card-body { padding-left: 16px; padding-right: 16px; } .repeat-row { flex-direction: column; } .repeat-remove { align-self: flex-end; } }
     .success { text-align: center; padding: 34px 20px; }
     .success .icon { width: 58px; height: 58px; margin: 0 auto 14px; border-radius: 50%; background: #ecfdf5; color: #059669; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; }
     .success h2 { margin: 0 0 8px; font-size: 20px; }
@@ -112,6 +125,7 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       <div class="secure"><?= $serverAuthUser ? 'Signed in as ' . $esc($serverAuthUser['name'] ?? $serverAuthUser['username'] ?? '') : 'Secure form' ?></div>
     </div>
     <div class="card">
+      <div id="form-cover"></div>
       <div class="card-head">
         <h1 id="form-title">Loading form…</h1>
         <p id="form-description"></p>
@@ -182,10 +196,20 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     function getValue(f) {
       var wrap = fieldEl(f);
       if (!wrap) return '';
+      if (f.repeatable && f.type !== 'terms' && f.type !== 'consent') {
+        var out = [];
+        Array.prototype.slice.call(wrap.querySelectorAll('.repeat-row')).forEach(function (row) {
+          var ctrl = row.querySelector('input, select, textarea');
+          if (!ctrl) return;
+          var val = ctrl.type === 'checkbox' ? (ctrl.checked ? ctrl.value || 'true' : '') : String(ctrl.value || '').trim();
+          if (val !== '') out.push(val);
+        });
+        return out;
+      }
       if (f.type === 'checkboxes' || f.type === 'multiselect') {
         return Array.prototype.slice.call(wrap.querySelectorAll('input:checked, select option:checked')).map(function (n) { return n.value; }).filter(function (v) { return v !== ''; });
       }
-      if (f.type === 'consent') {
+      if (f.type === 'consent' || f.type === 'terms') {
         var c = wrap.querySelector('input[type=checkbox]');
         return c && c.checked ? true : false;
       }
@@ -234,51 +258,87 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       });
     }
 
-    function renderField(f) {
-      var req = f.required ? ' required' : '';
+    function fieldControlHtml(f, opts) {
+      opts = opts || {};
       var type = f.type;
-      var label = '<label class="lbl" for="' + esc(fieldId(f)) + '">' + esc(f.label || '') + (f.required ? ' <span class="req">*</span>' : '') + '</label>';
-      var desc = f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '';
-      var v = f.defaultValue || '';
-      var opts = f.options || [];
+      var req = opts.noRequired ? '' : (f.required ? ' required' : '');
+      var idAttr = opts.id ? ' id="' + esc(opts.id) + '"' : '';
+      var nameAttr = opts.name ? ' name="' + esc(opts.name) + '"' : '';
+      var aria = opts.ariaLabel ? ' aria-label="' + esc(opts.ariaLabel) + '"' : '';
+      var v = opts.value !== undefined ? opts.value : (f.defaultValue || '');
+      var optsList = f.options || [];
       var body = '';
-      if (type === 'section') {
-        return '<div class="section-head" data-field-id="' + esc(f.id) + '"><h3>' + esc(f.label || '') + '</h3>' + desc + '</div>';
-      }
-      if (type === 'description') {
-        return '<div class="description-block" data-field-id="' + esc(f.id) + '">' + esc(f.description || f.label || '') + '</div>';
-      }
       if (type === 'textarea' || type === 'address') {
-        body = '<textarea id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '" rows="' + (type === 'address' ? 3 : 4) + '" maxlength="' + esc((f.validation && f.validation.maxLength) || (type === 'address' ? 500 : 5000)) + '"' + req + ' placeholder="' + esc(f.placeholder || '') + '">' + esc(v) + '</textarea>';
+        body = '<textarea' + idAttr + nameAttr + aria + ' rows="' + (type === 'address' ? 3 : 4) + '" maxlength="' + esc((f.validation && f.validation.maxLength) || (type === 'address' ? 500 : 5000)) + '"' + req + ' placeholder="' + esc(f.placeholder || '') + '">' + esc(v) + '</textarea>';
       } else if (type === 'dropdown') {
-        body = '<select id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + '><option value="">Select…</option>' + opts.map(function (o) { return '<option value="' + esc(o.value) + '"' + (String(v) === String(o.value) ? ' selected' : '') + '>' + esc(o.label || o.value) + '</option>'; }).join('') + '</select>';
+        body = '<select' + idAttr + nameAttr + aria + req + '><option value="">Select…</option>' + optsList.map(function (o) { return '<option value="' + esc(o.value) + '"' + (String(v) === String(o.value) ? ' selected' : '') + '>' + esc(o.label || o.value) + '</option>'; }).join('') + '</select>';
       } else if (type === 'multiselect') {
-        body = '<select id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '" multiple size="' + Math.min(6, Math.max(2, opts.length)) + '"' + req + '>' + opts.map(function (o) { return '<option value="' + esc(o.value) + '">' + esc(o.label || o.value) + '</option>'; }).join('') + '</select>';
+        body = '<select' + idAttr + nameAttr + aria + ' multiple size="' + Math.min(6, Math.max(2, optsList.length)) + '"' + req + '>' + optsList.map(function (o) { return '<option value="' + esc(o.value) + '">' + esc(o.label || o.value) + '</option>'; }).join('') + '</select>';
       } else if (type === 'radio') {
-        body = '<div class="choices" role="radiogroup">' + opts.map(function (o, i) { return '<label class="choice"><input type="radio" name="' + esc(f.id) + '" value="' + esc(o.value) + '"' + (i === 0 ? ' required' : '') + ' /><span>' + esc(o.label || o.value) + '</span></label>'; }).join('') + '</div>';
+        body = '<div class="choices" role="radiogroup">' + optsList.map(function (o, i) { return '<label class="choice"><input type="radio" name="' + esc(opts.name || f.id) + '" value="' + esc(o.value) + '"' + (i === 0 && req ? ' required' : '') + ' /><span>' + esc(o.label || o.value) + '</span></label>'; }).join('') + '</div>';
       } else if (type === 'checkboxes') {
-        body = '<div class="choices">' + opts.map(function (o) { return '<label class="choice"><input type="checkbox" name="' + esc(f.id) + '" value="' + esc(o.value) + '" /><span>' + esc(o.label || o.value) + '</span></label>'; }).join('') + '</div>';
+        body = '<div class="choices">' + optsList.map(function (o) { return '<label class="choice"><input type="checkbox" name="' + esc(opts.name || f.id) + '" value="' + esc(o.value) + '" /><span>' + esc(o.label || o.value) + '</span></label>'; }).join('') + '</div>';
       } else if (type === 'yes_no') {
-        body = '<select id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + '><option value="">Select…</option><option value="true">Yes</option><option value="false">No</option></select>';
-      } else if (type === 'consent') {
-        body = '<label class="choice"><input type="checkbox" name="' + esc(f.id) + '"' + req + ' /><span>' + esc(f.label || 'I consent') + '</span></label>';
-        label = '';
+        body = '<select' + idAttr + nameAttr + aria + req + '><option value="">Select…</option>' + (String(v) === 'true' ? '<option value="true" selected>Yes</option>' : '<option value="true">Yes</option>') + (String(v) === 'false' ? '<option value="false" selected>No</option>' : '<option value="false">No</option>') + '</select>';
       } else if (type === 'rating') {
         var max = Number((f.validation && f.validation.max) || 5);
-        body = '<select id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + '><option value="">Select rating…</option>' + Array.from({ length: max }, function (_, i) { return '<option value="' + (i + 1) + '">' + (i + 1) + ' / ' + max + '</option>'; }).join('') + '</select>';
+        body = '<select' + idAttr + nameAttr + aria + req + '><option value="">Select rating…</option>' + Array.from({ length: max }, function (_, i) { return '<option value="' + (i + 1) + '"' + (String(v) === String(i + 1) ? ' selected' : '') + '>' + (i + 1) + ' / ' + max + '</option>'; }).join('') + '</select>';
       } else if (type === 'file' || type === 'image') {
-        body = '<input id="' + esc(fieldId(f)) + '" type="file" name="' + esc(f.id) + '"' + (type === 'image' ? ' accept="image/jpeg,image/png,image/webp,image/gif"' : ' accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.doc,.docx"') + req + ' /><div class="desc">Max ' + esc((f.validation && f.validation.maxSizeMb) || 5) + ' MB. ' + esc(type === 'image' ? 'JPG, PNG, WebP or GIF.' : 'JPG, PNG, WebP, PDF, TXT, CSV, DOC or DOCX.') + '</div>';
+        body = '<input' + idAttr + nameAttr + aria + ' type="file"' + (type === 'image' ? ' accept="image/jpeg,image/png,image/webp,image/gif"' : ' accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.doc,.docx"') + req + ' />';
       } else if (type === 'signature') {
-        body = '<input id="' + esc(fieldId(f)) + '" type="text" name="' + esc(f.id) + '" maxlength="200" placeholder="Type your full name to sign"' + req + ' />';
-        body += '<div class="desc">Typed signature is stored securely as text.</div>';
+        body = '<input' + idAttr + nameAttr + aria + ' type="text" maxlength="200" placeholder="Type your full name to sign"' + req + ' value="' + esc(v) + '" />';
       } else {
         var inputType = type === 'phone' ? 'tel' : (['email', 'number', 'date', 'time', 'url'].includes(type) ? type : 'text');
         var minA = (f.validation && f.validation.min !== undefined && f.validation.min !== '') ? ' min="' + esc(f.validation.min) + '"' : '';
         var maxA = (f.validation && f.validation.max !== undefined && f.validation.max !== '' && type === 'number') ? ' max="' + esc(f.validation.max) + '"' : '';
         var maxL = (f.validation && f.validation.maxLength) ? ' maxlength="' + esc(f.validation.maxLength) + '"' : '';
-        body = '<input id="' + esc(fieldId(f)) + '" type="' + inputType + '" name="' + esc(f.id) + '" value="' + esc(v) + '" placeholder="' + esc(f.placeholder || '') + '"' + minA + maxA + maxL + req + ' />';
+        body = '<input' + idAttr + nameAttr + aria + ' type="' + inputType + '" value="' + esc(v) + '" placeholder="' + esc(f.placeholder || '') + '"' + minA + maxA + maxL + req + ' />';
+      }
+      return body;
+    }
+
+    function renderRepeatableField(f) {
+      var minR = Math.max(1, Number(f.minRepeats || 1));
+      var maxR = Math.max(minR, Number(f.maxRepeats || 10));
+      var rows = '';
+      for (var i = 0; i < minR; i++) {
+        rows += '<div class="repeat-row">' + fieldControlHtml(f, { name: f.id, ariaLabel: (f.label || 'Value') + ' entry ' + (i + 1) }) + '<button type="button" class="repeat-remove" data-repeat-remove="1" aria-label="Remove entry">Remove</button></div>';
+      }
+      var desc = f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '';
+      return '<div class="field full repeat-wrap" data-field-id="' + esc(f.id) + '" data-repeatable="1" data-min="' + minR + '" data-max="' + maxR + '">'
+        + '<label class="lbl">' + esc(f.label || '') + (f.required ? ' <span class="req">*</span>' : '') + '</label>' + desc
+        + '<div class="repeat-rows">' + rows + '</div>'
+        + '<button type="button" class="repeat-add" data-repeat-add="1">+ Add another</button>'
+        + '<div class="repeat-note">Add between ' + minR + ' and ' + maxR + ' entries.</div>'
+        + '<div class="field-error" data-error-for="' + esc(f.id) + '"></div></div>';
+    }
+
+    function renderField(f) {
+      var type = f.type;
+      if (type === 'section') {
+        return '<div class="section-head" data-field-id="' + esc(f.id) + '"><h3>' + esc(f.label || '') + '</h3>' + (f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '') + '</div>';
+      }
+      if (type === 'description') {
+        return '<div class="description-block" data-field-id="' + esc(f.id) + '">' + esc(f.description || f.label || '') + '</div>';
+      }
+      if (f.repeatable) return renderRepeatableField(f);
+      var req = f.required ? ' required' : '';
+      var label = '<label class="lbl" for="' + esc(fieldId(f)) + '">' + esc(f.label || '') + (f.required ? ' <span class="req">*</span>' : '') + '</label>';
+      var desc = f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '';
+      var body = '';
+      if (type === 'consent') {
+        body = '<div class="terms-box"><label class="choice"><input type="checkbox" id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + ' /><span>' + esc(f.label || 'I consent') + '</span></label>' + desc + '</div>';
+        label = '';
+      } else if (type === 'terms') {
+        body = '<div class="terms-box"><label class="choice"><input type="checkbox" id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + ' /><span>' + esc(f.termsLabel || f.label || 'I accept the terms') + '</span></label>' + desc + '</div>';
+        label = '';
+      } else {
+        body = fieldControlHtml(f, { id: fieldId(f), name: f.id });
+        if (type === 'signature') body += '<div class="desc">Typed signature is stored securely as text.</div>';
+        else if (type === 'file' || type === 'image') body += '<div class="desc">Max ' + esc((f.validation && f.validation.maxSizeMb) || 5) + ' MB. ' + esc(type === 'image' ? 'JPG, PNG, WebP or GIF.' : 'JPG, PNG, WebP, PDF, TXT, CSV, DOC or DOCX.') + '</div>';
       }
       var col = f.width === 'half' || f.width === 'third' ? 'half' : 'full';
+      if (type === 'consent' || type === 'terms') col = 'full';
       return '<div class="field ' + col + '" data-field-id="' + esc(f.id) + '">' + label + desc + body + '<div class="field-error" data-error-for="' + esc(f.id) + '"></div></div>';
     }
 
@@ -324,12 +384,17 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         if (['section', 'description'].includes(f.type)) return;
         if (page && Number(f.page || 1) !== page) return;
         if (!fieldVisible(f, data)) return;
-        if (!f.required) return;
         var val = data[f.id];
         var empty = val === '' || val === null || val === undefined || val === false || (Array.isArray(val) && val.length === 0);
         if (empty) {
-          showFieldError(f.id, (f.label || 'This field') + ' is required.');
-          ok = false;
+          if (f.required) { showFieldError(f.id, (f.label || 'This field') + ' is required.'); ok = false; }
+          return;
+        }
+        if (f.repeatable && Array.isArray(val)) {
+          var minR = Math.max(1, Number(f.minRepeats || 1));
+          var maxR = Math.max(minR, Number(f.maxRepeats || 10));
+          if (val.length < minR) { showFieldError(f.id, (f.label || 'This field') + ' requires at least ' + minR + ' entries.'); ok = false; }
+          if (val.length > maxR) { showFieldError(f.id, (f.label || 'This field') + ' allows at most ' + maxR + ' entries.'); ok = false; }
         }
       });
       return ok;
@@ -473,6 +538,15 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
           return;
         }
         state.form = body.form;
+        var th = state.form.theme || {};
+        if (th.primaryColor) document.documentElement.style.setProperty('--brand', th.primaryColor);
+        if (th.backgroundColor) document.body.style.background = th.backgroundColor;
+        if (th.textColor) document.body.style.color = th.textColor;
+        if (th.fontFamily) document.body.style.fontFamily = "'" + String(th.fontFamily).replace(/[^A-Za-z0-9 _-]/g, '') + "', system-ui, -apple-system, sans-serif";
+        if (th.layout === 'minimal') document.body.classList.add('layout-minimal');
+        if (th.layout === 'wide') { var w = document.querySelector('.wrap'); if (w) w.classList.add('wide'); }
+        if (th.logoUrl) { var logoImg = document.querySelector('.brand img'); if (logoImg) logoImg.src = th.logoUrl; }
+        if (th.coverImageUrl) { var cover = $('#form-cover'); if (cover) cover.innerHTML = '<img class="cover-image" src="' + esc(th.coverImageUrl) + '" alt="" />'; }
         document.title = state.form.title + ' — ' + <?= json_encode((string)$brand['appTitle'], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         $('#form-title').textContent = state.form.title;
         $('#form-description').textContent = state.form.description || '';
@@ -496,6 +570,30 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
           applyConditions();
         });
         container.addEventListener('change', applyConditions);
+        container.addEventListener('click', function (e) {
+          var addBtn = e.target.closest('[data-repeat-add]');
+          var remBtn = e.target.closest('[data-repeat-remove]');
+          if (!addBtn && !remBtn) return;
+          var wrap = e.target.closest('[data-repeatable]');
+          if (!wrap) return;
+          var fld = (state.form.fields || []).find(function (x) { return x.id === wrap.getAttribute('data-field-id'); });
+          if (!fld) return;
+          var rowsWrap = wrap.querySelector('.repeat-rows');
+          var maxR = Math.max(1, Number(wrap.getAttribute('data-max') || 10));
+          if (addBtn) {
+            if (rowsWrap.querySelectorAll('.repeat-row').length >= maxR) { showAlert('You can add at most ' + maxR + ' entries for ' + (fld.label || 'this field') + '.', 'info'); return; }
+            var row = document.createElement('div');
+            row.className = 'repeat-row';
+            row.innerHTML = fieldControlHtml(fld, { name: fld.id, ariaLabel: (fld.label || 'Value') + ' entry' }) + '<button type="button" class="repeat-remove" data-repeat-remove="1" aria-label="Remove entry">Remove</button>';
+            rowsWrap.appendChild(row);
+          } else {
+            var rowEl = remBtn.closest('.repeat-row');
+            var minR = Math.max(1, Number(wrap.getAttribute('data-min') || 1));
+            if (rowsWrap.querySelectorAll('.repeat-row').length <= minR) { showAlert('At least ' + minR + ' entr' + (minR === 1 ? 'y is' : 'ies are') + ' required for ' + (fld.label || 'this field') + '.', 'info'); return; }
+            if (rowEl) rowEl.remove();
+          }
+          applyConditions();
+        });
         $('#form-back').addEventListener('click', goBack);
         $('#form-next').addEventListener('click', goNext);
         $('#public-form').addEventListener('submit', submitForm);

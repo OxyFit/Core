@@ -119,10 +119,33 @@ function handlePublicRoutes($path, $method) {
     if ($path === '/public/mobile-config' && $method === 'GET') {
         header('Cache-Control: public, max-age=300');
         $domain = oxyfitDomainConfig();
+        // White-label configuration is resolved server-side from the validated Host header only.
+        // Request parameters can never switch tenant branding (prevents cross-tenant config leakage).
+        $ctx = oxyfitResolveHostContext($db ?: null);
+        $tenantInstId = in_array(($ctx['kind'] ?? ''), ['tenant', 'app'], true) ? (string)($ctx['institutionId'] ?? 'inst_default') : 'inst_default';
+        $brand = getSiteBrandingConfig($db ?: null, $tenantInstId, false);
+        $tenantRow = null;
+        if ($db) {
+            try {
+                $tStmt = $db->prepare("SELECT id, name, code, domain, status FROM institutions WHERE id = ? LIMIT 1");
+                $tStmt->execute([$tenantInstId]);
+                $tenantRow = $tStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            } catch (Throwable $e) {}
+        }
+        $pushProviderEnv = strtolower(trim((string)(getenv('OXYFIT_PUSH_PROVIDER') ?: '')));
+        $pushProvider = in_array($pushProviderEnv, ['fcm', 'apns', 'webpush', 'expo'], true) ? $pushProviderEnv : 'unconfigured';
+        $pushDelivery = strtolower(trim((string)(getenv('OXYFIT_PUSH_DELIVERY_ENABLED') ?: ''))) === '1' && $pushProvider !== 'unconfigured';
+        $deepLinkScheme = preg_replace('/[^a-z0-9+.-]/', '', strtolower(trim((string)(getenv('OXYFIT_DEEP_LINK_SCHEME') ?: 'oxyfit'))));
+        if ($deepLinkScheme === '') $deepLinkScheme = 'oxyfit';
+        $tenantCode = $tenantRow ? (string)($tenantRow['code'] ?? $tenantInstId) : '';
+        $androidStoreReady = preg_match('#^https://play\.google\.com/store/apps/details\?id=com\.conzex\.oxyfit$#', (string)$domain['androidAppUrl']) === 1;
+        $iosStoreReady = $domain['iosAppUrl'] !== '' && preg_match('#^https://apps\.apple\.com/[^\s]+$#', (string)$domain['iosAppUrl']) === 1;
         jsonResponse([
             'success' => true,
             'config' => [
                 'apiBaseUrl' => $domain['apiUrl'],
+                'apiVersion' => 'v1',
+                'apiBaseUrlV1' => rtrim((string)$domain['apiUrl'], '/') . '/v1',
                 'saasBaseUrl' => $domain['saasUrl'],
                 'tenantPattern' => $domain['tenantPattern'],
                 'demoUrl' => $domain['demoUrl'],
@@ -131,14 +154,59 @@ function handlePublicRoutes($path, $method) {
                 'docsUrl' => $domain['docsUrl'],
                 'contactEmail' => $domain['contactEmail'],
                 'enquiryEmail' => $domain['enquiryEmail'],
-                'supportEmail' => $domain['supportEmail'],
-                'notifyEmail' => $domain['notifyEmail'],
-                'noreplyEmail' => $domain['noreplyEmail'],
-                'emailIdentities' => $domain['emailIdentities'],
                 'androidAppUrl' => $domain['androidAppUrl'],
                 'iosAppUrl' => $domain['iosAppUrl'],
                 'contactPhone' => $domain['contactPhone'],
                 'appVersion' => APP_VERSION,
+                'whiteLabel' => [
+                    'tenantId' => $tenantInstId,
+                    'tenantCode' => $tenantCode,
+                    'tenantName' => $tenantRow ? (string)($tenantRow['name'] ?? '') : '',
+                    'appName' => (string)($brand['appTitle'] ?? 'OxyFit'),
+                    'appSubtitle' => (string)($brand['appSubtitle'] ?? ''),
+                    'logoUrl' => (string)($brand['logoUrl'] ?? ''),
+                    'iconUrl' => (string)($brand['appIcon'] ?? ($brand['logoUrl'] ?? '')),
+                    'splash' => [
+                        'backgroundColor' => (string)($brand['primaryColor'] ?? '#DA092D'),
+                        'textColor' => '#FFFFFF',
+                        'logoUrl' => (string)($brand['mobileLogoUrl'] ?? ($brand['logoUrl'] ?? '')),
+                        'imageUrl' => (string)($brand['loginBackgroundUrl'] ?? ''),
+                    ],
+                    'colors' => [
+                        'primary' => (string)($brand['primaryColor'] ?? '#DA092D'),
+                        'secondary' => '#0F172B',
+                    ],
+                    'typography' => [
+                        'fontFamily' => 'Inter, system-ui, -apple-system, Segoe UI, sans-serif',
+                        'headingWeight' => 700,
+                        'bodyWeight' => 400,
+                    ],
+                    'deepLinks' => [
+                        'scheme' => $deepLinkScheme,
+                        'host' => preg_match('/^[a-z0-9.-]+$/', $domain['saasDomain']) ? $domain['saasDomain'] : 'oxyfit.app',
+                        'pathPrefix' => '/',
+                    ],
+                    'push' => [
+                        'registrationEnabled' => true,
+                        'provider' => $pushProvider,
+                        'providerConfigured' => $pushProvider !== 'unconfigured',
+                        'deliveryOperational' => $pushDelivery,
+                        'configEndpoint' => '/api/v1/devices/push-config',
+                    ],
+                    'privacyUrl' => (string)($brand['privacyUrl'] ?? ''),
+                    'termsUrl' => (string)($brand['termsUrl'] ?? ''),
+                    'supportUrl' => (string)($brand['supportUrl'] ?? ''),
+                    'storeMetadata' => [
+                        'android' => [
+                            'listingUrl' => $androidStoreReady ? $domain['androidAppUrl'] : '',
+                            'verified' => $androidStoreReady,
+                        ],
+                        'ios' => [
+                            'listingUrl' => $iosStoreReady ? $domain['iosAppUrl'] : '',
+                            'verified' => $iosStoreReady,
+                        ],
+                    ],
+                ],
             ],
             'message' => 'Use the SaaS API base URL and tenant routing for all app requests. Never hardcode a single tenant.'
         ]);
@@ -1370,8 +1438,8 @@ function handlePublicRoutes($path, $method) {
         } catch (Throwable $e) {
             error_log('[Public Contact] ' . $e->getMessage());
             $domain = oxyfitDomainConfig();
-            $supportEmailFallback = defined('OXYFIT_PRODUCT_EMAIL') ? OXYFIT_PRODUCT_EMAIL : $domain['contactEmail'];
-            jsonError('We could not submit your enquiry right now. Please try again shortly or email ' . $supportEmailFallback . '.', 500);
+            $contactEmailFallback = defined('OXYFIT_PRODUCT_EMAIL') ? OXYFIT_PRODUCT_EMAIL : $domain['contactEmail'];
+            jsonError('We could not submit your enquiry right now. Please try again shortly or email ' . $contactEmailFallback . '.', 500);
         }
     }
 
@@ -1500,6 +1568,9 @@ function handlePublicRoutes($path, $method) {
                 if ($event === '0300') {
                     $action = 'complete';
                     $verified = ['transactionId' => $txnId !== '' ? $txnId : $providerOrderId, 'raw' => $payload];
+                    if (isset($payload['amount']) && is_numeric($payload['amount']) && (float)$payload['amount'] > 0) {
+                        $verified['amount'] = (float)$payload['amount'];
+                    }
                 } elseif ($event === '0002') {
                     $action = 'pending';
                 } else {
@@ -1718,6 +1789,9 @@ function handlePublicRoutes($path, $method) {
                 $api = billdeskVerifyTransactionStatus($bdOrderId !== '' ? $bdOrderId : (string)$order['providerOrderId'], $settings);
                 if (($api['status'] ?? '') === 'succeeded') {
                     $verified = ['status' => 'succeeded', 'transactionId' => ($api['transactionId'] ?? '') !== '' ? $api['transactionId'] : $txnId, 'raw' => $api['raw'] ?? $payload];
+                    if (isset($api['amount']) && is_numeric($api['amount']) && (float)$api['amount'] > 0) {
+                        $verified['amount'] = (float)$api['amount'];
+                    }
                 } elseif (($api['status'] ?? '') === 'failed' && in_array($authStatus, ['0300', '0002'], true)) {
                     // Do not fail a callback-verified success on a transient status API mismatch; fall through to JWS status.
                     $verified = null;
@@ -1731,6 +1805,9 @@ function handlePublicRoutes($path, $method) {
             if ($verified === null) {
                 if ($authStatus === '0300') {
                     $verified = ['status' => 'succeeded', 'transactionId' => $txnId !== '' ? $txnId : $bdOrderId, 'raw' => $payload];
+                    if (isset($payload['amount']) && is_numeric($payload['amount']) && (float)$payload['amount'] > 0) {
+                        $verified['amount'] = (float)$payload['amount'];
+                    }
                 } elseif ($authStatus === '0002') {
                     oxyfitPublicReturnRespond(false, 'Payment is pending confirmation from BillDesk.', (string)$order['id'], 200, 'pending');
                 } else {

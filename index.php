@@ -365,7 +365,7 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">dashboard</span>
               <span class="truncate">Dashboard</span>
             </a>
-            <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">CRM &amp; Enquiries</div>
+            <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2" data-crm-block>CRM &amp; Enquiries</div>
             <a href="#" data-tab="enquiries" id="nav-enquiries-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">handshake</span>
               <span class="truncate">Enquiries &amp; CRM</span>
@@ -469,7 +469,7 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">analytics</span>
               <span class="truncate">Administration Overview</span>
             </a>
-            <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">CRM &amp; Enquiries</div>
+            <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2" data-crm-block>CRM &amp; Enquiries</div>
             <a href="#" data-tab="enquiries" id="nav-admin-enquiries-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">handshake</span>
               <span class="truncate">Enquiries &amp; CRM</span>
@@ -549,6 +549,10 @@ if ($isDemoHost) {
             <a href="#" data-tab="admin-settings" data-admin-sec="pricing" id="nav-admin-pricing-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">request_quote</span>
               <span class="truncate">Platform Pricing</span>
+            </a>
+            <a href="#" data-tab="admin-settings" data-admin-sec="subscription" id="nav-admin-subscription-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">autorenew</span>
+              <span class="truncate">Organisation Subscription</span>
             </a>
             <a href="#" data-tab="admin-settings" data-admin-sec="payments" id="nav-admin-payments-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">credit_card</span>
@@ -677,7 +681,7 @@ if ($isDemoHost) {
               class="header-control-pill px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 flex items-center gap-1.5 transition shadow-sm">
               <span class="material-symbols-outlined text-lg text-slate-700">account_circle</span>
               <span class="text-xs font-mono font-semibold hidden xl:inline" id="header-user-display">admin</span>
-              <span id="header-role-badge" class="role-badge <?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'role-root' : 'role-admin' ?>"><?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'Owner' : 'Admin' ?></span>
+              <span id="header-role-badge" class="role-badge <?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'role-root' : 'role-admin' ?>"><?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'Platform admin' : 'Admin' ?></span>
               <span class="material-symbols-outlined text-sm text-slate-400">arrow_drop_down</span>
             </button>
 
@@ -686,7 +690,7 @@ if ($isDemoHost) {
               <div class="px-4 py-2 border-b border-slate-100">
                 <div class="font-semibold text-slate-900" id="dropdown-user-name">OxyFit Administrator</div>
                 <div class="text-[10px] text-slate-400" id="dropdown-user-email">admin@oxyfit.org</div>
-                <div class="mt-1"><span id="dropdown-user-role-badge" class="role-badge <?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'role-root' : 'role-admin' ?>"><?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'Owner' : 'Admin' ?></span></div>
+                <div class="mt-1"><span id="dropdown-user-role-badge" class="role-badge <?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'role-root' : 'role-admin' ?>"><?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'Platform admin' : 'Admin' ?></span></div>
               </div>
               <a href="#" id="menu-view-profile" class="flex items-center gap-2.5 px-4 py-2.5 text-slate-700 hover:bg-slate-50 font-medium">
                 <span class="material-symbols-outlined text-red-600 text-base">person</span>
@@ -1790,6 +1794,9 @@ if ($isDemoHost) {
               <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" onclick="previewCurrentForm()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Preview</button>
                 <button type="button" data-perm="forms:export" onclick="openCurrentFormSubmissions()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Submissions</button>
+                <button type="button" data-perm="forms:export" onclick="openCurrentFormAnalytics()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Analytics</button>
+                <button type="button" data-perm="forms:view" onclick="openCurrentFormVersions()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Versions</button>
+                <button type="button" data-perm="forms:edit" onclick="toggleCurrentFormClosed()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold" id="forms-close-btn">Close Form</button>
                 <button type="button" data-perm="forms:publish" onclick="publishCurrentForm()" class="action-btn-write px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold" id="forms-publish-btn">Publish</button>
                 <button type="button" data-perm="forms:create" onclick="saveCurrentForm()" class="action-btn-write px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold" id="forms-save-btn">Save Form</button>
               </div>
@@ -1816,8 +1823,33 @@ if ($isDemoHost) {
                 </div>
               </div>
             </div>
+            <div id="forms-status-banner" class="hidden rounded-xl border px-3.5 py-2.5 text-[11px]"></div>
+            <details class="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs">
+              <summary class="font-semibold text-slate-800 cursor-pointer">Availability &amp; access schedule</summary>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-starts-at">Opens at (local to timezone)</label><input id="fb-starts-at" type="datetime-local" class="w-full" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-ends-at">Closes at (local to timezone)</label><input id="fb-ends-at" type="datetime-local" class="w-full" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-timezone">Timezone</label><input id="fb-timezone" type="text" list="fb-tz-list" class="w-full" placeholder="UTC" /><datalist id="fb-tz-list"><option value="UTC"></option><option value="Asia/Kolkata"></option><option value="Asia/Dubai"></option><option value="Europe/London"></option><option value="Europe/Berlin"></option><option value="America/New_York"></option><option value="America/Chicago"></option><option value="America/Los_Angeles"></option><option value="Australia/Sydney"></option><option value="Asia/Singapore"></option></datalist></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-max-submissions">Max submissions (0 = unlimited)</label><input id="fb-max-submissions" type="number" min="0" max="1000000" step="1" value="0" class="w-full" /></div>
+                <label class="inline-flex items-center gap-2 font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" id="fb-one-per-member" class="accent-red-600" /> One response per signed-in member (or per email for guests)</label>
+                <div class="sm:col-span-4 text-[11px] text-slate-500">Forms stay available until closed/unpublished or the end date passes. When a start time is in the future, or a cap/expiry is reached, visitors see a clear message and the backend rejects late responses automatically.</div>
+              </div>
+            </details>
+            <details class="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs">
+              <summary class="font-semibold text-slate-800 cursor-pointer">Theme &amp; branding</summary>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-primary">Primary colour</label><input id="fb-theme-primary" type="text" class="w-full font-mono" placeholder="#DA092D" maxlength="9" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-bg">Background colour</label><input id="fb-theme-bg" type="text" class="w-full font-mono" placeholder="#f1f5f9" maxlength="9" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-text">Text colour</label><input id="fb-theme-text" type="text" class="w-full font-mono" placeholder="#0f172a" maxlength="9" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-font">Font family</label><input id="fb-theme-font" type="text" class="w-full" placeholder="Plus Jakarta Sans" maxlength="80" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-layout">Layout</label><select id="fb-theme-layout" class="w-full"><option value="card">Centered card</option><option value="wide">Wide card</option><option value="minimal">Minimal</option></select></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-logo">Logo URL (https)</label><input id="fb-theme-logo" type="url" class="w-full" placeholder="https://…" maxlength="300" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-cover">Cover image URL (https)</label><input id="fb-theme-cover" type="url" class="w-full" placeholder="https://…" maxlength="300" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-secondary">Secondary colour</label><input id="fb-theme-secondary" type="text" class="w-full font-mono" placeholder="#0F172B" maxlength="9" /></div>
+              </div>
+            </details>
             <div class="rounded-xl border border-slate-200 p-3 space-y-2">
-              <div class="text-xs font-semibold text-slate-700">Add a field</div>
+              <div class="flex items-center justify-between gap-2 flex-wrap"><div class="text-xs font-semibold text-slate-700">Add a field</div><div class="flex items-center gap-1.5 text-[11px] text-slate-500"><span>Active page for new fields:</span><select id="fb-active-page" class="text-[11px]"></select><button type="button" onclick="addFormPageBreak()" class="px-2 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 font-semibold text-slate-700">+ Page break</button></div></div>
               <div id="fb-palette" class="flex flex-wrap gap-1.5"></div>
             </div>
             <div>
@@ -1838,7 +1870,10 @@ if ($isDemoHost) {
         <div class="flex items-center justify-end gap-2 flex-wrap">
           <select id="pt-branch-filter" class="bg-white border border-slate-300 text-xs font-medium w-full sm:w-auto sm:min-w-[140px]"></select>
           <button type="button" onclick="loadPtSection()" class="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl">Refresh</button>
-          <button type="button" onclick="openPtAssignModal()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-xl shadow flex items-center gap-1.5" id="pt-assign-btn"><span class="material-symbols-outlined text-sm">person_add</span><span>Assign Member to Trainer</span></button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="openPtTrainerProfile()" class="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-xl" id="pt-profile-btn"><span class="material-symbols-outlined text-sm align-middle">badge</span> Trainer Profile</button>
+            <button type="button" onclick="openPtAssignModal()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-xl shadow flex items-center gap-1.5" id="pt-assign-btn"><span class="material-symbols-outlined text-sm">person_add</span><span>Assign Member to Trainer</span></button>
+          </div>
         </div>
         <div class="flex flex-wrap gap-2 text-xs font-semibold" id="pt-tabs">
           <button type="button" data-pt-tab="assignments" class="px-3 py-1.5 rounded-lg bg-red-600 text-white">Assignments</button>
@@ -1857,6 +1892,13 @@ if ($isDemoHost) {
           </div>
         </div>
         <div id="pt-panel-availability" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div id="pt-settings-card" class="hidden lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div><div class="font-semibold text-slate-900">Multiple trainers per member</div><div class="text-[11px] text-slate-500">When disabled, a member can only have one active Personal Training assignment at a time.</div></div>
+            <div class="flex items-center gap-3">
+              <label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input type="checkbox" id="pt-settings-multiple" class="accent-red-600" /> Allow</label>
+              <button type="button" onclick="savePtSettings()" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold">Save Setting</button>
+            </div>
+          </div>
           <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
             <h3 class="text-sm font-semibold text-slate-900">Add Availability Slot</h3>
             <form id="pt-availability-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -1907,7 +1949,19 @@ if ($isDemoHost) {
           <input id="bmi-from" type="date" class="bg-white border border-slate-300 text-xs font-medium" title="From date" />
           <input id="bmi-to" type="date" class="bg-white border border-slate-300 text-xs font-medium" title="To date" />
           <button type="button" onclick="loadBmiSection()" class="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl">Apply Filters</button>
+          <button type="button" onclick="openBmiPrint()" class="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl">Print / PDF</button>
           <button type="button" onclick="exportBmiCsv()" class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl">Export CSV</button>
+          <button type="button" id="bmi-settings-toggle" onclick="toggleBmiSettings()" class="hidden px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl">BMI Policy</button>
+        </div>
+        <div id="bmi-settings-panel" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-4 text-xs space-y-3">
+          <div class="font-semibold text-slate-900">Organisation BMI Policy</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <label class="inline-flex items-center gap-2"><input type="checkbox" id="bmi-set-member-record" class="accent-red-600" /> Members can record own measurements</label>
+            <label class="inline-flex items-center gap-2"><input type="checkbox" id="bmi-set-member-edit" class="accent-red-600" /> Members can edit own measurements</label>
+            <label class="inline-flex items-center gap-2"><input type="checkbox" id="bmi-set-comments" class="accent-red-600" /> Show trainer comments to members</label>
+            <label class="inline-flex items-center gap-2"><input type="checkbox" id="bmi-set-bp" class="accent-red-600" /> Show blood pressure to members</label>
+          </div>
+          <button type="button" onclick="saveBmiSettings()" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold">Save BMI Policy</button>
         </div>
         <div class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-900" id="bmi-caveat">BMI is a screening indicator only and is not a medical diagnosis. Children and adolescents require age-specific BMI-for-age percentile review; consult a qualified health professional for interpretation.</div>
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -1921,9 +1975,22 @@ if ($isDemoHost) {
               <div id="bmi-height-in-wrap" class="hidden"><label class="block font-semibold text-slate-700 mb-1">Additional inches</label><input id="bmi-height-in" type="number" step="0.1" min="0" max="11.9" class="w-full" /></div>
               <div><label class="block font-semibold text-slate-700 mb-1">Weight unit</label><select id="bmi-weight-unit" class="w-full"><option value="kg">kg</option><option value="lb">lb</option></select></div>
               <div><label class="block font-semibold text-slate-700 mb-1">Weight *</label><input id="bmi-weight" type="number" step="0.1" min="1" class="w-full" required /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Measurement time</label><input id="bmi-time" type="time" class="w-full" /></div>
               <div><label class="block font-semibold text-slate-700 mb-1">Waist (cm)</label><input id="bmi-waist" type="number" step="0.1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Hip (cm)</label><input id="bmi-hip" type="number" step="0.1" class="w-full" /></div>
               <div><label class="block font-semibold text-slate-700 mb-1">Body fat (%)</label><input id="bmi-body-fat" type="number" step="0.1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Lean mass (kg)</label><input id="bmi-lean-mass" type="number" step="0.1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Muscle mass (kg)</label><input id="bmi-muscle-mass" type="number" step="0.1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Body water (%)</label><input id="bmi-body-water" type="number" step="0.1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Bone mass (kg)</label><input id="bmi-bone-mass" type="number" step="0.1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Resting heart rate</label><input id="bmi-rhr" type="number" step="1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">BP systolic</label><input id="bmi-bp-sys" type="number" step="1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">BP diastolic</label><input id="bmi-bp-dia" type="number" step="1" class="w-full" /></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Source</label><select id="bmi-source" class="w-full"><option value="manual">Manual</option><option value="trainer">Trainer</option><option value="device">Device</option><option value="clinic">Clinic</option><option value="import">Import</option></select></div>
+              <div><label class="block font-semibold text-slate-700 mb-1">Device / method</label><input id="bmi-device-method" type="text" class="w-full" placeholder="e.g. InBody, tape" /></div>
+              <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-1">Custom measurements (Label: value unit; one per line)</label><textarea id="bmi-custom" rows="2" class="w-full" placeholder="e.g. Neck: 38 cm"></textarea></div>
               <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-1">Trainer reference</label><select id="bmi-trainer" class="w-full"><option value="">None</option></select></div>
+              <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-1">Trainer comment (visible per policy)</label><textarea id="bmi-trainer-comment" rows="2" class="w-full"></textarea></div>
               <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-1">Notes</label><textarea id="bmi-notes" rows="2" class="w-full"></textarea></div>
               <div class="col-span-2"><button type="submit" class="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl">Save Measurement</button></div>
             </form>
@@ -1942,10 +2009,31 @@ if ($isDemoHost) {
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
               <div class="flex items-center justify-between"><h3 class="text-sm font-semibold text-slate-900">BMI &amp; Weight Trend</h3><span class="text-[11px] text-slate-500" id="bmi-formula-label">BMI = Weight (kg) / Height (m)²</span></div>
               <div id="bmi-charts" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+              <div id="bmi-composition-charts" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+              <div id="bmi-safeguards" class="text-[11px] text-slate-500 border-t border-slate-100 pt-3"></div>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap"><h3 class="text-sm font-semibold text-slate-900">Period Comparisons</h3><select id="bmi-compare-period" onchange="renderBmiComparisons()" class="text-xs border border-slate-300 rounded-lg"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></div>
+              <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2 px-2">Period</th><th class="py-2 px-2">Entries</th><th class="py-2 px-2">BMI change</th><th class="py-2 px-2">Weight change</th><th class="py-2 px-2">Body fat change</th><th class="py-2 px-2">Waist change</th><th class="py-2 px-2">WHR change</th></tr></thead><tbody id="bmi-comparisons-body" class="divide-y divide-slate-100"></tbody></table></div>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2"><h3 class="text-sm font-semibold text-slate-900">Goals</h3><span class="text-[11px] text-slate-500">Select a single member to manage goals</span></div>
+              <div id="bmi-goals-list" class="space-y-2 text-xs"></div>
+              <form id="bmi-goal-form" class="hidden grid grid-cols-2 md:grid-cols-4 gap-2 text-xs border-t border-slate-100 pt-3">
+                <select id="bmi-goal-type" class="w-full"><option value="weight">Weight (kg)</option><option value="bmi">BMI</option><option value="waist">Waist (cm)</option><option value="hip">Hip (cm)</option><option value="body_fat">Body fat (%)</option><option value="lean_mass">Lean mass (kg)</option><option value="whr">WHR</option></select>
+                <input id="bmi-goal-target" type="number" step="0.1" placeholder="Target value *" required class="w-full" />
+                <input id="bmi-goal-date" type="date" class="w-full" title="Target date" />
+                <div class="flex gap-2"><button type="submit" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold">Add Goal</button></div>
+                <input id="bmi-goal-notes" type="text" placeholder="Notes" class="w-full md:col-span-4" />
+              </form>
             </div>
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
               <div class="p-3.5 border-b border-slate-100 font-semibold text-sm text-slate-900">Measurement History</div>
-              <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Date</th><th class="py-2.5 px-3">Member</th><th class="py-2.5 px-3">BMI</th><th class="py-2.5 px-3">Category</th><th class="py-2.5 px-3">Height / Weight</th><th class="py-2.5 px-3">Trainer</th><th class="py-2.5 px-3 text-right">Actions</th></tr></thead><tbody id="bmi-records-body" class="divide-y divide-slate-100"></tbody></table></div>
+              <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Date / time</th><th class="py-2.5 px-3">Member</th><th class="py-2.5 px-3">BMI</th><th class="py-2.5 px-3">Category</th><th class="py-2.5 px-3">Composition</th><th class="py-2.5 px-3">Recorded by / source</th><th class="py-2.5 px-3 text-right">Actions</th></tr></thead><tbody id="bmi-records-body" class="divide-y divide-slate-100"></tbody></table></div>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div class="p-3.5 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap"><div class="font-semibold text-sm text-slate-900">Audit History</div><button type="button" onclick="loadBmiAudit()" class="text-[11px] font-semibold text-red-600 hover:underline">Refresh timeline</button></div>
+              <div id="bmi-audit-timeline" class="p-4 text-xs space-y-2"></div>
             </div>
           </div>
         </div>
@@ -2257,25 +2345,43 @@ if ($isDemoHost) {
           <div class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-900">BMI is a screening indicator only and is not a medical diagnosis. Children and adolescents require age-specific BMI-for-age percentile review. Your data is private and visible only to you and authorised trainers or administrators.</div>
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div class="lg:col-span-4 bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
-              <h3 class="text-base font-semibold text-slate-900">Add My Measurement</h3>
+              <div class="flex items-center justify-between gap-2"><h3 class="text-base font-semibold text-slate-900">Add My Measurement</h3><div class="flex gap-1.5"><button type="button" onclick="openMemberBmiPrint()" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-semibold">Print</button><button type="button" onclick="exportMemberBmiCsv()" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-semibold">CSV</button></div></div>
+              <div id="member-bmi-policy-note" class="text-[11px] text-slate-500"></div>
               <form id="member-bmi-form" class="grid grid-cols-2 gap-3 text-xs">
                 <div><label class="block font-semibold text-slate-700 mb-1">Date *</label><input id="mbmi-date" type="date" class="w-full" required /></div>
+                <div><label class="block font-semibold text-slate-700 mb-1">Time</label><input id="mbmi-time" type="time" class="w-full" /></div>
                 <div><label class="block font-semibold text-slate-700 mb-1">Height (cm) *</label><input id="mbmi-height" type="number" step="0.1" min="1" class="w-full" required /></div>
                 <div><label class="block font-semibold text-slate-700 mb-1">Weight (kg) *</label><input id="mbmi-weight" type="number" step="0.1" min="1" class="w-full" required /></div>
                 <div><label class="block font-semibold text-slate-700 mb-1">Waist (cm)</label><input id="mbmi-waist" type="number" step="0.1" class="w-full" /></div>
+                <div><label class="block font-semibold text-slate-700 mb-1">Hip (cm)</label><input id="mbmi-hip" type="number" step="0.1" class="w-full" /></div>
+                <div><label class="block font-semibold text-slate-700 mb-1">Body fat (%)</label><input id="mbmi-body-fat" type="number" step="0.1" class="w-full" /></div>
+                <div><label class="block font-semibold text-slate-700 mb-1">Lean mass (kg)</label><input id="mbmi-lean-mass" type="number" step="0.1" class="w-full" /></div>
                 <div class="col-span-2"><label class="block font-semibold text-slate-700 mb-1">Notes</label><textarea id="mbmi-notes" rows="2" class="w-full"></textarea></div>
                 <div class="col-span-2"><button type="submit" class="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl">Save Measurement</button></div>
               </form>
+              <div class="border-t border-slate-100 pt-3">
+                <div class="font-semibold text-slate-700 mb-2">My Goals</div>
+                <div id="member-bmi-goals" class="space-y-1.5 text-xs"></div>
+              </div>
             </div>
             <div class="lg:col-span-8 space-y-5">
               <div id="member-bmi-summary" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
               <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
                 <h3 class="text-sm font-semibold text-slate-900">My BMI &amp; Weight Trend</h3>
                 <div id="member-bmi-charts" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+                <div id="member-bmi-composition-charts" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+                <h3 class="text-sm font-semibold text-slate-900">My Comparisons</h3>
+                <div id="member-bmi-comparisons" class="overflow-x-auto text-xs"></div>
               </div>
               <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="p-3.5 border-b border-slate-100 font-semibold text-sm text-slate-900">My Monthly History</div>
-                <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Date</th><th class="py-2.5 px-3">BMI</th><th class="py-2.5 px-3">Category</th><th class="py-2.5 px-3">Height / Weight</th><th class="py-2.5 px-3">Notes</th></tr></thead><tbody id="member-bmi-body" class="divide-y divide-slate-100"></tbody></table></div>
+                <div class="p-3.5 border-b border-slate-100 font-semibold text-sm text-slate-900">My Lifetime History</div>
+                <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Date / time</th><th class="py-2.5 px-3">BMI</th><th class="py-2.5 px-3">Category</th><th class="py-2.5 px-3">Composition</th><th class="py-2.5 px-3">Notes / trainer comment</th><th class="py-2.5 px-3 text-right">Actions</th></tr></thead><tbody id="member-bmi-body" class="divide-y divide-slate-100"></tbody></table></div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                <div class="font-semibold text-sm text-slate-900 mb-2">My Measurement Timeline</div>
+                <div id="member-bmi-timeline" class="space-y-2 text-xs"></div>
               </div>
             </div>
           </div>
@@ -3991,13 +4097,13 @@ if ($isDemoHost) {
             <form id="security-policy-form" class="space-y-4 text-xs" onsubmit="return false;">
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div><label class="font-semibold text-slate-700 block mb-1">Min password length</label><input type="number" id="sec-min-length" min="6" max="64" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Owner min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Platform admin min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Password history (users)</label><input type="number" id="sec-history" min="0" max="20" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Password history (owner)</label><input type="number" id="sec-root-history" min="0" max="20" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Password history (platform admin)</label><input type="number" id="sec-root-history" min="0" max="20" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Max failed logins</label><input type="number" id="sec-max-fails" min="3" max="50" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Owner max failed logins</label><input type="number" id="sec-root-max-fails" min="3" max="50" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Platform admin max failed logins</label><input type="number" id="sec-root-max-fails" min="3" max="50" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Lockout minutes</label><input type="number" id="sec-lockout" min="5" max="1440" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Owner lockout minutes</label><input type="number" id="sec-root-lockout" min="5" max="1440" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Platform admin lockout minutes</label><input type="number" id="sec-root-lockout" min="5" max="1440" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Step-up window (seconds)</label><input type="number" id="sec-stepup" min="60" max="7200" class="w-full" /></div>
               </div>
               <div class="flex flex-wrap gap-4">
@@ -4005,9 +4111,9 @@ if ($isDemoHost) {
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-req-lower" /> Lowercase</label>
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-req-digit" /> Digit</label>
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-req-special" /> Special (users)</label>
-                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-req-special" /> Special (owner)</label>
+                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-req-special" /> Special (platform admin)</label>
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-mfa-global" /> MFA available platform-wide</label>
-                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-mfa-required" /> Require MFA for the owner account (after setup)</label>
+                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-mfa-required" /> Require MFA for the platform admin account (after setup)</label>
               </div>
               <div class="flex flex-col sm:flex-row gap-3 pt-2 border-t border-slate-100">
                 <input type="password" id="sec-confirm-password" placeholder="Confirm your password to save" class="flex-1" autocomplete="current-password" />
@@ -4017,7 +4123,7 @@ if ($isDemoHost) {
             <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
               <div class="flex items-center justify-between gap-3">
                 <div>
-                  <strong class="text-slate-900 block">Owner Multi-Factor Authentication (TOTP)</strong>
+                  <strong class="text-slate-900 block">Platform Admin Multi-Factor Authentication (TOTP)</strong>
                   <span id="sec-mfa-status" class="text-slate-600">Status: loading…</span>
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -4068,9 +4174,66 @@ if ($isDemoHost) {
                 <div><label class="block font-bold text-slate-700 mb-1">Add-ons (one per line)</label><textarea id="pp-addons" rows="3" class="w-full" placeholder="One add-on per line"></textarea></div>
                 <div><label class="block font-bold text-slate-700 mb-1">Public notes</label><textarea id="pp-notes" rows="3" class="w-full"></textarea></div>
               </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div><label class="block font-bold text-slate-700 mb-1">Configuration effective from</label><input id="pp-effective-from" type="date" class="w-full" /></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Default trial days</label><input id="pp-trial-days" type="number" min="0" max="365" step="1" value="0" class="w-full" /></div>
+                <label class="flex items-center gap-2 font-bold text-slate-700 pt-5"><input type="checkbox" id="pp-active" class="accent-red-600" checked /> Pricing configuration active</label>
+              </div>
+              <div class="rounded-xl border border-slate-200 p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-800">Plan catalogue</div><div class="text-[11px] text-slate-500">Each plan defines its own base price, included branches, additional branch price, trial and effective date. Only active, effective plans appear publicly.</div></div><button type="button" onclick="addPricingPlanRow()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Add plan</button></div>
+                <div id="pp-plans-list" class="space-y-3"></div>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2"><div class="font-bold text-slate-800">Priced add-on catalogue</div><button type="button" onclick="addPricingAddonRow()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Add add-on</button></div>
+                  <div id="pp-addon-catalog-list" class="space-y-2"></div>
+                </div>
+                <div class="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2"><div class="font-bold text-slate-800">Discount codes</div><button type="button" onclick="addPricingDiscountRow()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Add discount</button></div>
+                  <div id="pp-discounts-list" class="space-y-2"></div>
+                </div>
+              </div>
               <label class="flex items-center gap-2 font-bold text-slate-700"><input type="checkbox" id="pp-checkout-enabled" class="accent-red-600" /> Enable checkout enquiry on the public pricing page (requires configured base and add-on rates)</label>
               <div class="flex justify-end gap-2"><button type="submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl">Save Pricing Configuration</button></div>
             </form>
+            <div class="rounded-xl border border-slate-200 overflow-hidden">
+              <div class="p-3.5 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap"><div><div class="font-semibold text-slate-900">Pricing Version History</div><div class="text-[11px] text-slate-500">Immutable snapshots of every saved pricing configuration.</div></div><button type="button" onclick="loadPricingHistory()" class="text-[11px] font-semibold text-red-600 hover:underline">Refresh</button></div>
+              <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2 px-3">Version</th><th class="py-2 px-3">Saved</th><th class="py-2 px-3">Currency</th><th class="py-2 px-3">Plans</th><th class="py-2 px-3">Active</th><th class="py-2 px-3">Summary</th></tr></thead><tbody id="pp-history-body" class="divide-y divide-slate-100"></tbody></table></div>
+            </div>
+          </div>
+
+          <div id="admin-sec-subscription" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
+            <div class="border-b border-slate-100 pb-3">
+              <h3 class="text-base font-semibold text-slate-900">Organisation Subscription</h3>
+              <p class="text-xs text-slate-500">Create and manage your organisation's OxyFit subscription using centrally configured plans. Prices are calculated by the server and stored as an immutable snapshot; only authorised status changes and billing adjustments are recorded in history.</p>
+            </div>
+            <div id="tenant-subscription-status" class="rounded-xl border border-slate-200 bg-slate-50 text-slate-700 px-3.5 py-2.5 text-[11px]">Loading subscription data…</div>
+            <form id="tenant-subscription-form" class="space-y-3 text-xs">
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div><label class="block font-bold text-slate-700 mb-1">Plan</label><select id="ts-plan" class="w-full"></select></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Branches</label><input id="ts-branches" type="number" min="1" max="500" step="1" value="1" class="w-full" required /></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Billing cycle</label><select id="ts-cycle" class="w-full"></select></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Discount code</label><input id="ts-discount" type="text" maxlength="40" class="w-full" placeholder="Optional" /></div>
+              </div>
+              <div id="ts-addons-wrap" class="hidden rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2"><div class="font-bold text-slate-700">Optional add-ons</div><div id="ts-addons-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div></div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Notes</label><input id="ts-notes" type="text" maxlength="500" class="w-full" /></div>
+                <label class="flex items-center gap-2 font-bold text-slate-700 pt-5"><input type="checkbox" id="ts-start-trial" class="accent-red-600" /> Start trial when available</label>
+              </div>
+              <div id="ts-quote-preview" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">Calculate a server-validated quote before creating the subscription.</div>
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                <button type="button" onclick="previewTenantSubscriptionQuote()" class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 font-semibold">Calculate Quote</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold">Create Subscription</button>
+              </div>
+            </form>
+            <div class="rounded-xl border border-slate-200 overflow-hidden">
+              <div class="p-3.5 border-b border-slate-100 font-semibold text-sm text-slate-900">Subscription Records</div>
+              <div class="overflow-x-auto table-scroll-container"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2 px-3">Plan / Cycle</th><th class="py-2 px-3">Branches</th><th class="py-2 px-3">Total</th><th class="py-2 px-3">Status</th><th class="py-2 px-3">Period</th><th class="py-2 px-3 text-right">Actions</th></tr></thead><tbody id="tenant-subscriptions-body" class="divide-y divide-slate-100"></tbody></table></div>
+            </div>
+            <div class="rounded-xl border border-slate-200 p-4 space-y-2">
+              <div class="font-semibold text-slate-900 text-sm">Subscription History</div>
+              <div id="tenant-subscription-history" class="space-y-2 text-xs text-slate-500">Select View History on a subscription to see its immutable audit timeline.</div>
+            </div>
           </div>
 
           <div id="admin-sec-danger" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-red-200 shadow-sm space-y-5">

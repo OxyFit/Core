@@ -34,7 +34,7 @@ if ($originAllowed) {
     header("Vary: Origin");
 }
 header("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Branch-Id, X-Institution-Id, X-CSRF-Token, X-Cron-Secret");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Branch-Id, X-Institution-Id, X-CSRF-Token, X-Cron-Secret, X-Device-Id, X-OxyFit-Device-Id, X-OxyFit-Api-Version");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -49,6 +49,22 @@ $path = '/' . trim($path, '/');
 if ($path === '/') {
     $path = '/';
 }
+// Versioned native API surface: /api/v1/... maps to the stable v1 contract.
+$apiVersion = 'v1';
+if (preg_match('#^/(v[0-9]+)(/.*)?$#', $path, $vm)) {
+    $apiVersion = strtolower($vm[1]);
+    if ($apiVersion !== 'v1') {
+        http_response_code(400);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'Unsupported API version. Current supported version is v1.', 'code' => 'unsupported_api_version', 'supportedApiVersions' => ['v1']]);
+        exit;
+    }
+    $path = $vm[2] ?? '/';
+    if ($path === '') $path = '/';
+}
+$GLOBALS['OXYFIT_API_VERSION'] = $apiVersion;
+header('X-OxyFit-Api-Version: ' . $apiVersion);
+header('X-OxyFit-Request-Id: ' . bin2hex(random_bytes(8)));
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 // Manual or external-cron trigger for hourly demo dataset restoration.
@@ -223,7 +239,7 @@ $publicExactPaths = [
     '/public/admissions', '/admissions',
     '/public/belt-exam', '/belt-exam',
     '/public/applications/submit',
-    '/auth/reset-password', '/auth/request-reset',
+    '/auth/reset-password', '/auth/request-reset', '/auth/refresh', '/auth/revoke',
     '/public/contact', '/public/enquiry', '/public/bug-report',
     '/public/pricing', '/public/pricing/quote', '/public/forms', '/public/forms/submit',
     '/login', '/login/mfa', '/logout', '/verify-session',

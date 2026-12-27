@@ -153,7 +153,12 @@ function listEnquiries(PDO $db, array $filters = []) {
         $where[] = 'institutionId = ?';
         $params[] = $filters['institutionId'];
     }
-    if (!empty($filters['branchId']) && $filters['branchId'] !== 'all') {
+    if (!empty($filters['branchIds']) && is_array($filters['branchIds'])) {
+        $branchIds = array_values(array_filter(array_map('strval', $filters['branchIds']), static fn($b) => $b !== ''));
+        if (empty($branchIds)) return [];
+        $where[] = 'branchId IN (' . implode(',', array_fill(0, count($branchIds), '?')) . ')';
+        foreach ($branchIds as $b) $params[] = $b;
+    } elseif (!empty($filters['branchId']) && $filters['branchId'] !== 'all') {
         $where[] = 'branchId = ?';
         $params[] = $filters['branchId'];
     }
@@ -188,12 +193,21 @@ function listEnquiries(PDO $db, array $filters = []) {
     return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 }
 
-function enquiryPipelineSummary(PDO $db, $institutionId, $branchId = 'all') {
+function enquiryPipelineSummary(PDO $db, $institutionId, $branchId = 'all', ?array $branchIds = null) {
     $statuses = array_keys(getEnquiryPipelineStatuses());
     $summary = array_fill_keys($statuses, 0);
     $where = 'institutionId = ?';
     $params = [$institutionId];
-    if ($branchId && $branchId !== 'all') {
+    if ($branchIds !== null) {
+        $branchIds = array_values(array_filter(array_map('strval', $branchIds), static fn($b) => $b !== ''));
+        if (empty($branchIds)) {
+            $summary['due_followups'] = 0;
+            $summary['total'] = 0;
+            return $summary;
+        }
+        $where .= ' AND branchId IN (' . implode(',', array_fill(0, count($branchIds), '?')) . ')';
+        foreach ($branchIds as $b) $params[] = $b;
+    } elseif ($branchId && $branchId !== 'all') {
         $where .= ' AND branchId = ?';
         $params[] = $branchId;
     }

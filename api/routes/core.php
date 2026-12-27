@@ -3,6 +3,29 @@
 
 require_once __DIR__ . '/../../includes/services/smtp.php';
 
+function oxyfitDeviceDto(array $row): array {
+    return [
+        'id' => (string)$row['id'],
+        'deviceId' => (string)$row['deviceId'],
+        'platform' => (string)($row['platform'] ?? 'web'),
+        'appVersion' => $row['appVersion'] ?? null,
+        'osVersion' => $row['osVersion'] ?? null,
+        'deviceName' => $row['deviceName'] ?? null,
+        'pushProvider' => $row['pushProvider'] ?? null,
+        'pushEnabled' => (int)($row['pushEnabled'] ?? 0) === 1 && trim((string)($row['pushToken'] ?? '')) !== '',
+        'isActive' => (int)($row['isActive'] ?? 1) === 1,
+        'lastSeenAt' => $row['lastSeenAt'] ?? null,
+        'createdAt' => $row['createdAt'] ?? null,
+        'updatedAt' => $row['updatedAt'] ?? null,
+    ];
+}
+
+function oxyfitDeviceCleanId($value): string {
+    $v = trim((string)$value);
+    if ($v === '' || strlen($v) > 160 || !preg_match('/^[A-Za-z0-9_.:\-]+$/', $v)) return '';
+    return $v;
+}
+
 function handleCoreRoutes($path, $method) {
     $db = getDB();
 
@@ -67,6 +90,19 @@ function handleCoreRoutes($path, $method) {
             removeTokenInDb($token);
         }
         if ($user) {
+            $bodyRefresh = trim((string)($body['refreshToken'] ?? ''));
+            if ($bodyRefresh !== '') {
+                try {
+                    $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'logout' WHERE tokenHash = ? AND userId = ?")
+                        ->execute([date('c'), hash('sha256', $bodyRefresh), (string)$user['id']]);
+                } catch (Throwable $e) {}
+            }
+            try {
+                $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'logout' WHERE userId = ? AND revokedAt IS NULL")
+                    ->execute([date('c'), (string)$user['id']]);
+            } catch (Throwable $e) {}
+        }
+        if ($user) {
             $label = $logoutReason === 'inactivity' ? 'logged out after inactivity timeout' : ($logoutReason === 'forced_signout' ? 'was signed out' : 'logged out');
             logAudit('auth', 'logout', 'user', $user['id'], "User {$user['username']} {$label}.", ['reason' => $logoutReason], $user);
         }
@@ -117,6 +153,225 @@ function handleCoreRoutes($path, $method) {
             'code' => $reason === 'inactivity' ? 'session_inactivity' : ($reason === 'expired' ? 'session_expired' : 'session_invalid'),
             'error' => $messages[$reason] ?? 'No active user session.'
         ], 401);
+    }
+
+    // 3b. Native/mobile token refresh (rotating refresh token; reuse revokes the family)
+    if ($path === '/auth/refresh' && $method === 'POST') {
+        if (!checkRateLimit('auth_refresh:' . getClientIp(), 60, 300)) {
+            jsonError('Too many token refresh attempts. Please wait a moment and try again.', 429);
+        }
+        $body = getJsonBody();
+        $raw = trim((string)($body['refreshToken'] ?? ($body['refresh_token'] ?? '')));
+        if ($raw === '' || strlen($raw) < 32) {
+            jsonError('Refresh token is required.', 401);
+        }
+        $hash = hash('sha256', $raw);
+        $stmt = $db->prepare("SELECT * FROM api_refresh_tokens WHERE tokenHash = ? LIMIT 1");
+        $stmt->execute([$hash]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) jsonError('Refresh token is invalid.', 401);
+        $now = time();
+        if (!empty($row['revokedAt'])) {
+            // A previously rotated/revoked token being replayed indicates possible theft:
+            // revoke the whole token family for that user.
+            oxyfitRevokeRefreshTokensForUser($db, (string)$row['userId'], 'reuse_detected');
+            logAudit('auth', 'refresh_token_reuse', 'user', (string)$row['userId'], 'Revoked refresh tokens after reuse of a rotated token.', ['tokenId' => $row['id']]);
+            jsonError('Refresh token has been revoked. Please sign in again.', 401, ['code' => 'refresh_token_revoked']);
+        }
+        if (!empty($row['expiresAt']) && strtotime((string)$row['expiresAt']) < $now) {
+            $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'expired' WHERE id = ?")->execute([date('c'), $row['id']]);
+            jsonError('Refresh token has expired. Please sign in again.', 401, ['code' => 'refresh_token_expired']);
+        }
+        $uStmt = $db->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+        $uStmt->execute([$row['userId']]);
+        $liveUser = $uStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$liveUser) {
+            $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'user_missing' WHERE id = ?")->execute([date('c'), $row['id']]);
+            jsonError('Account not found.', 401);
+        }
+        if (in_array(strtolower((string)($liveUser['status'] ?? 'active')), ['disabled', 'retired'], true)) {
+            oxyfitRevokeRefreshTokensForUser($db, (string)$row['userId'], 'account_disabled');
+            jsonError('Your account is disabled. Please contact the administrator.', 403);
+        }
+        if (!oxyfitUserAllowedOnHostTenant($db, $liveUser)) {
+            oxyfitRevokeRefreshTokensForUser($db, (string)$row['userId'], 'tenant_mismatch');
+            jsonError('This session is not authorized for this domain.', 403);
+        }
+        $bodyDevice = oxyfitDeviceCleanId($body['deviceId'] ?? ($_SERVER['HTTP_X_DEVICE_ID'] ?? ''));
+        $tokenDevice = (string)($row['deviceId'] ?? '');
+        if ($tokenDevice !== '' && $bodyDevice !== '' && !hash_equals($tokenDevice, $bodyDevice)) {
+            logAudit('auth', 'refresh_device_mismatch', 'user', (string)$liveUser['id'], 'Refresh token used from a different device.', ['tokenId' => $row['id']], $liveUser);
+            jsonError('Refresh token is not valid for this device.', 401);
+        }
+        $instId = (string)($liveUser['institutionId'] ?? 'inst_default');
+        $dto = sanitizeUserDto($liveUser, $db, 'all', $instId);
+        $dto['linkedStudentId'] = $liveUser['linkedStudentId'] ?? null;
+        $dto['mfaEnabled'] = !empty($liveUser['mfaEnabled']);
+        $newSession = bin2hex(random_bytes(24));
+        saveTokenInDb($newSession, $dto, $instId, $dto['activeBranchId']);
+        $newRefresh = oxyfitIssueRefreshToken($db, (string)$liveUser['id'], $instId, $tokenDevice !== '' ? $tokenDevice : ($bodyDevice !== '' ? $bodyDevice : null));
+        $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'rotated', replacedBy = ? WHERE id = ?")
+            ->execute([date('c'), $newRefresh['tokenHash'], $row['id']]);
+        logAudit('auth', 'token_refreshed', 'user', (string)$liveUser['id'], "Refresh token rotated for {$liveUser['username']}.", ['deviceId' => $tokenDevice ?: $bodyDevice], $dto);
+        jsonResponse([
+            'success' => true,
+            'token' => $newSession,
+            'accessToken' => $newSession,
+            'refreshToken' => $newRefresh['token'],
+            'tokenType' => 'Bearer',
+            'expiresIn' => OXYFIT_SESSION_MAX_SECONDS,
+            'refreshExpiresIn' => $newRefresh['expiresIn'],
+            'user' => $dto,
+            'buildId' => SERVER_BUILD_ID,
+        ]);
+    }
+
+    // 3c. Revoke refresh token / API session (explicit revocation, no auth oracle)
+    if ($path === '/auth/revoke' && $method === 'POST') {
+        if (!checkRateLimit('auth_revoke:' . getClientIp(), 120, 300)) {
+            jsonError('Too many requests. Please wait a moment and try again.', 429);
+        }
+        $body = getJsonBody();
+        $raw = trim((string)($body['refreshToken'] ?? ($body['refresh_token'] ?? '')));
+        if ($raw !== '' && strlen($raw) >= 16) {
+            try {
+                $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'client_revoked' WHERE tokenHash = ? AND revokedAt IS NULL")
+                    ->execute([date('c'), hash('sha256', $raw)]);
+            } catch (Throwable $e) {}
+        }
+        $bearer = getRequestBearerToken();
+        if ($bearer) {
+            try { $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$bearer]); } catch (Throwable $e) {}
+        }
+        jsonResponse(['success' => true, 'message' => 'Token revoked.']);
+    }
+
+    // 3d. Device registration & push-token readiness (self-service, tenant isolated)
+    if ($path === '/devices' && $method === 'GET') {
+        $user = requireAuth();
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        if ($path === '/devices') {
+            $stmt = $db->prepare("SELECT * FROM api_devices WHERE userId = ? AND institutionId = ? ORDER BY lastSeenAt DESC, createdAt DESC LIMIT 100");
+            $stmt->execute([(string)$user['id'], $instId]);
+            $devices = array_map('oxyfitDeviceDto', $stmt->fetchAll(PDO::FETCH_ASSOC));
+            jsonResponse(['success' => true, 'devices' => $devices, 'total' => count($devices)]);
+        }
+    }
+    if ($path === '/devices/push-config' && $method === 'GET') {
+        requireAuth();
+        $providerEnv = strtolower(trim((string)(getenv('OXYFIT_PUSH_PROVIDER') ?: '')));
+        $provider = in_array($providerEnv, ['fcm', 'apns', 'webpush', 'expo'], true) ? $providerEnv : 'unconfigured';
+        $vapid = trim((string)(getenv('OXYFIT_VAPID_PUBLIC_KEY') ?: ''));
+        $delivery = strtolower(trim((string)(getenv('OXYFIT_PUSH_DELIVERY_ENABLED') ?: ''))) === '1' && $provider !== 'unconfigured';
+        jsonResponse([
+            'success' => true,
+            'push' => [
+                'registrationEnabled' => true,
+                'provider' => $provider,
+                'providerConfigured' => $provider !== 'unconfigured',
+                'deliveryOperational' => $delivery,
+                'vapidPublicKey' => $vapid !== '' ? $vapid : null,
+                'registrationEndpoint' => '/api/v1/devices',
+                'note' => $delivery ? 'Push delivery is enabled on the server.' : 'Push tokens can be registered, but delivery is not yet enabled/verified. Do not assume notifications are delivered.',
+            ],
+        ]);
+    }
+    if ($path === '/devices' && $method === 'POST') {
+        $user = requireAuth();
+        if (!checkRateLimit('devices_register:' . (string)$user['id'], 60, 300)) {
+            jsonError('Too many device registration attempts. Please wait a moment and try again.', 429);
+        }
+        $body = getJsonBody();
+        $deviceId = oxyfitDeviceCleanId($body['deviceId'] ?? ($_SERVER['HTTP_X_DEVICE_ID'] ?? ''));
+        if ($deviceId === '') jsonError('A valid deviceId is required (letters, numbers, . _ : - only; max 160 characters).', 400);
+        $platform = strtolower(trim((string)($body['platform'] ?? 'web')));
+        if (!in_array($platform, ['ios', 'android', 'web', 'huawei', 'other'], true)) jsonError('Unsupported device platform.', 400);
+        $appVersion = oxyfitSafeText($body['appVersion'] ?? '', 40);
+        $osVersion = oxyfitSafeText($body['osVersion'] ?? '', 80);
+        $deviceName = oxyfitSafeText($body['deviceName'] ?? '', 160);
+        $pushToken = array_key_exists('pushToken', $body) ? trim((string)($body['pushToken'] ?? '')) : null;
+        $pushProvider = strtolower(trim((string)($body['pushProvider'] ?? '')));
+        if ($pushToken !== null && $pushToken !== '') {
+            if (strlen($pushToken) > 4096 || preg_match('/[\x00-\x1F\x7F]/', $pushToken)) jsonError('Push token is invalid.', 400);
+            if (!in_array($pushProvider, ['fcm', 'apns', 'webpush', 'expo'], true)) jsonError('pushProvider must be one of fcm, apns, webpush or expo when a pushToken is supplied.', 400);
+        } else {
+            $pushToken = '';
+            if (!in_array($pushProvider, ['fcm', 'apns', 'webpush', 'expo'], true)) $pushProvider = '';
+        }
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $now = date('c');
+        $existingStmt = $db->prepare("SELECT * FROM api_devices WHERE userId = ? AND deviceId = ? LIMIT 1");
+        $existingStmt->execute([(string)$user['id'], $deviceId]);
+        $existing = $existingStmt->fetch(PDO::FETCH_ASSOC);
+        if ($existing) {
+            $db->prepare("UPDATE api_devices SET institutionId = ?, platform = ?, appVersion = ?, osVersion = ?, deviceName = ?, pushToken = ?, pushProvider = ?, pushEnabled = ?, isActive = 1, lastSeenAt = ?, updatedAt = ? WHERE id = ?")
+                ->execute([$instId, $platform, $appVersion, $osVersion, $deviceName, $pushToken !== '' ? $pushToken : null, $pushProvider !== '' ? $pushProvider : null, $pushToken !== '' ? 1 : 0, $now, $now, $existing['id']]);
+            $id = $existing['id'];
+        } else {
+            $id = generateUuid('dev');
+            $db->prepare("INSERT INTO api_devices (id, userId, institutionId, deviceId, platform, appVersion, osVersion, deviceName, pushToken, pushProvider, pushEnabled, isActive, lastSeenAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)")
+                ->execute([$id, (string)$user['id'], $instId, $deviceId, $platform, $appVersion, $osVersion, $deviceName, $pushToken !== '' ? $pushToken : null, $pushProvider !== '' ? $pushProvider : null, $pushToken !== '' ? 1 : 0, $now, $now, $now]);
+        }
+        logAudit('devices', $existing ? 'device_updated' : 'device_registered', 'api_device', $id, "Device '{$deviceId}' registered for native/API use.", ['platform' => $platform, 'push' => $pushToken !== ''], $user, $instId, null);
+        $rowStmt = $db->prepare("SELECT * FROM api_devices WHERE id = ?");
+        $rowStmt->execute([$id]);
+        jsonResponse(['success' => true, 'device' => oxyfitDeviceDto($rowStmt->fetch(PDO::FETCH_ASSOC)), 'message' => 'Device registered.'], $existing ? 200 : 201);
+    }
+    if ($path === '/devices' && in_array($method, ['PUT', 'PATCH'], true)) {
+        $user = requireAuth();
+        $body = getJsonBody();
+        $deviceId = oxyfitDeviceCleanId($body['deviceId'] ?? ($body['id'] ?? ''));
+        if ($deviceId === '') jsonError('Device ID is required.', 400);
+        $stmt = $db->prepare("SELECT * FROM api_devices WHERE id = ? OR deviceId = ? LIMIT 1");
+        $stmt->execute([$deviceId, $deviceId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) jsonError('Device not found.', 404);
+        if ((string)$row['userId'] !== (string)$user['id'] || (string)$row['institutionId'] !== (string)($user['institutionId'] ?? 'inst_default')) {
+            jsonError('403 Forbidden. You can only manage your own devices.', 403);
+        }
+        $sets = [];
+        $params = [];
+        if (array_key_exists('deviceName', $body)) { $sets[] = 'deviceName = ?'; $params[] = oxyfitSafeText($body['deviceName'], 160); }
+        if (array_key_exists('appVersion', $body)) { $sets[] = 'appVersion = ?'; $params[] = oxyfitSafeText($body['appVersion'], 40); }
+        if (array_key_exists('osVersion', $body)) { $sets[] = 'osVersion = ?'; $params[] = oxyfitSafeText($body['osVersion'], 80); }
+        if (array_key_exists('isActive', $body)) { $sets[] = 'isActive = ?'; $params[] = filter_var($body['isActive'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0; }
+        if (array_key_exists('pushToken', $body)) {
+            $pt = trim((string)($body['pushToken'] ?? ''));
+            if ($pt !== '') {
+                if (strlen($pt) > 4096 || preg_match('/[\x00-\x1F\x7F]/', $pt)) jsonError('Push token is invalid.', 400);
+                $pp = strtolower(trim((string)($body['pushProvider'] ?? ($row['pushProvider'] ?? ''))));
+                if (!in_array($pp, ['fcm', 'apns', 'webpush', 'expo'], true)) jsonError('pushProvider must be one of fcm, apns, webpush or expo.', 400);
+                $sets[] = 'pushToken = ?'; $params[] = $pt;
+                $sets[] = 'pushProvider = ?'; $params[] = $pp;
+                $sets[] = 'pushEnabled = 1';
+            } else {
+                $sets[] = 'pushToken = NULL'; $sets[] = 'pushProvider = NULL'; $sets[] = 'pushEnabled = 0';
+            }
+        }
+        if (empty($sets)) jsonError('No permitted device fields supplied.', 400);
+        $now = date('c');
+        $sets[] = 'lastSeenAt = ?'; $params[] = $now;
+        $sets[] = 'updatedAt = ?'; $params[] = $now;
+        $params[] = $row['id'];
+        $db->prepare("UPDATE api_devices SET " . implode(', ', $sets) . " WHERE id = ?")->execute($params);
+        $rowStmt = $db->prepare("SELECT * FROM api_devices WHERE id = ?");
+        $rowStmt->execute([$row['id']]);
+        jsonResponse(['success' => true, 'device' => oxyfitDeviceDto($rowStmt->fetch(PDO::FETCH_ASSOC)), 'message' => 'Device updated.']);
+    }
+    if ($path === '/devices' && $method === 'DELETE') {
+        $user = requireAuth();
+        $deviceId = oxyfitDeviceCleanId($_GET['deviceId'] ?? ($_GET['id'] ?? ''));
+        if ($deviceId === '') jsonError('Device ID is required.', 400);
+        $stmt = $db->prepare("SELECT * FROM api_devices WHERE id = ? OR deviceId = ? LIMIT 1");
+        $stmt->execute([$deviceId, $deviceId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) jsonError('Device not found.', 404);
+        if ((string)$row['userId'] !== (string)$user['id'] || (string)$row['institutionId'] !== (string)($user['institutionId'] ?? 'inst_default')) {
+            jsonError('403 Forbidden. You can only remove your own devices.', 403);
+        }
+        $db->prepare("DELETE FROM api_devices WHERE id = ?")->execute([$row['id']]);
+        logAudit('devices', 'device_removed', 'api_device', $row['id'], "Device '{$row['deviceId']}' removed.", [], $user, (string)$row['institutionId'], null);
+        jsonResponse(['success' => true, 'message' => 'Device removed.']);
     }
 
     // 4. Change Password (Authenticated User Self-Service)

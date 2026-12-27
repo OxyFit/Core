@@ -3,7 +3,7 @@
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/business_categories.php';
-foreach ([__DIR__ . '/../public/_domains.php', __DIR__ . '/../config/_domains.php'] as $oxyDomainFile) {
+foreach ([__DIR__ . '/../config/_domains.php', __DIR__ . '/../public/_domains.php'] as $oxyDomainFile) {
     if (is_file($oxyDomainFile)) { require_once $oxyDomainFile; break; }
 }
 
@@ -2721,6 +2721,10 @@ function oxyfitDefaultPricingConfig() {
     return [
         'configured' => false,
         'checkoutEnabled' => false,
+        'active' => true,
+        'effectiveFrom' => null,
+        'trialDays' => 0,
+        'version' => 1,
         'currency' => 'INR',
         'currencySymbol' => '₹',
         'includedBranches' => 1,
@@ -2736,8 +2740,11 @@ function oxyfitDefaultPricingConfig() {
         'defaultCycle' => 'monthly',
         'planName' => 'OxyFit Subscription',
         'planSummary' => 'Complete OxyFit platform with one branch included. Additional branches are paid add-ons.',
+        'plans' => [],
         'inclusions' => [],
         'addons' => [],
+        'addonCatalog' => [],
+        'discounts' => [],
         'notes' => '',
         'updatedAt' => null,
         'updatedBy' => null,
@@ -2782,7 +2789,7 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
         $out['currencySymbol'] = $symbolMap[$currency] ?? $currency;
     }
 
-    $parseMoney = static function ($value, string $label, bool $required, array &$errors) {
+    $parseMoney = static function ($value, string $label, bool $required, array &$errors, bool $allowZero = false) {
         if ($value === null || $value === '' || (is_string($value) && trim($value) === '')) {
             if ($required) $errors[] = $label . ' is required.';
             return null;
@@ -2791,16 +2798,21 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
             $errors[] = $label . ' must be a valid non-negative amount.';
             return null;
         }
+        if (!$allowZero && (float)$value <= 0) {
+            $errors[] = $label . ' must be greater than zero.';
+            return null;
+        }
         return round((float)$value, 2);
     };
     // Rates may be left empty to keep pricing unconfigured (draft); they are never guessed or defaulted.
     $base = $parseMoney($in['baseSubscription'] ?? null, 'Base subscription', false, $errors);
-    if ($base !== null && $base <= 0) $errors[] = 'Base subscription must be greater than zero.';
     $addon = $parseMoney($in['branchAddOnRate'] ?? null, 'Branch add-on rate', false, $errors);
-    if ($addon !== null && $addon <= 0) $errors[] = 'Branch add-on rate must be greater than zero so additional branches are paid add-ons.';
+    if ($addon !== null && $addon <= 0) {
+        $errors[] = 'Branch add-on rate must be greater than zero so additional branches are paid add-ons.';
+    }
     $out['baseSubscription'] = $base;
     $out['branchAddOnRate'] = $addon;
-    $out['includedBranches'] = 1; // One branch is always included in the base subscription.
+    $out['includedBranches'] = 1; // Legacy top-level config always includes one branch.
 
     $taxRate = $in['taxRate'] ?? 0;
     if (!is_numeric($taxRate) || (float)$taxRate < 0 || (float)$taxRate > 100) {
@@ -2858,19 +2870,183 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
     $out['addons'] = $cleanList($in['addons'] ?? [], 30, 180);
     $out['notes'] = oxyfitSafeText($in['notes'] ?? '', 1200);
     $out['checkoutEnabled'] = filter_var($in['checkoutEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN) === true;
+    $out['active'] = array_key_exists('active', $in) ? filter_var($in['active'], FILTER_VALIDATE_BOOLEAN) === true : true;
+    $trialDays = isset($in['trialDays']) && $in['trialDays'] !== '' ? (int)$in['trialDays'] : 0;
+    if ($trialDays < 0 || $trialDays > 365) { $errors[] = 'Trial days must be between 0 and 365.'; $trialDays = 0; }
+    $out['trialDays'] = $trialDays;
+    $effectiveFrom = trim((string)($in['effectiveFrom'] ?? ''));
+    if ($effectiveFrom !== '') {
+        $ed = DateTime::createFromFormat('Y-m-d', $effectiveFrom);
+        if (!$ed || $ed->format('Y-m-d') !== $effectiveFrom) {
+            $errors[] = 'Effective date must be a valid YYYY-MM-DD date.';
+            $effectiveFrom = '';
+        }
+    }
+    $out['effectiveFrom'] = $effectiveFrom !== '' ? $effectiveFrom : null;
     $out['updatedAt'] = date('c');
     $out['updatedBy'] = 'root';
+
+    // Multi-plan catalog. Plans carry their own branch inclusion, add-on pricing, trial and effective date.
+    $plansIn = $in['plans'] ?? null;
+    $plans = [];
+    if (is_array($plansIn) && !empty($plansIn)) {
+        $seenPlanIds = [];
+        foreach ($plansIn as $idx => $planIn) {
+            if (!is_array($planIn)) continue;
+            $pid = preg_replace('/[^A-Za-z0-9_\-]/', '', (string)($planIn['id'] ?? '')) ?? '';
+            if ($pid === '' || isset($seenPlanIds[$pid])) $pid = 'plan_' . ($idx + 1);
+            if (isset($seenPlanIds[$pid])) $pid .= '_' . ($idx + 1);
+            $seenPlanIds[$pid] = true;
+            $pname = oxyfitSafeText($planIn['name'] ?? ('Plan ' . ($idx + 1)), 120);
+            if ($pname === '') $pname = 'Plan ' . ($idx + 1);
+            $pBase = $parseMoney($planIn['basePrice'] ?? ($planIn['baseSubscription'] ?? null), "Plan '{$pname}' base price", false, $errors);
+            $pAddon = $parseMoney($planIn['additionalBranchPrice'] ?? ($planIn['branchAddOnRate'] ?? null), "Plan '{$pname}' additional branch price", false, $errors);
+            $pIncluded = isset($planIn['includedBranches']) ? (int)$planIn['includedBranches'] : 1;
+            if ($pIncluded < 1 || $pIncluded > 500) { $errors[] = "Plan '{$pname}' included branches must be between 1 and 500."; $pIncluded = 1; }
+            $pEffective = trim((string)($planIn['effectiveFrom'] ?? ''));
+            if ($pEffective !== '') {
+                $pd = DateTime::createFromFormat('Y-m-d', $pEffective);
+                if (!$pd || $pd->format('Y-m-d') !== $pEffective) {
+                    $errors[] = "Plan '{$pname}' effective date must be YYYY-MM-DD.";
+                    $pEffective = '';
+                }
+            }
+            $pTrials = isset($planIn['trialDays']) && $planIn['trialDays'] !== '' ? (int)$planIn['trialDays'] : 0;
+            if ($pTrials < 0 || $pTrials > 365) { $errors[] = "Plan '{$pname}' trial days must be between 0 and 365."; $pTrials = 0; }
+            $plans[] = [
+                'id' => $pid,
+                'name' => $pname,
+                'summary' => oxyfitSafeText($planIn['summary'] ?? '', 600),
+                'basePrice' => $pBase,
+                'includedBranches' => $pIncluded,
+                'additionalBranchPrice' => $pAddon,
+                'trialDays' => $pTrials,
+                'effectiveFrom' => $pEffective !== '' ? $pEffective : null,
+                'active' => array_key_exists('active', $planIn) ? filter_var($planIn['active'], FILTER_VALIDATE_BOOLEAN) === true : true,
+            ];
+            if (count($plans) >= 50) break;
+        }
+    }
+    if (empty($plans) && ($base !== null || $addon !== null || !array_key_exists('plans', $in))) {
+        $plans[] = [
+            'id' => 'default',
+            'name' => $out['planName'],
+            'summary' => $out['planSummary'],
+            'basePrice' => $base,
+            'includedBranches' => 1,
+            'additionalBranchPrice' => $addon,
+            'trialDays' => $out['trialDays'],
+            'effectiveFrom' => $out['effectiveFrom'],
+            'active' => $out['active'],
+        ];
+    }
+    $out['plans'] = $plans;
+    // Keep legacy top-level fields synchronised with the primary active plan for backward compatibility.
+    if (!empty($plans)) {
+        $primary = null;
+        foreach ($plans as $pl) { if (!empty($pl['active']) && $pl['basePrice'] !== null) { $primary = $pl; break; } }
+        if (!$primary) $primary = $plans[0];
+        if (array_key_exists('plans', $in) && !array_key_exists('baseSubscription', $in)) $out['baseSubscription'] = $primary['basePrice'];
+        if (array_key_exists('plans', $in) && !array_key_exists('branchAddOnRate', $in)) $out['branchAddOnRate'] = $primary['additionalBranchPrice'];
+        if (array_key_exists('plans', $in) && $base === null) $base = $primary['basePrice'];
+        if (array_key_exists('plans', $in) && $addon === null) $addon = $primary['additionalBranchPrice'];
+    }
+
+    // Priced add-on catalogue (legacy plain-text addons remain supported above).
+    $addonCatalogIn = $in['addonCatalog'] ?? [];
+    $addonCatalog = [];
+    if (is_array($addonCatalogIn)) {
+        foreach ($addonCatalogIn as $idx => $ad) {
+            if (!is_array($ad)) continue;
+            $aid = preg_replace('/[^A-Za-z0-9_\-]/', '', (string)($ad['id'] ?? '')) ?? '';
+            if ($aid === '') $aid = 'addon_' . ($idx + 1);
+            $alabel = oxyfitSafeText($ad['label'] ?? ($ad['name'] ?? ''), 120);
+            if ($alabel === '') continue;
+            $aprice = $parseMoney($ad['price'] ?? null, "Add-on '{$alabel}' price", true, $errors, true);
+            if ($aprice === null) continue;
+            $aunit = strtolower(trim((string)($ad['unit'] ?? 'monthly')));
+            if (!in_array($aunit, ['monthly', 'cycle'], true)) $aunit = 'monthly';
+            $addonCatalog[] = [
+                'id' => $aid, 'label' => $alabel, 'price' => $aprice, 'unit' => $aunit,
+                'active' => array_key_exists('active', $ad) ? filter_var($ad['active'], FILTER_VALIDATE_BOOLEAN) === true : true,
+            ];
+            if (count($addonCatalog) >= 30) break;
+        }
+    }
+    $out['addonCatalog'] = $addonCatalog;
+
+    // Discount codes / promotions (optional; applied only when explicitly supplied in a quote).
+    $discountsIn = $in['discounts'] ?? [];
+    $discounts = [];
+    if (is_array($discountsIn)) {
+        $seenCodes = [];
+        foreach ($discountsIn as $dcIn) {
+            if (!is_array($dcIn)) continue;
+            $code = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '', (string)($dcIn['code'] ?? '')) ?? '');
+            if ($code === '' || isset($seenCodes[$code])) continue;
+            $dtype = strtolower(trim((string)($dcIn['type'] ?? 'percent')));
+            if (!in_array($dtype, ['percent', 'fixed'], true)) $dtype = 'percent';
+            $dval = is_numeric($dcIn['value'] ?? null) ? (float)$dcIn['value'] : -1;
+            if ($dval < 0 || ($dtype === 'percent' && $dval > 100)) {
+                $errors[] = "Discount '{$code}' has an invalid value.";
+                continue;
+            }
+            $exp = trim((string)($dcIn['expiresAt'] ?? ''));
+            if ($exp !== '') {
+                $xd = DateTime::createFromFormat('Y-m-d', $exp);
+                if (!$xd || $xd->format('Y-m-d') !== $exp) { $errors[] = "Discount '{$code}' expiry must be YYYY-MM-DD."; $exp = ''; }
+            }
+            $seenCodes[$code] = true;
+            $discounts[] = [
+                'code' => $code, 'label' => oxyfitSafeText($dcIn['label'] ?? $code, 100), 'type' => $dtype,
+                'value' => round($dval, 2), 'expiresAt' => $exp !== '' ? $exp : null,
+                'active' => array_key_exists('active', $dcIn) ? filter_var($dcIn['active'], FILTER_VALIDATE_BOOLEAN) === true : true,
+            ];
+            if (count($discounts) >= 30) break;
+        }
+    }
+    $out['discounts'] = $discounts;
+
     $out['configured'] = $base !== null && $base > 0 && $addon !== null && $addon > 0;
     if (!$out['configured']) {
         $out['checkoutEnabled'] = false;
     }
+    $out['version'] = max(1, (int)($in['version'] ?? 1));
     return $out;
 }
-
 function oxyfitPublicPricingPayload(array $cfg) {
+    $today = gmdate('Y-m-d');
+    $plans = [];
+    foreach (($cfg['plans'] ?? []) as $pl) {
+        if (!is_array($pl) || empty($pl['active'])) continue;
+        $eff = trim((string)($pl['effectiveFrom'] ?? ''));
+        if ($eff !== '' && $eff > $today) continue;
+        $plans[] = [
+            'id' => $pl['id'] ?? '', 'name' => $pl['name'] ?? '', 'summary' => $pl['summary'] ?? '',
+            'basePrice' => $pl['basePrice'] ?? null,
+            'includedBranches' => (int)($pl['includedBranches'] ?? 1),
+            'additionalBranchPrice' => $pl['additionalBranchPrice'] ?? null,
+            'trialDays' => (int)($pl['trialDays'] ?? 0),
+            'effectiveFrom' => $pl['effectiveFrom'] ?? null,
+            'configured' => is_numeric($pl['basePrice'] ?? null) && (float)$pl['basePrice'] > 0
+                && is_numeric($pl['additionalBranchPrice'] ?? null) && (float)$pl['additionalBranchPrice'] > 0,
+        ];
+    }
+    $addonCatalog = [];
+    foreach (($cfg['addonCatalog'] ?? []) as $ad) {
+        if (!is_array($ad) || empty($ad['active'])) continue;
+        $addonCatalog[] = ['id' => $ad['id'] ?? '', 'label' => $ad['label'] ?? '', 'price' => $ad['price'] ?? null, 'unit' => $ad['unit'] ?? 'monthly'];
+    }
+    $effectiveFrom = $cfg['effectiveFrom'] ?? null;
+    $activeNow = !array_key_exists('active', $cfg) || $cfg['active'] !== false;
+    if ($effectiveFrom && $effectiveFrom > $today) $activeNow = false;
     return [
         'configured' => (bool)$cfg['configured'],
         'checkoutEnabled' => (bool)$cfg['checkoutEnabled'],
+        'active' => $activeNow,
+        'effectiveFrom' => $effectiveFrom,
+        'trialDays' => (int)($cfg['trialDays'] ?? 0),
+        'version' => (int)($cfg['version'] ?? 1),
         'currency' => $cfg['currency'],
         'currencySymbol' => $cfg['currencySymbol'],
         'includedBranches' => 1,
@@ -2882,19 +3058,27 @@ function oxyfitPublicPricingPayload(array $cfg) {
         'defaultCycle' => $cfg['defaultCycle'],
         'planName' => $cfg['planName'],
         'planSummary' => $cfg['planSummary'],
+        'plans' => $plans,
         'inclusions' => $cfg['inclusions'],
         'addons' => $cfg['addons'],
+        'addonCatalog' => $addonCatalog,
         'notes' => $cfg['notes'],
         'formula' => 'Total = Base Subscription + (Additional Branches × Branch Add-on Rate) + Applicable Taxes',
     ];
 }
-
 /**
  * Server-side authoritative quote computation. Never accepts client-supplied prices or totals.
  */
-function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '') {
+function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array $options = []) {
     if (empty($cfg['configured'])) {
         return ['success' => false, 'error' => 'Pricing has not been configured yet. Please contact us for a quote.'];
+    }
+    $today = gmdate('Y-m-d');
+    if (array_key_exists('active', $cfg) && $cfg['active'] === false) {
+        return ['success' => false, 'error' => 'Subscription pricing is currently inactive. Please contact us for a quote.'];
+    }
+    if (!empty($cfg['effectiveFrom']) && (string)$cfg['effectiveFrom'] > $today) {
+        return ['success' => false, 'error' => 'Subscription pricing is not effective yet. Please contact us for a quote.'];
     }
     if (is_string($branches) && !preg_match('/^\d+$/', trim($branches))) {
         return ['success' => false, 'error' => 'Number of branches must be a whole number.'];
@@ -2922,17 +3106,94 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '') {
     }
     if (!$cycle) $cycle = ['key' => 'monthly', 'label' => 'Monthly', 'months' => 1, 'discountPct' => 0];
 
-    $included = 1;
-    $additional = max(0, $branches - $included);
+    // Resolve the selected plan (server-side catalogue only; client-supplied prices are ignored).
     $base = round((float)$cfg['baseSubscription'], 2);
     $rate = round((float)$cfg['branchAddOnRate'], 2);
+    $included = 1;
+    $planId = trim((string)($options['planId'] ?? ''));
+    $planName = (string)($cfg['planName'] ?? 'OxyFit Subscription');
+    $trialDays = (int)($cfg['trialDays'] ?? 0);
+    $plans = is_array($cfg['plans'] ?? null) ? $cfg['plans'] : [];
+    $selectedPlan = null;
+    if ($planId !== '') {
+        foreach ($plans as $pl) {
+            if (is_array($pl) && (string)($pl['id'] ?? '') === $planId) { $selectedPlan = $pl; break; }
+        }
+        if (!$selectedPlan) return ['success' => false, 'error' => 'The selected subscription plan is not available.'];
+    } else {
+        foreach ($plans as $pl) {
+            if (!is_array($pl) || empty($pl['active'])) continue;
+            $eff = trim((string)($pl['effectiveFrom'] ?? ''));
+            if ($eff !== '' && $eff > $today) continue;
+            if (is_numeric($pl['basePrice'] ?? null) && (float)$pl['basePrice'] > 0) { $selectedPlan = $pl; break; }
+        }
+    }
+    if ($selectedPlan) {
+        if (empty($selectedPlan['active'])) return ['success' => false, 'error' => 'The selected subscription plan is inactive.'];
+        $pEff = trim((string)($selectedPlan['effectiveFrom'] ?? ''));
+        if ($pEff !== '' && $pEff > $today) return ['success' => false, 'error' => 'The selected subscription plan is not effective yet.'];
+        if (!is_numeric($selectedPlan['basePrice'] ?? null) || (float)$selectedPlan['basePrice'] <= 0
+            || !is_numeric($selectedPlan['additionalBranchPrice'] ?? null) || (float)$selectedPlan['additionalBranchPrice'] <= 0) {
+            return ['success' => false, 'error' => 'The selected subscription plan is not fully configured.'];
+        }
+        $base = round((float)$selectedPlan['basePrice'], 2);
+        $rate = round((float)$selectedPlan['additionalBranchPrice'], 2);
+        $included = max(1, (int)($selectedPlan['includedBranches'] ?? 1));
+        $planName = (string)($selectedPlan['name'] ?? $planName);
+        $trialDays = (int)($selectedPlan['trialDays'] ?? $trialDays);
+        $planId = (string)($selectedPlan['id'] ?? 'default');
+    }
+    $additional = max(0, $branches - $included);
     $months = max(1, (int)($cycle['months'] ?? 1));
     $discountPct = (float)($cycle['discountPct'] ?? 0);
     $branchAddOns = round($additional * $rate, 2);
     $periodBase = round($base + $branchAddOns, 2);
-    $multiplied = round($periodBase * $months, 2);
-    $discountAmount = round($multiplied * ($discountPct / 100), 2);
-    $subtotal = round($multiplied - $discountAmount, 2);
+
+    // Optional priced add-ons selected by id and quantity.
+    $addonLines = [];
+    $addonTotal = 0.0;
+    $requestedAddons = is_array($options['addons'] ?? null) ? $options['addons'] : [];
+    $catalog = is_array($cfg['addonCatalog'] ?? null) ? $cfg['addonCatalog'] : [];
+    foreach ($requestedAddons as $req) {
+        $aid = is_array($req) ? (string)($req['id'] ?? '') : (string)$req;
+        $qty = is_array($req) && isset($req['quantity']) ? (int)$req['quantity'] : 1;
+        if ($aid === '') continue;
+        if ($qty < 1 || $qty > 1000) return ['success' => false, 'error' => 'Add-on quantity must be between 1 and 1,000.'];
+        $found = null;
+        foreach ($catalog as $ad) {
+            if (is_array($ad) && (string)($ad['id'] ?? '') === $aid && !empty($ad['active'])) { $found = $ad; break; }
+        }
+        if (!$found) return ['success' => false, 'error' => 'One of the selected add-ons is not available.'];
+        if (!is_numeric($found['price'] ?? null) || (float)$found['price'] < 0) return ['success' => false, 'error' => 'Add-on pricing is not configured.'];
+        $unitPrice = round((float)$found['price'], 2);
+        $lineMultiplier = (($found['unit'] ?? 'monthly') === 'cycle') ? 1 : $months;
+        $lineTotal = round($unitPrice * $lineMultiplier * $qty, 2);
+        $addonTotal = round($addonTotal + $lineTotal, 2);
+        $addonLines[] = ['id' => $found['id'], 'label' => (string)$found['label'], 'quantity' => $qty, 'unit' => (string)($found['unit'] ?? 'monthly'), 'unitPrice' => $unitPrice, 'total' => $lineTotal];
+        if (count($addonLines) >= 30) break;
+    }
+
+    $multiplied = round(($periodBase + $addonTotal) * $months, 2);
+    $cycleDiscountAmount = round($multiplied * ($discountPct / 100), 2);
+    $afterCycleDiscount = round($multiplied - $cycleDiscountAmount, 2);
+
+    // Optional promotion/discount code (validated against central config).
+    $promoCode = strtoupper(trim((string)($options['discountCode'] ?? '')));
+    $promoDiscountAmount = 0.0;
+    $promoApplied = null;
+    if ($promoCode !== '') {
+        $promo = null;
+        foreach (($cfg['discounts'] ?? []) as $dc) {
+            if (is_array($dc) && strtoupper((string)($dc['code'] ?? '')) === $promoCode && !empty($dc['active'])) { $promo = $dc; break; }
+        }
+        if (!$promo) return ['success' => false, 'error' => 'The discount code is invalid or inactive.'];
+        if (!empty($promo['expiresAt']) && (string)$promo['expiresAt'] < $today) return ['success' => false, 'error' => 'The discount code has expired.'];
+        if (($promo['type'] ?? 'percent') === 'fixed') $promoDiscountAmount = min($afterCycleDiscount, round((float)$promo['value'], 2));
+        else $promoDiscountAmount = round($afterCycleDiscount * ((float)$promo['value'] / 100), 2);
+        $promoApplied = ['code' => $promo['code'], 'label' => $promo['label'] ?? $promo['code'], 'type' => $promo['type'] ?? 'percent', 'value' => (float)$promo['value']];
+    }
+    $discountAmount = round($cycleDiscountAmount + $promoDiscountAmount, 2);
+    $subtotal = max(0, round($afterCycleDiscount - $promoDiscountAmount, 2));
     $taxRate = (float)($cfg['taxRate'] ?? 0);
     $taxAmount = round($subtotal * ($taxRate / 100), 2);
     $total = round($subtotal + $taxAmount, 2);
@@ -2942,15 +3203,23 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '') {
             'currency' => $cfg['currency'],
             'currencySymbol' => $cfg['currencySymbol'],
             'branches' => $branches,
+            'planId' => $planId !== '' ? $planId : 'default',
+            'planName' => $planName,
             'includedBranches' => $included,
             'additionalBranches' => $additional,
             'baseSubscription' => $base,
             'branchAddOnRate' => $rate,
             'branchAddOns' => $branchAddOns,
+            'addonLines' => $addonLines,
+            'addonTotal' => $addonTotal,
+            'trialDays' => $trialDays,
             'billingCycle' => $cycle['key'],
             'billingCycleLabel' => $cycle['label'],
             'billingMonths' => $months,
             'discountPct' => $discountPct,
+            'cycleDiscountAmount' => $cycleDiscountAmount,
+            'discountCode' => $promoApplied,
+            'promoDiscountAmount' => $promoDiscountAmount,
             'discountAmount' => $discountAmount,
             'subtotal' => $subtotal,
             'taxRate' => $taxRate,
@@ -2963,13 +3232,57 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '') {
     ];
 }
 
-function oxyfitSavePricingConfig(PDO $db, array $cfg) {
-    $json = json_encode($cfg, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+function oxyfitSavePricingConfig(PDO $db, array $cfg, ?array $actor = null) {
     $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-    $sql = $driver === 'mysql'
-        ? "REPLACE INTO config (`key`, `value`) VALUES ('platformPricingConfig', ?)"
-        : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES ('platformPricingConfig', ?)";
-    $db->prepare($sql)->execute([$json]);
+    $upsert = static function (string $key, string $value) use ($db, $driver) {
+        $sql = $driver === 'mysql'
+            ? "REPLACE INTO config (`key`, `value`) VALUES (?, ?)"
+            : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES (?, ?)";
+        $db->prepare($sql)->execute([$key, $value]);
+    };
+    $previous = oxyfitGetPricingConfig($db);
+    $history = [];
+    try {
+        $hStmt = $db->prepare("SELECT `value` FROM config WHERE `key` = 'platformPricingHistory' LIMIT 1");
+        $hStmt->execute();
+        $decodedHistory = json_decode((string)$hStmt->fetchColumn(), true);
+        if (is_array($decodedHistory)) $history = $decodedHistory;
+    } catch (Throwable $e) {}
+    $newVersion = max(1, (int)($previous['version'] ?? 1)) + 1;
+    $cfg['version'] = $newVersion;
+    $cfg['updatedAt'] = date('c');
+    $cfg['updatedBy'] = $actor ? (string)($actor['username'] ?? ($actor['id'] ?? 'root')) : ($cfg['updatedBy'] ?? 'root');
+    $entry = [
+        'version' => $newVersion,
+        'savedAt' => $cfg['updatedAt'],
+        'savedBy' => $cfg['updatedBy'],
+        'configured' => !empty($cfg['configured']),
+        'checkoutEnabled' => !empty($cfg['checkoutEnabled']),
+        'active' => !array_key_exists('active', $cfg) || $cfg['active'] !== false,
+        'currency' => $cfg['currency'] ?? 'INR',
+        'planCount' => count($cfg['plans'] ?? []),
+        'summary' => sprintf('v%d saved: %d plan(s), tax %s%%, checkout %s', $newVersion, count($cfg['plans'] ?? []), (string)($cfg['taxRate'] ?? 0), !empty($cfg['checkoutEnabled']) ? 'enabled' : 'disabled'),
+        'config' => $cfg,
+    ];
+    array_unshift($history, $entry);
+    if (count($history) > 50) $history = array_slice($history, 0, 50);
+    $json = json_encode($cfg, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $upsert('platformPricingConfig', $json);
+    $upsert('platformPricingHistory', json_encode($history, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    return $cfg;
+}
+
+function oxyfitGetPricingHistory(?PDO $db = null): array {
+    $db = $db ?: (function_exists('getDB') ? getDB() : null);
+    if (!$db) return [];
+    try {
+        $stmt = $db->prepare("SELECT `value` FROM config WHERE `key` = 'platformPricingHistory' LIMIT 1");
+        $stmt->execute();
+        $decoded = json_decode((string)$stmt->fetchColumn(), true);
+        return is_array($decoded) ? $decoded : [];
+    } catch (Throwable $e) {
+        return [];
+    }
 }
 
 /**

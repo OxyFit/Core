@@ -4,7 +4,7 @@
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 
 // Block direct HTTP access to sensitive config, SQLite/JSON data, scripts & dotfiles
-if (preg_match('#^/(config/|includes/|scripts/|tests/|backups/|uploads/forms/|public/_[^/]*\.php$|schema\.sql$|db\.json$|oxyfit_manager\.sqlite|version\.txt$|\.)#i', $uri)) {
+if (preg_match('#^/(config/|includes/|scripts/|tests/|backups/|audit/|whatsapp-bridge/|uploads/forms/|public/_[^/]*\.php$|schema\.sql$|db\.json$|seed\.php$|router\.php$|oxyfit_manager\.sqlite|version\.txt$|[^/]+\.(md|markdown)$|\.)#i', $uri)) {
     http_response_code(403);
     exit('403 Forbidden');
 }

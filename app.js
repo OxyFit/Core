@@ -795,7 +795,7 @@ if (document.readyState === 'loading') {
 const OXYFIT_ROLES = ['root', 'admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
 const OXYFIT_ASSIGNABLE_ROLES = ['admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
 const OXYFIT_ROLE_LABELS = {
-  root: 'OWNER',
+  root: 'PLATFORM ADMIN',
   admin: 'ADMIN',
   global_manager: 'GLOBAL MANAGER',
   branch_manager: 'BRANCH MANAGER',
@@ -1075,6 +1075,8 @@ new MutationObserver(() => {
 function canUserAccessModule(module, action = 'view') {
   const role = String(appState.userRole || 'viewer').toLowerCase();
   if (isSuperAdminRole(role)) return true;
+  const crmModule = ['enquiries', 'crm', 'leads'].includes(String(module || '').toLowerCase());
+  if (crmModule && !['admin', 'global_manager', 'branch_manager'].includes(normalizeRoleKey(role))) return false;
   const user = appState.currentUser || {};
   const aliases = {
     students: ['students', 'members'],
@@ -1143,12 +1145,12 @@ const OPS_TAB_PERMISSION_MAP = {
 const OPS_ROLE_DEFAULT_TABS = {
   global_manager: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'financials', 'expenses', 'branches', 'schedule', 'support', 'manager-users', 'forms', 'pt', 'bmi'],
   branch_manager: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'financials', 'expenses', 'branches', 'schedule', 'support', 'manager-users', 'pt', 'bmi'],
-  receptionist: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'financials', 'expenses', 'schedule', 'support'],
-  instructor: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'schedule', 'support', 'pt', 'bmi'],
-  viewer: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'schedule', 'support']
+  receptionist: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'financials', 'expenses', 'schedule', 'support'],
+  instructor: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'schedule', 'support', 'pt', 'bmi'],
+  viewer: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'schedule', 'support']
 };
 
-const OPS_TAB_PRIORITY = ['dashboard', 'directory', 'enquiries', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'financials', 'expenses', 'schedule', 'branches', 'support', 'manager-users', 'forms', 'pt', 'bmi'];
+const OPS_TAB_PRIORITY = ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'financials', 'expenses', 'schedule', 'branches', 'support', 'manager-users', 'forms', 'pt', 'bmi', 'enquiries'];
 
 /** Resolve configurable industry terminology (Member / Trainer / Branch / etc.). */
 function tTerm(key, fallback = '') {
@@ -1207,6 +1209,7 @@ function isMemberApprovalManagerRole(role) {
 
 function isTabAllowedForRole(tabId, role, adminSec = null) {
   const r = String(role || 'viewer').toLowerCase();
+  if (tabId === 'enquiries' && !isSuperAdminRole(r) && !['admin', 'global_manager', 'branch_manager'].includes(normalizeRoleKey(r))) return false;
   if (isSuperAdminRole(r)) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
     if (tabId === 'admin-settings') {
@@ -1233,6 +1236,9 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
       return true;
     }
     if (tabId === 'admin-settings' && adminSec === 'approvals' && isMemberApprovalManagerRole(r)) {
+      return true;
+    }
+    if (tabId === 'admin-settings' && adminSec === 'subscription' && ['global_manager', 'admin'].includes(normalizeRoleKey(r))) {
       return true;
     }
     return false;
@@ -2698,14 +2704,15 @@ function applyRolePermissions() {
     // NOTE: tenant "admin" role is handled by the tenant-admin branch above. Operational roles
     // here are global_manager / branch_manager / receptionist (plus instructor / viewer).
     const canApprovals = isMemberApprovalManagerRole(role) && role !== 'admin';
-    const showAdminSide = mgrRbac || canApprovals;
+    const canSubscription = ['global_manager'].includes(role) || canUserAccessModule('subscriptions', 'manage');
+    const showAdminSide = mgrRbac || canApprovals || canSubscription;
     adminSec?.classList.toggle('hidden', !showAdminSide);
     if (adminSec) {
       adminSec.style.display = showAdminSide ? 'block' : 'none';
       if (showAdminSide) {
         adminSec.querySelectorAll('[data-tab]').forEach(el => {
           const sec = el.getAttribute('data-admin-sec');
-          const permitted = (sec === 'rbac' && mgrRbac) || (sec === 'approvals' && canApprovals);
+          const permitted = (sec === 'rbac' && mgrRbac) || (sec === 'approvals' && canApprovals) || (sec === 'subscription' && canSubscription);
           el.classList.toggle('hidden', !permitted);
         });
       }
@@ -3801,6 +3808,7 @@ function switchAdminSection(secName, pushHistory = true) {
   if (secName === 'users') renderAdminUsersTable();
   if (secName === 'approvals') loadMemberApprovalsSection();
   if (secName === 'pricing') loadPlatformPricingForm();
+  if (secName === 'subscription') loadTenantSubscriptionSection();
   if (secName === 'payments') loadAdminPaymentGateway();
   if (secName === 'tax') loadTaxSettings();
   if (secName === 'plans') loadPlanFees();
@@ -3861,6 +3869,7 @@ async function renderAllViews() {
     if (appState.activeTab === 'pt') { try { await loadPtSection(); } catch (e) {} }
     if (appState.activeTab === 'bmi') { try { await loadBmiSection(); } catch (e) {} }
     if (appState.activeAdminSec === 'pricing') { try { loadPlatformPricingForm(); } catch (e) {} }
+    if (appState.activeAdminSec === 'subscription') { try { loadTenantSubscriptionSection(); } catch (e) {} }
     if (!['admin-dashboard', 'admin-settings', 'enquiries', 'forms', 'pt', 'bmi'].includes(appState.activeTab)) {
       safe(renderDashboard);
       safe(renderAttendance);
@@ -6975,7 +6984,7 @@ function renderManagerUsers() {
           <div class="flex items-center gap-2.5">
             <img class="w-8 h-8 rounded-[12px] object-cover border border-slate-200 bg-white shrink-0" src="${escHtml(u.avatar || DEFAULT_AVATAR)}" alt=""/>
             <div>
-              <div class="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5 min-w-0"><span class="truncate">${escHtml(u.name)}</span>${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[12px]">PRIMARY ${escHtml(isRoot ? 'OWNER' : 'ADMIN')}</span>` : ''}</div>
+              <div class="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5 min-w-0"><span class="truncate">${escHtml(u.name)}</span>${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[12px]">PRIMARY ${escHtml(isRoot ? 'PLATFORM ADMIN' : 'ADMIN')}</span>` : ''}</div>
               <div class="text-[10px] font-mono text-slate-500">@${escHtml(u.username)}${u.email ? ' • ' + escHtml(u.email) : ''}</div>
             </div>
           </div>
@@ -7045,7 +7054,7 @@ function renderAdminUsersTable() {
     const rowLocked = isProtected || (!isRoot && isReserved);
     const badgeRole = isSuperAdminRole(roleKey) ? 'root' : (isMemberPortalRole(roleKey) ? 'member' : roleKey);
     const isPrimary = isRoot ? (unLow === 'root' || roleKey === 'root') : (unLow === 'admin' || roleKey === 'admin');
-    const primaryLabel = isRoot ? 'PRIMARY OWNER' : 'PRIMARY ADMIN';
+    const primaryLabel = isRoot ? 'PRIMARY PLATFORM ADMIN' : 'PRIMARY ADMIN';
     return `
       <tr class="${isPrimary ? 'bg-amber-50/70 border-b-2 border-amber-200' : 'hover:bg-slate-50'} cursor-pointer ${st === 'retired' ? 'opacity-75 bg-slate-50/70' : ''}" onclick="if(!event.target.closest('button,a,.oxy-row-actions'))openStaffProfileModal('${escHtmlJs(u.id)}')">
         <td class="py-2.5 px-4 font-semibold">
@@ -8703,7 +8712,7 @@ window.requestWhatsAppQr = async function () {
       } else {
         try {
           const url = await oxyfitQrToDataUrl(data.qrData, 208);
-          box.innerHTML = `<img src="${url}" class="w-52 h-52 border border-slate-200 rounded-[12px] bg-white p-1" alt="WhatsApp QR"/><p class="text-[11px] font-semibold text-slate-700 text-center">${escHtml(data.message || '')}</p>`;
+          box.innerHTML = `<img src="${escHtml(url)}" class="w-52 h-52 border border-slate-200 rounded-[12px] bg-white p-1" alt="WhatsApp QR"/><p class="text-[11px] font-semibold text-slate-700 text-center">${escHtml(data.message || '')}</p>`;
         } catch (qrErr) {
           box.innerHTML = `<p class="text-xs text-red-600 font-medium">Could not render QR. Save config and try Generate QR again.</p>`;
         }
@@ -12518,7 +12527,7 @@ function renderAdminUpiPreview() {
   oxyfitQrToDataUrl(sampleUrl, 160)
     .then(url => {
       if (qr.dataset.previewToken !== token) return;
-      qr.innerHTML = `<img src="${url}" class="w-28 h-28" width="112" height="112" alt="UPI QR preview">`;
+      qr.innerHTML = `<img src="${escHtml(url)}" class="w-28 h-28" width="112" height="112" alt="UPI QR preview">`;
     })
     .catch(() => {
       if (qr.dataset.previewToken !== token) return;
@@ -14601,6 +14610,11 @@ function applyBusinessCategoryUi() {
   document.querySelectorAll('.term-exam-name').forEach(el => { el.textContent = exam; });
   document.querySelectorAll('.term-branch-label').forEach(el => { el.textContent = branch; });
 
+  // CRM is available only to tenant managers (and internal platform administrators).
+  const crmRoleAllowed = isSuperAdminRole(appState.userRole) || ['admin', 'global_manager', 'branch_manager'].includes(normalizeRoleKey(appState.userRole));
+  document.querySelectorAll('[data-crm-block], #stat-enquiries-card, [data-tab="enquiries"], #nav-enquiries-link, #nav-admin-enquiries-link, #view-enquiries').forEach(el => {
+    el.classList.toggle('hidden', !crmRoleAllowed);
+  });
   // Module visibility from business category enabledModules. Uses a dedicated class so
   // toggling a module never fights role-based `.hidden` visibility or leaves stale state.
   const moduleNavMap = {
@@ -15162,13 +15176,14 @@ const FORM_FIELD_TYPES = [
   ['date', 'Date'], ['time', 'Time'], ['dropdown', 'Dropdown'], ['multiselect', 'Multi-select'], ['radio', 'Radio'],
   ['checkboxes', 'Checkboxes'], ['file', 'File upload'], ['image', 'Image upload'], ['url', 'URL'], ['address', 'Address'],
   ['section', 'Section heading'], ['description', 'Description'], ['rating', 'Rating'], ['yes_no', 'Yes / No'],
-  ['consent', 'Consent'], ['signature', 'Signature']
+  ['consent', 'Consent'], ['terms', 'Terms acceptance'], ['signature', 'Signature']
 ];
 const FORM_CHOICE_TYPES = ['dropdown', 'multiselect', 'radio', 'checkboxes'];
+const FORM_REPEATABLE_TYPES = ['text', 'textarea', 'email', 'phone', 'number', 'date', 'time', 'url', 'address', 'signature', 'dropdown', 'rating', 'yes_no'];
 
-const oxyForms = { forms: [], currentId: null, fields: [], branches: [], allowPublic: false, dirty: false, bound: false, previewSchema: null };
-const oxyPt = { overview: null, assignments: [], selectedId: null, workspaceTab: 'profile', bound: false, activeTab: 'assignments' };
-const oxyBmi = { records: [], series: [], summary: null, preferences: { unitSystem: 'metric', locale: 'en-IN', dateFormat: 'YYYY-MM-DD' }, members: [], trainers: [], bound: false };
+const oxyForms = { forms: [], currentId: null, fields: [], branches: [], allowPublic: false, dirty: false, bound: false, previewSchema: null, activePage: 1, previewMode: 'desktop', currentForm: null };
+const oxyPt = { overview: null, assignments: [], selectedId: null, workspaceTab: 'profile', bound: false, activeTab: 'assignments', settings: { allowMultipleTrainers: false } };
+const oxyBmi = { records: [], series: [], summary: null, comparisons: { monthly: [], quarterly: [], yearly: [] }, goals: [], settings: {}, safeguards: null, formulaNotes: {}, preferences: { unitSystem: 'metric', locale: 'en-IN', dateFormat: 'YYYY-MM-DD' }, members: [], trainers: [], bound: false };
 
 function platformEsc(v) { return escHtml(v === null || v === undefined ? '' : String(v)); }
 function platformDate(v) { return v ? String(v).slice(0, 10) : ''; }
@@ -15232,8 +15247,14 @@ function bindFormsBuilderEvents() {
     if (!f) return;
     const prop = e.target.dataset.fbProp;
     if (!prop) return;
-    if (prop === 'required' || prop === 'consentText') { f[prop] = e.target.type === 'checkbox' ? !!e.target.checked : e.target.value; }
-    else if (prop === 'page') f.page = Math.max(1, Math.min(50, parseInt(e.target.value || '1', 10) || 1));
+    if (prop === 'required' || prop === 'consentText' || prop === 'repeatable') { f[prop] = e.target.type === 'checkbox' ? !!e.target.checked : e.target.value; }
+    else if (prop === 'minRepeats') f.minRepeats = Math.max(1, Math.min(20, parseInt(e.target.value || '1', 10) || 1));
+    else if (prop === 'maxRepeats') f.maxRepeats = Math.max(Number(f.minRepeats || 1), Math.min(50, parseInt(e.target.value || '10', 10) || 10));
+    else if (prop === 'page') {
+      f.page = Math.max(1, Math.min(50, parseInt(e.target.value || '1', 10) || 1));
+      const sel = document.getElementById('fb-active-page');
+      if (sel && document.activeElement === e.target) { /* keep active page selector in sync only when using selector */ }
+    }
     else if (prop === 'options') f.options = String(e.target.value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean).map(x => ({ label: x, value: x }));
     else if (prop === 'condField') { f.conditional = e.target.value ? { fieldId: e.target.value, operator: (f.conditional && f.conditional.operator) || 'equals', value: (f.conditional && f.conditional.value) || '' } : null; }
     else if (prop === 'condOp') { if (f.conditional) f.conditional.operator = e.target.value; }
@@ -15253,8 +15274,10 @@ function bindFormsBuilderEvents() {
     const idx = Number(card.dataset.fbIndex);
     const f = oxyForms.fields[idx];
     if (!f) return;
-    if (e.target.dataset.fbProp === 'condField' || e.target.dataset.fbProp === 'condOp' || e.target.dataset.fbProp === 'page') {
-      if (e.target.dataset.fbProp !== 'condValue') renderFormBuilderFields();
+    const pr = e.target.dataset.fbProp;
+    if (pr === 'width') { f.width = e.target.value || 'full'; oxyForms.dirty = true; return; }
+    if (pr === 'condField' || pr === 'condOp' || pr === 'page' || pr === 'repeatable') {
+      if (pr !== 'condValue') renderFormBuilderFields();
       oxyForms.dirty = true;
     }
   });
@@ -15340,19 +15363,39 @@ function renderFormPalette() {
     const btn = e.target.closest('[data-add-field-type]');
     if (!btn) return;
     const type = btn.dataset.addFieldType;
-    const label = (FORM_FIELD_TYPES.find(x => x[0] === type) || [type, type])[1];
+    const label = type === 'terms' ? 'I accept the terms and privacy policy' : (FORM_FIELD_TYPES.find(x => x[0] === type) || [type, type])[1];
+    const maxPage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
+    const activePage = Math.max(1, Math.min(maxPage, Number(oxyForms.activePage) || 1));
     const field = {
       id: 'f_' + Math.random().toString(36).slice(2, 8),
-      type, label, required: false, description: '', placeholder: '', defaultValue: '',
+      type, label, required: ['consent', 'terms'].includes(type), description: '', placeholder: '', defaultValue: '',
       options: FORM_CHOICE_TYPES.includes(type) ? [{ label: 'Option 1', value: 'Option 1' }] : [],
-      page: 1, width: 'full', validation: type === 'rating' ? { max: 5 } : (['file', 'image'].includes(type) ? { maxSizeMb: 5 } : {}),
+      page: activePage, width: 'full', validation: type === 'rating' ? { max: 5 } : (['file', 'image'].includes(type) ? { maxSizeMb: 5 } : {}),
       conditional: null
     };
+    if (type === 'terms') field.termsLabel = label;
     oxyForms.fields.push(field);
     oxyForms.dirty = true;
     renderFormBuilderFields();
   };
 }
+
+function renderFormActivePageSelect() {
+  const sel = document.getElementById('fb-active-page');
+  if (!sel) return;
+  const maxPage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
+  if (oxyForms.activePage > maxPage) oxyForms.activePage = maxPage;
+  sel.innerHTML = Array.from({ length: maxPage }, (_, i) => `<option value="${i + 1}" ${Number(oxyForms.activePage) === i + 1 ? 'selected' : ''}>Page ${i + 1}</option>`).join('');
+  sel.onchange = () => { oxyForms.activePage = parseInt(sel.value || '1', 10) || 1; };
+}
+
+window.addFormPageBreak = function () {
+  const maxPage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
+  oxyForms.activePage = Math.min(50, maxPage + 1);
+  oxyForms.dirty = true;
+  renderFormBuilderFields();
+  showToast(`Page ${oxyForms.activePage} added. New fields are placed on this page; use the Page control to move existing fields.`);
+};
 
 function renderFormBuilderFields() {
   const wrap = document.getElementById('fb-fields-list');
@@ -15360,18 +15403,31 @@ function renderFormBuilderFields() {
   const count = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
   const info = document.getElementById('fb-page-info');
   if (info) info.textContent = `${count} page${count === 1 ? '' : 's'} · ${oxyForms.fields.length} field${oxyForms.fields.length === 1 ? '' : 's'}`;
+  renderFormActivePageSelect();
   if (!oxyForms.fields.length) {
     wrap.innerHTML = `<div class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">No fields yet. Use the palette above to add fields, then drag to reorder.</div>`;
     return;
   }
+  let lastPage = 0;
   wrap.innerHTML = oxyForms.fields.map((f, idx) => {
     const isChoice = FORM_CHOICE_TYPES.includes(f.type);
     const cond = f.conditional || null;
     const otherFields = oxyForms.fields.filter((x, i) => i !== idx && !['section', 'description'].includes(x.type));
     const v = f.validation || {};
+    const page = Number(f.page) || 1;
+    let pageBreak = '';
+    if (page > lastPage) {
+      for (let pg = lastPage + 1; pg <= page; pg++) {
+        if (pg > 1) pageBreak += `<div class="flex items-center gap-2 py-1"><div class="h-px flex-1 bg-slate-300"></div><span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Page break · Page ${pg}</span><div class="h-px flex-1 bg-slate-300"></div></div>`;
+      }
+      lastPage = page;
+    }
     let extra = '';
     if (isChoice) {
       extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Options (one per line)</label><textarea data-fb-prop="options" rows="3" class="w-full">${platformEsc((f.options || []).map(o => o.label || o.value || '').join('\n'))}</textarea></div>`;
+    }
+    if (f.type === 'terms') {
+      extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Terms acceptance text</label><input type="text" data-fb-prop="termsLabel" maxlength="300" value="${platformEsc(f.termsLabel || f.label || '')}" class="w-full" /></div>`;
     }
     if (f.type === 'rating') extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max rating</label><input type="number" min="1" max="10" data-fb-prop="maxRating" value="${platformEsc(v.max || 5)}" class="w-full" /></div>`;
     if (['file', 'image'].includes(f.type)) extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max size (MB)</label><input type="number" min="1" max="5" data-fb-prop="maxSizeMb" value="${platformEsc(v.maxSizeMb || 5)}" class="w-full" /></div>`;
@@ -15380,11 +15436,17 @@ function renderFormBuilderFields() {
       extra += `<div class="grid grid-cols-2 gap-2"><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Min</label><input type="number" data-fb-prop="min" value="${platformEsc(v.min ?? '')}" class="w-full" /></div><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max</label><input type="number" data-fb-prop="max" value="${platformEsc(v.max ?? '')}" class="w-full" /></div></div>`;
     }
     if (f.type === 'signature') extra += `<div class="text-[11px] text-slate-500">Secure signature: accepts typed full name or a validated image data URI (stored as data, never executable).</div>`;
-    return `<div class="rounded-xl border border-slate-200 bg-white p-3 space-y-2" draggable="true" data-fb-index="${idx}">
+    const canRepeat = FORM_REPEATABLE_TYPES.includes(f.type);
+    const repeatControls = canRepeat ? `<div class="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px]">
+      <label class="inline-flex items-center gap-1.5 font-semibold text-slate-700"><input type="checkbox" data-fb-prop="repeatable" ${f.repeatable ? 'checked' : ''} class="accent-red-600" /> Repeatable field (add more rows)</label>
+      ${f.repeatable ? `<label class="inline-flex items-center gap-1">Min rows <input type="number" min="1" max="20" data-fb-prop="minRepeats" value="${platformEsc(f.minRepeats || 1)}" class="w-16" /></label><label class="inline-flex items-center gap-1">Max rows <input type="number" min="1" max="50" data-fb-prop="maxRepeats" value="${platformEsc(f.maxRepeats || 10)}" class="w-16" /></label>` : ''}
+    </div>` : '';
+    return `${pageBreak}<div class="rounded-xl border border-slate-200 bg-white p-3 space-y-2" draggable="true" data-fb-index="${idx}">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="material-symbols-outlined text-slate-400 text-base cursor-grab" title="Drag to reorder">drag_indicator</span>
           <span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-100">${platformEsc(f.type.replace(/_/g, ' '))}</span>
+          ${f.repeatable ? `<span class="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">repeatable</span>` : ''}
           <span class="text-[10px] text-slate-400 font-mono truncate">${platformEsc(f.id)}</span>
         </div>
         <div class="flex items-center gap-1">
@@ -15400,11 +15462,12 @@ function renderFormBuilderFields() {
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Help / description</label><input type="text" data-fb-prop="description" value="${platformEsc(f.description || '')}" class="w-full" /></div>
         <div class="flex items-end gap-3 flex-wrap pb-1">
           ${!['section', 'description'].includes(f.type) ? `<label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"><input type="checkbox" data-fb-prop="required" ${f.required ? 'checked' : ''} class="accent-red-600" /> Required</label>` : ''}
-          <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">Page <input type="number" min="1" max="50" data-fb-prop="page" value="${platformEsc(f.page || 1)}" class="w-16" /></label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">Page <input type="number" min="1" max="50" data-fb-prop="page" value="${platformEsc(page)}" class="w-16" /></label>
           <select data-fb-prop="width" class="text-[11px]"><option value="full" ${f.width === 'full' ? 'selected' : ''}>Full width</option><option value="half" ${(f.width || '') === 'half' ? 'selected' : ''}>Half width</option><option value="third" ${(f.width || '') === 'third' ? 'selected' : ''}>Third width</option></select>
         </div>
       </div>
       ${extra ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2">${extra}</div>` : ''}
+      ${repeatControls}
       ${!['section', 'description'].includes(f.type) ? `<div class="grid grid-cols-1 md:grid-cols-4 gap-2 items-end border-t border-slate-100 pt-2">
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Show only if field</label><select data-fb-prop="condField" class="w-full"><option value="">Always visible</option>${otherFields.map(o => `<option value="${platformEsc(o.id)}" ${cond && cond.fieldId === o.id ? 'selected' : ''}>${platformEsc(o.label || o.id)}</option>`).join('')}</select></div>
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Condition</label><select data-fb-prop="condOp" class="w-full" ${cond ? '' : 'disabled'}>${['equals','not_equals','contains','not_empty','is_empty','gt','lt'].map(op => `<option value="${op}" ${cond && cond.operator === op ? 'selected' : ''}>${op.replace(/_/g, ' ')}</option>`).join('')}</select></div>
@@ -15415,10 +15478,19 @@ function renderFormBuilderFields() {
   }).join('');
 }
 
+function toFormDateTimeLocal(v) {
+  if (!v) return '';
+  const str = String(v).replace(' ', 'T');
+  const m = str.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  return m ? m[1] : '';
+}
+
 function loadFormIntoBuilder(form) {
-  oxyForms.currentId = form ? form.id : null;
+  oxyForms.currentId = form && form.id ? form.id : null;
+  oxyForms.currentForm = form || null;
   oxyForms.dirty = false;
   oxyForms.fields = form && Array.isArray(form.fields) ? JSON.parse(JSON.stringify(form.fields)) : [];
+  oxyForms.activePage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
   const chk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
   populateFormBranchOptions();
@@ -15429,6 +15501,20 @@ function loadFormIntoBuilder(form) {
   set('fb-notify-email', form?.notifyEmail || '');
   set('fb-description', form?.description || '');
   set('fb-submit-message', form?.submitMessage || '');
+  set('fb-starts-at', toFormDateTimeLocal(form?.startsAt));
+  set('fb-ends-at', toFormDateTimeLocal(form?.endsAt));
+  set('fb-timezone', form?.timezone || 'UTC');
+  set('fb-max-submissions', form?.maxSubmissions ?? 0);
+  chk('fb-one-per-member', !!form?.onePerMember);
+  const theme = form?.theme || {};
+  set('fb-theme-primary', theme.primaryColor || '');
+  set('fb-theme-secondary', theme.secondaryColor || '');
+  set('fb-theme-bg', theme.backgroundColor || '');
+  set('fb-theme-text', theme.textColor || '');
+  set('fb-theme-font', theme.fontFamily || '');
+  set('fb-theme-layout', theme.layout || 'card');
+  set('fb-theme-logo', theme.logoUrl || '');
+  set('fb-theme-cover', theme.coverImageUrl || '');
   const pub = !!form?.allowPublic;
   oxyForms.allowPublic = pub;
   chk('fb-allow-public', pub);
@@ -15439,11 +15525,34 @@ function loadFormIntoBuilder(form) {
     cb.checked = Array.isArray(form?.allowedRoles) && form.allowedRoles.includes(cb.value);
   });
   const heading = document.getElementById('forms-builder-heading');
-  if (heading) heading.textContent = form ? `Edit: ${form.title} (v${form.version || 1} · ${form.status})` : 'New Form';
+  if (heading) heading.textContent = form && form.id ? `Edit: ${form.title} (v${form.version || 1} · ${form.status}${form.closedAt ? ' · closed' : ''})` : 'New Form';
   const pubBtn = document.getElementById('forms-publish-btn');
   if (pubBtn) pubBtn.textContent = form && form.status === 'published' ? 'Unpublish' : 'Publish';
+  const closeBtn = document.getElementById('forms-close-btn');
+  if (closeBtn) {
+    closeBtn.textContent = form && form.closedAt ? 'Reopen Form' : 'Close Form';
+    closeBtn.disabled = !(form && form.id);
+  }
   const saveBtn = document.getElementById('forms-save-btn');
-  if (saveBtn) saveBtn.disabled = !form;
+  if (saveBtn) saveBtn.disabled = !(form && form.id) && !oxyForms.currentId && !form;
+  const banner = document.getElementById('forms-status-banner');
+  if (banner) {
+    if (!form || !form.id) {
+      banner.className = 'hidden rounded-xl border px-3.5 py-2.5 text-[11px]';
+      banner.textContent = '';
+    } else {
+      const parts = [];
+      parts.push(`Status: ${form.status} · Version ${form.version || 1}${form.publishedAt ? ' · published ' + String(form.publishedAt).slice(0, 16).replace('T', ' ') : ''}`);
+      if (form.closedAt) parts.push(`Closed (${String(form.closedReason || 'manual').replace(/_/g, ' ')}) on ${String(form.closedAt).slice(0, 16).replace('T', ' ')} — visitors see a clear closed message.`);
+      if (form.allowPublic) parts.push(`Public URL: ${window.location.origin}/form?slug=${encodeURIComponent(form.slug)}`);
+      if (form.startsAt || form.endsAt) parts.push(`Schedule: ${form.startsAt ? 'opens ' + String(form.startsAt).replace('T', ' ') : 'open now'} → ${form.endsAt ? 'closes ' + String(form.endsAt).replace('T', ' ') : 'until closed'} (${form.timezone || 'UTC'})`);
+      if (Number(form.maxSubmissions) > 0) parts.push(`Cap: ${Number(form.submissionCount || 0)} / ${Number(form.maxSubmissions)} responses`);
+      if (form.onePerMember) parts.push('One response per member');
+      const closed = !!form.closedAt;
+      banner.className = `rounded-xl border px-3.5 py-2.5 text-[11px] ${closed ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-600'}`;
+      banner.textContent = parts.join(' · ');
+    }
+  }
   renderFormBuilderFields();
 }
 
@@ -15456,10 +15565,11 @@ function renderFormsLibrary() {
   }
   body.innerHTML = oxyForms.forms.map(f => {
     const active = f.id === oxyForms.currentId;
-    const badge = f.status === 'published' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (f.status === 'archived' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-700 border-amber-200');
+    const badge = f.closedAt ? 'bg-amber-50 text-amber-800 border-amber-200' : (f.status === 'published' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (f.status === 'archived' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-700 border-amber-200'));
+    const label = f.closedAt ? 'closed' : f.status;
     return `<tr class="${active ? 'bg-red-50/60' : 'hover:bg-slate-50'}">
-      <td class="py-2 px-3 cursor-pointer" onclick="selectFormForEdit('${platformEsc(f.id)}')"><div class="font-semibold text-slate-800">${platformEsc(f.title)}</div><div class="text-[10px] text-slate-400">v${f.version || 1} · ${f.submissionCount || 0} response(s) · ${platformEsc(f.accessMode || 'internal')}</div>${f.allowPublic ? `<button type="button" class="text-[10px] text-red-600 hover:underline" onclick="event.stopPropagation(); copyPublicFormLink('${platformEsc(f.slug)}')">Copy public link</button>` : ''}</td>
-      <td class="py-2 px-3"><span class="text-[10px] px-2 py-0.5 rounded-full border ${badge}">${platformEsc(f.status)}</span></td>
+      <td class="py-2 px-3 cursor-pointer" onclick="selectFormForEdit('${platformEsc(f.id)}')"><div class="font-semibold text-slate-800">${platformEsc(f.title)}</div><div class="text-[10px] text-slate-400">v${f.version || 1} · ${f.submissionCount || 0} response(s) · ${platformEsc(f.accessMode || 'internal')}${f.closedAt ? ' · closed' : ''}</div>${f.allowPublic ? `<button type="button" class="text-[10px] text-red-600 hover:underline" onclick="event.stopPropagation(); copyPublicFormLink('${platformEsc(f.slug)}')">Copy public link</button>` : ''}</td>
+      <td class="py-2 px-3"><span class="text-[10px] px-2 py-0.5 rounded-full border ${badge}">${platformEsc(label)}</span></td>
       <td class="py-2 px-3 text-right"><button type="button" onclick="selectFormForEdit('${platformEsc(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold">Edit</button></td>
     </tr>`;
   }).join('');
@@ -15487,7 +15597,7 @@ async function loadFormsSection() {
 }
 
 window.selectFormForEdit = async function (id) {
-  if (oxyForms.dirty && oxyForms.currentId && !confirm('Discard unsaved changes to the current form?')) return;
+  if (oxyForms.dirty && (oxyForms.currentId || oxyForms.fields.length) && !confirm('Discard unsaved changes to the current form?')) return;
   const { res, data } = await platformApi('/api/forms?id=' + encodeURIComponent(id));
   if (!res.ok || !data.success) { showToast(data.error || 'Unable to open form.'); return; }
   loadFormIntoBuilder(data.form);
@@ -15495,24 +15605,35 @@ window.selectFormForEdit = async function (id) {
 };
 
 window.startNewFormBuilder = function () {
-  if (oxyForms.dirty && oxyForms.currentId && !confirm('Discard unsaved changes to the current form?')) return;
-  // New forms are saved first so they have a stable ID; seed with one text field.
+  if (oxyForms.dirty && (oxyForms.currentId || oxyForms.fields.length) && !confirm('Discard unsaved changes to the current form?')) return;
   const draft = {
     id: null, title: 'Untitled Form', slug: '', status: 'draft', version: 1, allowPublic: false, requireAuth: true,
-    allowedRoles: [], fields: [{ id: 'f_' + Math.random().toString(36).slice(2, 8), type: 'text', label: 'Full name', required: true, description: '', placeholder: '', width: 'full', page: 1, options: [], validation: {}, conditional: null }]
+    allowedRoles: [], timezone: 'UTC', maxSubmissions: 0, onePerMember: false, theme: {},
+    fields: [{ id: 'f_' + Math.random().toString(36).slice(2, 8), type: 'text', label: 'Full name', required: true, description: '', placeholder: '', width: 'full', page: 1, options: [], validation: {}, conditional: null }]
   };
-  oxyForms.currentId = null;
-  oxyForms.fields = draft.fields;
   loadFormIntoBuilder(draft);
-  // Enable save for brand-new draft by creating on save.
   oxyForms.currentId = null;
-  oxyForms.fields = draft.fields;
+  oxyForms.currentForm = null;
+  oxyForms.dirty = true;
   const saveBtn = document.getElementById('forms-save-btn');
   if (saveBtn) saveBtn.disabled = false;
-  oxyForms.dirty = true;
+  const heading = document.getElementById('forms-builder-heading');
+  if (heading) heading.textContent = 'New Form (unsaved draft)';
 };
 
 function collectFormPayload() {
+  const themeRaw = {
+    primaryColor: (document.getElementById('fb-theme-primary')?.value || '').trim(),
+    secondaryColor: (document.getElementById('fb-theme-secondary')?.value || '').trim(),
+    backgroundColor: (document.getElementById('fb-theme-bg')?.value || '').trim(),
+    textColor: (document.getElementById('fb-theme-text')?.value || '').trim(),
+    fontFamily: (document.getElementById('fb-theme-font')?.value || '').trim(),
+    layout: (document.getElementById('fb-theme-layout')?.value || 'card').trim(),
+    logoUrl: (document.getElementById('fb-theme-logo')?.value || '').trim(),
+    coverImageUrl: (document.getElementById('fb-theme-cover')?.value || '').trim()
+  };
+  const theme = {};
+  Object.keys(themeRaw).forEach(k => { if (themeRaw[k] !== '') theme[k] = themeRaw[k]; });
   const meta = {
     title: (document.getElementById('fb-title')?.value || '').trim(),
     slug: (document.getElementById('fb-slug')?.value || '').trim(),
@@ -15523,6 +15644,12 @@ function collectFormPayload() {
     allowPublic: !!document.getElementById('fb-allow-public')?.checked,
     requireAuth: !!document.getElementById('fb-require-auth')?.checked,
     allowedRoles: Array.from(document.querySelectorAll('#fb-allowed-roles input[type="checkbox"]:checked')).map(cb => cb.value),
+    startsAt: (document.getElementById('fb-starts-at')?.value || '').trim() || null,
+    endsAt: (document.getElementById('fb-ends-at')?.value || '').trim() || null,
+    timezone: (document.getElementById('fb-timezone')?.value || 'UTC').trim() || 'UTC',
+    maxSubmissions: Math.max(0, parseInt(document.getElementById('fb-max-submissions')?.value || '0', 10) || 0),
+    onePerMember: !!document.getElementById('fb-one-per-member')?.checked,
+    theme,
     fields: oxyForms.fields
   };
   if (meta.allowPublic) meta.requireAuth = false;
@@ -15540,7 +15667,7 @@ window.saveCurrentForm = async function () {
   const { res, data } = await platformApi('/api/forms', { method: wasNew ? 'POST' : 'PUT', body: payload });
   if (btn) btn.disabled = false;
   if (!res.ok || !data.success) {
-    showLightbox({ title: 'Form Save Failed', message: data.error || 'Could not save form.', type: 'error' });
+    showLightbox({ title: 'Form Save Failed', message: data.error || (data.fieldErrors && Object.values(data.fieldErrors).join(' ')) || 'Could not save form.', type: 'error' });
     return;
   }
   oxyForms.dirty = false;
@@ -15552,11 +15679,25 @@ window.saveCurrentForm = async function () {
 window.publishCurrentForm = async function () {
   if (!oxyForms.currentId) { showToast('Save the form before publishing.'); return; }
   const current = oxyForms.forms.find(f => f.id === oxyForms.currentId);
-  const action = current && current.status === 'published' ? 'unpublish' : 'publish';
+  if (!current) { showToast('Save the form before publishing.'); return; }
+  const action = current.status === 'published' ? 'unpublish' : 'publish';
   if (oxyForms.dirty) await saveCurrentForm();
   const { res, data } = await platformApi('/api/forms/publish', { method: 'POST', body: { id: oxyForms.currentId, action } });
   if (!res.ok || !data.success) { showLightbox({ title: 'Publish Failed', message: data.error || 'Could not update form status.', type: 'error' }); return; }
   showToast(data.message || 'Form status updated.');
+  await loadFormsSection();
+};
+
+window.toggleCurrentFormClosed = async function () {
+  const cur = oxyForms.forms.find(f => f.id === oxyForms.currentId) || oxyForms.currentForm;
+  if (!oxyForms.currentId || !cur) { showToast('Save the form first.'); return; }
+  if (oxyForms.dirty) await saveCurrentForm();
+  const isClosed = !!cur.closedAt;
+  if (!isClosed && !confirm('Close this form? Visitors will see a clear closed message and submissions will be rejected until you reopen it.')) return;
+  const body = { id: oxyForms.currentId, action: isClosed ? 'reopen' : 'close', reason: 'manual' };
+  const { res, data } = await platformApi('/api/forms/close', { method: 'POST', body });
+  if (!res.ok || !data.success) { showLightbox({ title: isClosed ? 'Reopen Failed' : 'Close Failed', message: data.error || 'Could not update form availability.', type: 'error' }); return; }
+  showToast(data.message || 'Form availability updated.');
   await loadFormsSection();
 };
 
@@ -15574,54 +15715,156 @@ function renderFormFieldHtml(f, val = '', editable = false) {
   const label = `<label class="block text-xs font-semibold text-slate-700 mb-1">${platformEsc(f.label)}${f.required ? ' *' : ''}</label>`;
   const desc = f.description ? `<p class="text-[11px] text-slate-500 mb-1">${platformEsc(f.description)}</p>` : '';
   const v = val === null || val === undefined ? '' : val;
+  const repeatNote = f.repeatable ? `<div class="text-[10px] text-slate-500 mt-1">Repeatable field (${Number(f.minRepeats || 1)}–${Number(f.maxRepeats || 10)} rows) — respondents can add or remove rows.</div>` : '';
   if (f.type === 'section') return `<div class="md:col-span-2 border-b border-slate-200 pb-1 pt-2"><h4 class="text-sm font-bold text-slate-900">${platformEsc(f.label)}</h4>${desc}</div>`;
   if (f.type === 'description') return `<div class="md:col-span-2 text-xs text-slate-600">${desc || platformEsc(f.label)}</div>`;
-  if (f.type === 'textarea' || f.type === 'address') return `<div class="md:col-span-2">${label}${desc}<textarea rows="${f.type === 'address' ? 3 : 4}" ${req} placeholder="${platformEsc(f.placeholder || '')}" class="w-full">${platformEsc(v)}</textarea></div>`;
-  if (f.type === 'dropdown') return `<div>${label}${desc}<select ${req} class="w-full"><option value="">Select…</option>${(f.options || []).map(o => `<option value="${platformEsc(o.value)}" ${String(v) === String(o.value) ? 'selected' : ''}>${platformEsc(o.label)}</option>`).join('')}</select></div>`;
+  if (f.type === 'textarea' || f.type === 'address') return `<div class="md:col-span-2">${label}${desc}<textarea rows="${f.type === 'address' ? 3 : 4}" ${req} placeholder="${platformEsc(f.placeholder || '')}" class="w-full">${platformEsc(v)}</textarea>${repeatNote}</div>`;
+  if (f.type === 'dropdown') return `<div>${label}${desc}<select ${req} class="w-full"><option value="">Select…</option>${(f.options || []).map(o => `<option value="${platformEsc(o.value)}" ${String(v) === String(o.value) ? 'selected' : ''}>${platformEsc(o.label)}</option>`).join('')}</select>${repeatNote}</div>`;
   if (f.type === 'multiselect') return `<div>${label}${desc}<select multiple ${req} class="w-full">${(f.options || []).map(o => `<option value="${platformEsc(o.value)}" ${Array.isArray(v) && v.includes(o.value) ? 'selected' : ''}>${platformEsc(o.label)}</option>`).join('')}</select></div>`;
-  if (f.type === 'radio') return `<div>${label}${desc}<div class="space-y-1">${(f.options || []).map(o => `<label class="flex items-center gap-2"><input type="radio" name="preview_${platformEsc(f.id)}" value="${platformEsc(o.value)}" ${req} class="accent-red-600" /> ${platformEsc(o.label)}</label>`).join('')}</div></div>`;
+  if (f.type === 'radio') return `<div>${label}${desc}<div class="space-y-1">${(f.options || []).map(o => `<label class="flex items-center gap-2"><input type="radio" name="preview_${platformEsc(f.id)}" value="${platformEsc(o.value)}" ${req} class="accent-red-600" /> ${platformEsc(o.label)}</label>`).join('')}</div>${repeatNote}</div>`;
   if (f.type === 'checkboxes') return `<div>${label}${desc}<div class="space-y-1">${(f.options || []).map(o => `<label class="flex items-center gap-2"><input type="checkbox" value="${platformEsc(o.value)}" class="accent-red-600" /> ${platformEsc(o.label)}</label>`).join('')}</div></div>`;
-  if (f.type === 'yes_no') return `<div>${label}${desc}<select ${req} class="w-full"><option value="">Select…</option><option value="true">Yes</option><option value="false">No</option></select></div>`;
+  if (f.type === 'yes_no') return `<div>${label}${desc}<select ${req} class="w-full"><option value="">Select…</option><option value="true">Yes</option><option value="false">No</option></select>${repeatNote}</div>`;
   if (f.type === 'consent') return `<div class="md:col-span-2">${desc}<label class="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" ${req} class="accent-red-600 mt-0.5" /> <span>${platformEsc(f.label)}</span></label></div>`;
+  if (f.type === 'terms') return `<div class="md:col-span-2">${desc}<label class="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" ${req} class="accent-red-600 mt-0.5" /> <span>${platformEsc(f.termsLabel || f.label || 'I accept the terms')}</span></label></div>`;
   if (f.type === 'rating') {
     const max = Number((f.validation && f.validation.max) || 5);
-    return `<div>${label}${desc}<div class="flex gap-1">${Array.from({ length: max }, (_, i) => `<span class="material-symbols-outlined text-amber-500">star</span>`).join('')}<input type="number" min="1" max="${max}" ${req} class="w-20 ml-2" /></div></div>`;
+    return `<div>${label}${desc}<div class="flex gap-1">${Array.from({ length: max }, () => `<span class="material-symbols-outlined text-amber-500">star</span>`).join('')}<input type="number" min="1" max="${max}" ${req} class="w-20 ml-2" /></div>${repeatNote}</div>`;
   }
   if (f.type === 'file' || f.type === 'image') return `<div>${label}${desc}<input type="${editable ? 'file' : 'text'}" ${f.type === 'image' ? 'accept="image/*"' : ''} ${req} class="w-full" ${editable && f.accept ? `data-accept="${platformEsc(f.accept)}"` : ''} /></div>`;
-  if (f.type === 'signature') return `<div>${label}${desc}<input type="text" ${req} placeholder="Type your full name to sign" class="w-full" /></div>`;
+  if (f.type === 'signature') return `<div>${label}${desc}<input type="text" ${req} placeholder="Type your full name to sign" class="w-full" />${repeatNote}</div>`;
   const inputType = f.type === 'phone' ? 'tel' : (['email','number','date','time','url'].includes(f.type) ? f.type : 'text');
   const minAttr = f.validation && f.validation.min !== undefined ? `min="${platformEsc(f.validation.min)}"` : '';
   const maxAttr = f.validation && f.validation.max !== undefined && f.type !== 'rating' ? `max="${platformEsc(f.validation.max)}"` : '';
   const maxLen = f.validation && f.validation.maxLength ? `maxlength="${platformEsc(f.validation.maxLength)}"` : '';
-  return `<div>${label}${desc}<input type="${inputType}" ${req} ${minAttr} ${maxAttr} ${maxLen} placeholder="${platformEsc(f.placeholder || '')}" value="${platformEsc(v)}" class="w-full" /></div>`;
+  return `<div>${label}${desc}<input type="${inputType}" ${req} ${minAttr} ${maxAttr} ${maxLen} placeholder="${platformEsc(f.placeholder || '')}" value="${platformEsc(v)}" class="w-full" />${repeatNote}</div>`;
 }
+
+window.setFormPreviewMode = function (mode) {
+  oxyForms.previewMode = mode === 'mobile' ? 'mobile' : 'desktop';
+  const frame = document.getElementById('form-preview-frame');
+  if (frame) {
+    frame.classList.toggle('max-w-[390px]', oxyForms.previewMode === 'mobile');
+    frame.classList.toggle('mx-auto', oxyForms.previewMode === 'mobile');
+    frame.classList.toggle('w-full', true);
+  }
+  document.querySelectorAll('[data-preview-mode]').forEach(btn => {
+    const active = btn.getAttribute('data-preview-mode') === oxyForms.previewMode;
+    btn.classList.toggle('bg-slate-900', active);
+    btn.classList.toggle('text-white', active);
+    btn.classList.toggle('bg-white', !active);
+    btn.classList.toggle('text-slate-700', !active);
+  });
+};
 
 window.previewCurrentForm = function () {
   const payload = collectFormPayload();
   if (!payload.fields.length) { showToast('Add a field to preview the form.'); return; }
-  const fieldsHtml = payload.fields.map(f => renderFormFieldHtml(f, '', false)).join('');
-  const fileNote = payload.fields.some(f => ['file','image'].includes(f.type)) ? `<p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">File and image fields validate type and size (max 5 MB) on the server when submitted.</p>` : '';
+  const pages = Math.max(1, ...payload.fields.map(f => Number(f.page) || 1));
+  const theme = payload.theme || {};
+  const primary = theme.primaryColor || '#DA092D';
+  const bg = theme.backgroundColor || '#f1f5f9';
+  const text = theme.textColor || '#0f172a';
+  const font = theme.fontFamily || 'Plus Jakarta Sans';
+  const pageBlocks = Array.from({ length: pages }, (_, i) => {
+    const pg = i + 1;
+    const fieldsHtml = payload.fields.filter(f => (Number(f.page) || 1) === pg).map(f => renderFormFieldHtml(f, '', false)).join('');
+    return `${pages > 1 ? `<div class="text-[10px] font-bold uppercase tracking-wide text-slate-400 pt-1">Page ${pg}</div>` : ''}<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${fieldsHtml || '<div class="text-[11px] text-slate-400">No fields on this page.</div>'}</div>`;
+  }).join('<div class="h-px bg-slate-200 my-2"></div>');
+  const scheduleBits = [];
+  if (payload.startsAt) scheduleBits.push(`Opens ${payload.startsAt.replace('T', ' ')} (${payload.timezone})`);
+  if (payload.endsAt) scheduleBits.push(`Closes ${payload.endsAt.replace('T', ' ')} (${payload.timezone})`);
+  if (payload.maxSubmissions > 0) scheduleBits.push(`Max ${payload.maxSubmissions} responses`);
+  if (payload.onePerMember) scheduleBits.push('One response per member');
+  if (payload.allowPublic) scheduleBits.push(`Public URL: /form?slug=${payload.slug || '(generated on save)'}`);
+  else scheduleBits.push('Signed-in members/staff only');
   const html = `<div class="space-y-3 text-xs">
-    <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-      <div class="text-sm font-semibold text-slate-900">${platformEsc(payload.title || 'Untitled Form')}</div>
-      ${payload.description ? `<p class="text-[11px] text-slate-500 mt-1">${platformEsc(payload.description)}</p>` : ''}
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <div class="text-[11px] text-slate-500">Preview updates as you edit. Publish the form to accept responses.</div>
+      <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden text-[11px] font-semibold">
+        <button type="button" data-preview-mode="desktop" onclick="setFormPreviewMode('desktop')" class="px-3 py-1.5 bg-slate-900 text-white">Desktop</button>
+        <button type="button" data-preview-mode="mobile" onclick="setFormPreviewMode('mobile')" class="px-3 py-1.5 bg-white text-slate-700">Mobile</button>
+      </div>
     </div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${fieldsHtml}</div>
-    ${fileNote}
+    <div id="form-preview-frame" class="w-full transition-all duration-200" style="background:${platformEsc(bg)};color:${platformEsc(text)};font-family:'${platformEsc(font)}',system-ui,sans-serif;border-radius:16px;padding:14px;">
+      <div class="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
+        ${theme.coverImageUrl ? `<div style="height:120px;background:url('${platformEsc(theme.coverImageUrl)}') center/cover"></div>` : `<div style="height:8px;background:${platformEsc(primary)}"></div>`}
+        <div class="p-4 space-y-3">
+          <div class="flex items-center gap-2">
+            ${theme.logoUrl ? `<img src="${platformEsc(theme.logoUrl)}" alt="Form logo" style="height:28px;width:auto;max-width:160px;object-fit:contain" />` : ''}
+            ${theme.layout === 'minimal' ? '' : `<span class="text-[10px] font-semibold text-slate-400">${payload.allowPublic ? 'Public form' : 'Secure form'}</span>`}
+          </div>
+          <div>
+            <div class="text-base font-bold" style="color:${platformEsc(text)}">${platformEsc(payload.title || 'Untitled Form')}</div>
+            ${payload.description ? `<p class="text-[11px] text-slate-500 mt-1">${platformEsc(payload.description)}</p>` : ''}
+          </div>
+          ${pageBlocks}
+          <div class="rounded-xl bg-slate-50 border border-slate-200 p-2 text-[10px] text-slate-500">${platformEsc(scheduleBits.join(' · '))}</div>
+          <div class="flex justify-end pt-2 border-t border-slate-100">
+            <span class="px-3 py-2 rounded-xl text-white font-semibold text-[11px]" style="background:${platformEsc(primary)}">${platformEsc(payload.submitMessage || 'Submit response')}</span>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-      <span class="text-[11px] text-slate-500">Preview only — publish the form to accept responses${payload.allowPublic ? ' at its unique public URL' : ''}.</span>
+      <span class="text-[11px] text-slate-500">Preview only — no data is submitted from this screen.</span>
       <button type="button" onclick="closeLightbox()" class="px-3 py-2 bg-slate-900 text-white rounded-xl font-semibold">Close Preview</button>
     </div>
   </div>`;
   showLightbox({ title: 'Form Preview', html, wide: true, hideActions: true, type: 'info' });
+  setFormPreviewMode(oxyForms.previewMode || 'desktop');
+};
+
+window.applyFormSubmissionFilters = function (e) {
+  e?.preventDefault?.();
+  oxyForms.subState = Object.assign({}, oxyForms.subState || {}, {
+    q: (document.getElementById('fsub-q')?.value || '').trim(),
+    status: document.getElementById('fsub-status')?.value || '',
+    from: document.getElementById('fsub-from')?.value || '',
+    to: document.getElementById('fsub-to')?.value || '',
+    offset: 0
+  });
+  openCurrentFormSubmissions();
+};
+
+window.pageFormSubmissions = function (dir) {
+  const st = oxyForms.subState || {};
+  const limit = Number(st.limit || 50);
+  const next = Math.max(0, Number(st.offset || 0) + dir * limit);
+  oxyForms.subState = Object.assign({}, st, { offset: next });
+  openCurrentFormSubmissions();
+};
+
+window.updateFormSubmissionStatus = async function (id, status) {
+  const { res, data } = await platformApi('/api/forms/submissions', { method: 'PUT', body: { id, status, note: 'Status updated from submissions console' } });
+  if (!res.ok || !data.success) { showToast(data.error || 'Could not update submission.'); return; }
+  showToast(data.message || 'Submission updated.');
+  await openCurrentFormSubmissions();
+};
+
+window.exportFormSubmissionsCsv = function () {
+  const st = oxyForms.subState || {};
+  const params = new URLSearchParams({ formId: oxyForms.currentId });
+  if (st.q) params.set('q', st.q);
+  if (st.status) params.set('status', st.status);
+  if (st.from) params.set('from', st.from);
+  if (st.to) params.set('to', st.to);
+  downloadPlatformFile('/api/forms/export?' + params.toString(), 'form-submissions.csv');
 };
 
 window.openCurrentFormSubmissions = async function () {
   if (!oxyForms.currentId) { showToast('Save the form before viewing submissions.'); return; }
-  const { res, data } = await platformApi('/api/forms/submissions?formId=' + encodeURIComponent(oxyForms.currentId));
+  const st = Object.assign({ q: '', status: '', from: '', to: '', limit: 50, offset: 0 }, oxyForms.subState || {});
+  oxyForms.subState = st;
+  const params = new URLSearchParams({ formId: oxyForms.currentId, limit: String(st.limit), offset: String(st.offset) });
+  if (st.q) params.set('q', st.q);
+  if (st.status) params.set('status', st.status);
+  if (st.from) params.set('from', st.from);
+  if (st.to) params.set('to', st.to);
+  const { res, data } = await platformApi('/api/forms/submissions?' + params.toString());
   if (!res.ok || !data.success) { showLightbox({ title: 'Submissions', message: data.error || 'Unable to load responses.', type: 'error' }); return; }
   const fields = (data.form && data.form.fields || []).filter(f => !['section','description'].includes(f.type));
   const subs = data.submissions || [];
+  const total = Number(data.total ?? subs.length);
   const rows = subs.map(s => {
     const d = s.data || {};
     const vals = fields.map(f => {
@@ -15631,22 +15874,96 @@ window.openCurrentFormSubmissions = async function () {
         if (Array.isArray(v)) {
           const files = v.filter(x => x && typeof x === 'object' && x.storedName);
           if (files.length) return { html: files.map((x, idx) => `<button type="button" onclick="downloadPlatformFile('/api/forms/download?submissionId=${encodeURIComponent(s.id)}&fieldId=${encodeURIComponent(f.id)}&index=${idx}','upload')" class="text-red-600 hover:underline font-semibold mr-2">${platformEsc(x.name || 'Download file')}</button>`).join('') };
+          return { html: platformEsc(v.map(x => typeof x === 'object' ? (x.text || JSON.stringify(x)) : String(x)).join(', ')) };
         }
         if (v.text) return { html: platformEsc(v.text) };
         return { html: platformEsc(JSON.stringify(v)) };
       }
+      if (v === true) return { html: 'Yes' };
+      if (v === false) return { html: 'No' };
       return { html: platformEsc(v === undefined || v === null ? '' : String(v)) };
     });
-    return `<tr class="border-b border-slate-100"><td class="py-1.5 px-2 whitespace-nowrap text-slate-500">${platformEsc(String(s.createdAt || '').replace('T',' ').slice(0,16))}</td><td class="py-1.5 px-2">${platformEsc(s.responderName || 'Guest')}</td>${vals.map(v => `<td class="py-1.5 px-2">${v.html}</td>`).join('')}<td class="py-1.5 px-2"><span class="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100">${platformEsc(s.status || 'submitted')}</span></td></tr>`;
+    const statusOpts = ['submitted', 'reviewed', 'flagged', 'archived'].map(sv => `<option value="${sv}" ${String(s.status || 'submitted') === sv ? 'selected' : ''}>${sv}</option>`).join('');
+    return `<tr class="border-b border-slate-100 align-top"><td class="py-1.5 px-2 whitespace-nowrap text-slate-500">${platformEsc(String(s.createdAt || '').replace('T',' ').slice(0,16))}</td><td class="py-1.5 px-2">${platformEsc(s.responderName || 'Guest')}${s.responderEmail ? `<div class="text-[10px] text-slate-400">${platformEsc(s.responderEmail)}</div>` : ''}</td>${vals.map(v => `<td class="py-1.5 px-2 max-w-[240px] break-words">${v.html}</td>`).join('')}<td class="py-1.5 px-2"><select onchange="updateFormSubmissionStatus('${platformEsc(s.id)}', this.value)" class="text-[10px] rounded-lg border border-slate-300">${statusOpts}</select></td></tr>`;
   }).join('');
+  const fromIdx = total === 0 ? 0 : st.offset + 1;
+  const toIdx = Math.min(total, st.offset + subs.length);
   const html = `<div class="space-y-3 text-xs">
     <div class="flex items-center justify-between gap-2 flex-wrap">
-      <div><div class="text-sm font-semibold text-slate-900">${platformEsc(data.form?.title || 'Submissions')}</div><div class="text-[11px] text-slate-500">${subs.length} response(s)</div></div>
-      <div class="flex gap-2"><button type="button" onclick="downloadPlatformFile('/api/forms/export?formId=${encodeURIComponent(oxyForms.currentId)}','form-submissions.csv')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Export CSV</button><button type="button" onclick="closeLightbox()" class="px-3 py-1.5 rounded-lg bg-slate-100 font-semibold">Close</button></div>
+      <div><div class="text-sm font-semibold text-slate-900">${platformEsc(data.form?.title || 'Submissions')}</div><div class="text-[11px] text-slate-500">Showing ${fromIdx}–${toIdx} of ${total} response(s)</div></div>
+      <div class="flex gap-2"><button type="button" onclick="exportFormSubmissionsCsv()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Export CSV</button><button type="button" onclick="closeLightbox()" class="px-3 py-1.5 rounded-lg bg-slate-100 font-semibold">Close</button></div>
     </div>
-    <div class="overflow-x-auto max-h-[420px] border border-slate-200 rounded-xl"><table class="w-full text-left"><thead class="bg-slate-50 sticky top-0"><tr><th class="py-2 px-2">Submitted</th><th class="py-2 px-2">Responder</th>${fields.map(f => `<th class="py-2 px-2">${platformEsc(f.label)}</th>`).join('')}<th class="py-2 px-2">Status</th></tr></thead><tbody>${rows || `<tr><td colspan="${fields.length + 3}" class="p-4 text-center text-slate-400">No submissions yet.</td></tr>`}</tbody></table></div>
+    <form onsubmit="applyFormSubmissionFilters(event)" class="grid grid-cols-1 md:grid-cols-5 gap-2 items-end">
+      <div class="md:col-span-2"><label class="block text-[10px] font-semibold text-slate-500 mb-1">Search responses</label><input id="fsub-q" type="search" value="${platformEsc(st.q)}" placeholder="Responder, email, answer text, ID…" class="w-full text-xs" /></div>
+      <div><label class="block text-[10px] font-semibold text-slate-500 mb-1">Status</label><select id="fsub-status" class="w-full text-xs"><option value="">All statuses</option>${['submitted','reviewed','flagged','archived'].map(sv => `<option value="${sv}" ${st.status === sv ? 'selected' : ''}>${sv}</option>`).join('')}</select></div>
+      <div><label class="block text-[10px] font-semibold text-slate-500 mb-1">From</label><input id="fsub-from" type="date" value="${platformEsc(st.from)}" class="w-full text-xs" /></div>
+      <div><label class="block text-[10px] font-semibold text-slate-500 mb-1">To</label><input id="fsub-to" type="date" value="${platformEsc(st.to)}" class="w-full text-xs" /></div>
+      <div class="md:col-span-5 flex gap-2 justify-end"><button type="button" onclick="oxyForms.subState={q:'',status:'',from:'',to:'',limit:50,offset:0};openCurrentFormSubmissions();" class="px-3 py-1.5 rounded-lg bg-slate-100 font-semibold">Reset</button><button type="submit" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold">Apply Filters</button></div>
+    </form>
+    <div class="overflow-x-auto max-h-[400px] border border-slate-200 rounded-xl"><table class="w-full text-left"><thead class="bg-slate-50 sticky top-0"><tr><th class="py-2 px-2">Submitted</th><th class="py-2 px-2">Responder</th>${fields.map(f => `<th class="py-2 px-2">${platformEsc(f.label)}</th>`).join('')}<th class="py-2 px-2">Status</th></tr></thead><tbody>${rows || `<tr><td colspan="${fields.length + 3}" class="p-4 text-center text-slate-400">No submissions match these filters.</td></tr>`}</tbody></table></div>
+    <div class="flex items-center justify-between gap-2">
+      <button type="button" onclick="pageFormSubmissions(-1)" ${st.offset <= 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg bg-slate-100 font-semibold disabled:opacity-40">Previous</button>
+      <button type="button" onclick="pageFormSubmissions(1)" ${st.offset + st.limit >= total ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg bg-slate-100 font-semibold disabled:opacity-40">Next</button>
+    </div>
   </div>`;
   showLightbox({ title: 'Form Submissions', html, wide: true, hideActions: true, type: 'info' });
+};
+
+window.openCurrentFormAnalytics = async function () {
+  if (!oxyForms.currentId) { showToast('Save the form before viewing analytics.'); return; }
+  const { res, data } = await platformApi('/api/forms/analytics?formId=' + encodeURIComponent(oxyForms.currentId));
+  if (!res.ok || !data.success) { showLightbox({ title: 'Analytics', message: data.error || 'Unable to load analytics.', type: 'error' }); return; }
+  const a = data.analytics || {};
+  const statusCounts = a.statusCounts || {};
+  const daily = a.daily || [];
+  const maxDay = Math.max(1, ...daily.map(d => Number(d.count || 0)));
+  const bars = daily.length ? daily.map(d => `<div class="flex items-center gap-2"><span class="w-20 shrink-0 text-[10px] text-slate-500">${platformEsc(d.date)}</span><div class="flex-1 h-3 rounded bg-slate-100 overflow-hidden"><div class="h-full bg-red-500" style="width:${Math.round((Number(d.count || 0) / maxDay) * 100)}%"></div></div><span class="w-8 text-right text-[10px] font-semibold text-slate-700">${Number(d.count || 0)}</span></div>`).join('') : `<div class="text-[11px] text-slate-400">No submissions recorded yet.</div>`;
+  const stats = a.fieldStats || [];
+  const html = `<div class="space-y-4 text-xs">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[10px] uppercase font-semibold text-slate-500">Total responses</div><div class="text-xl font-bold text-slate-900">${Number(a.total || 0)}</div></div>
+      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[10px] uppercase font-semibold text-slate-500">Today</div><div class="text-xl font-bold text-slate-900">${Number(a.today || 0)}</div></div>
+      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[10px] uppercase font-semibold text-slate-500">Last 7 days</div><div class="text-xl font-bold text-slate-900">${Number(a.last7Days || 0)}</div></div>
+      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[10px] uppercase font-semibold text-slate-500">By status</div><div class="text-[11px] text-slate-700 mt-1">${['submitted','reviewed','flagged','archived'].map(k => `${k}: ${Number(statusCounts[k] || 0)}`).join(' · ')}</div></div>
+    </div>
+    <div class="rounded-xl border border-slate-200 p-3"><div class="font-semibold text-slate-900 mb-2">Responses over time</div><div class="space-y-1.5">${bars}</div></div>
+    <div class="rounded-xl border border-slate-200 overflow-hidden"><div class="p-3 border-b border-slate-100 font-semibold text-slate-900">Field completion</div><div class="overflow-x-auto max-h-[300px]"><table class="w-full text-left"><thead class="bg-slate-50"><tr><th class="py-2 px-3">Field</th><th class="py-2 px-3">Type</th><th class="py-2 px-3">Filled</th><th class="py-2 px-3">Completion</th></tr></thead><tbody class="divide-y divide-slate-100">${stats.length ? stats.map(fs => `<tr><td class="py-2 px-3 font-medium">${platformEsc(fs.label)}</td><td class="py-2 px-3 capitalize">${platformEsc(String(fs.type || '').replace(/_/g, ' '))}</td><td class="py-2 px-3">${Number(fs.filled || 0)}</td><td class="py-2 px-3">${Number(fs.completionRate || 0)}%</td></tr>`).join('') : `<tr><td colspan="4" class="p-3 text-center text-slate-400">No field statistics yet.</td></tr>`}</tbody></table></div></div>
+    <div class="flex justify-end"><button type="button" onclick="closeLightbox()" class="px-3 py-2 bg-slate-900 text-white rounded-xl font-semibold">Close</button></div>
+  </div>`;
+  showLightbox({ title: 'Form Analytics', html, wide: true, hideActions: true, type: 'info' });
+};
+
+window.openCurrentFormVersions = async function () {
+  if (!oxyForms.currentId) { showToast('Save the form before viewing versions.'); return; }
+  const { res, data } = await platformApi('/api/forms/versions?formId=' + encodeURIComponent(oxyForms.currentId));
+  if (!res.ok || !data.success) { showLightbox({ title: 'Version History', message: data.error || 'Unable to load version history.', type: 'error' }); return; }
+  const versions = data.versions || [];
+  oxyForms.versions = versions;
+  const rows = versions.map(v => `<tr class="border-b border-slate-100">
+    <td class="py-2 px-3 font-semibold">v${Number(v.version || 0)} ${Number(v.version) === Number(data.currentVersion) ? '<span class="text-[9px] ml-1 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">current</span>' : ''}</td>
+    <td class="py-2 px-3 text-slate-500">${platformEsc(String(v.createdAt || '').replace('T', ' ').slice(0, 16))}</td>
+    <td class="py-2 px-3">${Number(v.fieldCount || 0)} fields</td>
+    <td class="py-2 px-3">${Number(v.pageCount || 1)} page(s)</td>
+    <td class="py-2 px-3 text-right"><button type="button" onclick="loadFormVersionIntoBuilder(${Number(v.version || 0)})" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold">Load into builder</button></td>
+  </tr>`).join('');
+  const html = `<div class="space-y-3 text-xs">
+    <p class="text-[11px] text-slate-500">Every save and publish stores an immutable schema snapshot. Loading an older version places its fields into the builder as an unsaved draft; saving creates a new version so history is never overwritten.</p>
+    <div class="border border-slate-200 rounded-xl overflow-hidden"><table class="w-full text-left"><thead class="bg-slate-50"><tr><th class="py-2 px-3">Version</th><th class="py-2 px-3">Created</th><th class="py-2 px-3">Schema</th><th class="py-2 px-3">Pages</th><th class="py-2 px-3"></th></tr></thead><tbody>${rows || `<tr><td colspan="5" class="p-4 text-center text-slate-400">No version snapshots recorded yet.</td></tr>`}</tbody></table></div>
+    <div class="flex justify-end"><button type="button" onclick="closeLightbox()" class="px-3 py-2 bg-slate-900 text-white rounded-xl font-semibold">Close</button></div>
+  </div>`;
+  showLightbox({ title: 'Form Version History', html, wide: true, hideActions: true, type: 'info' });
+};
+
+window.loadFormVersionIntoBuilder = function (version) {
+  const v = (oxyForms.versions || []).find(x => Number(x.version) === Number(version));
+  if (!v || !v.schema) { showToast('Version schema unavailable.'); return; }
+  if (oxyForms.dirty && !confirm('Replace the current unsaved builder fields with this version?')) return;
+  oxyForms.fields = JSON.parse(JSON.stringify(v.schema.fields || []));
+  oxyForms.activePage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
+  oxyForms.dirty = true;
+  renderFormBuilderFields();
+  closeLightbox();
+  showToast(`Version ${version} loaded into builder as an unsaved draft. Save to create a new version.`);
 };
 
 // ---------------------------------------------------------------------------
@@ -15702,8 +16019,62 @@ function renderPtAvailability() {
     const cur = trainerSel.value;
     trainerSel.innerHTML = trainers.map(t => `<option value="${platformEsc(t.id)}">${platformEsc(t.name || t.username)}</option>`).join('');
     if (cur && Array.from(trainerSel.options).some(o => o.value === cur)) trainerSel.value = cur;
+    const isInstructor = String(oxyPt.overview?.role || appState.userRole || '').toLowerCase() === 'instructor';
+    trainerSel.disabled = isInstructor;
   }
 }
+
+window.savePtSettings = async function () {
+  const allow = !!document.getElementById('pt-settings-multiple')?.checked;
+  const { res, data } = await platformApi('/api/pt/settings', { method: 'PUT', body: { allowMultipleTrainers: allow } });
+  if (!res.ok || !data.success) { showLightbox({ title: 'Settings Not Saved', message: data.error || 'Could not save Personal Training settings.', type: 'error' }); return; }
+  oxyPt.settings = data.settings || { allowMultipleTrainers: allow };
+  showToast(data.message || 'Personal Training settings saved.');
+  await loadPtSection();
+};
+
+window.openPtTrainerProfile = async function (trainerId = '') {
+  const ov = oxyPt.overview || {};
+  const role = String(ov.role || appState.userRole || '').toLowerCase();
+  const canManage = !!ov.canManage;
+  const trainers = ov.trainers || [];
+  let targetId = trainerId || '';
+  if (role === 'instructor') targetId = String(appState.currentUser?.id || '');
+  if (!targetId && trainers.length) targetId = String(trainers[0].id || '');
+  if (!targetId) { showLightbox({ title: 'Trainer Profile', message: 'No trainer profile is available for your role.', type: 'info' }); return; }
+  const { res, data } = await platformApi('/api/pt/trainer-profile?trainerId=' + encodeURIComponent(targetId));
+  if (!res.ok || !data.success) { showLightbox({ title: 'Trainer Profile', message: data.error || 'Could not load trainer profile.', type: 'error' }); return; }
+  const t = data.trainer || {};
+  const p = data.profile || {};
+  const editable = role === 'instructor' || canManage;
+  const selector = (canManage && role !== 'instructor') ? `<div><label class="block font-semibold text-slate-700 mb-1">Trainer</label><select id="pt-tp-trainer" class="w-full" onchange="openPtTrainerProfile(this.value)">${trainers.map(x => `<option value="${platformEsc(x.id)}" ${String(x.id) === String(targetId) ? 'selected' : ''}>${platformEsc(x.name || x.username)}${x.designation ? ' — ' + platformEsc(x.designation) : ''}</option>`).join('')}</select></div>` : '';
+  const html = `<form class="space-y-3 text-xs" onsubmit="event.preventDefault(); savePtTrainerProfile(this, '${platformEsc(targetId)}');">
+    ${selector ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${selector}<div><label class="block font-semibold text-slate-700 mb-1">Trainer</label><input type="text" value="${platformEsc(t.name || '')}" class="w-full bg-slate-50" readonly /></div></div>` : `<div class="rounded-lg bg-slate-50 border border-slate-200 p-2.5"><div class="font-semibold text-slate-900">${platformEsc(t.name || '')}</div><div class="text-[11px] text-slate-500">${platformEsc(t.designation || 'Trainer')}${t.email ? ' · ' + platformEsc(t.email) : ''}</div></div>`}
+    ${editable ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div><label class="block font-semibold text-slate-700 mb-1">Designation</label><input name="designation" maxlength="120" value="${platformEsc(p.designation || t.designation || '')}" class="w-full" /></div>
+      <div><label class="block font-semibold text-slate-700 mb-1">Experience (years)</label><input name="experienceYears" type="number" min="0" max="80" step="0.5" value="${platformEsc(p.experienceYears ?? '')}" class="w-full" /></div>
+      <div><label class="block font-semibold text-slate-700 mb-1">Qualifications</label><textarea name="qualifications" rows="2" maxlength="1000" class="w-full">${platformEsc(p.qualifications || '')}</textarea></div>
+      <div><label class="block font-semibold text-slate-700 mb-1">Specialties</label><textarea name="specialties" rows="2" maxlength="500" class="w-full">${platformEsc(p.specialties || '')}</textarea></div>
+      <div class="md:col-span-2"><label class="block font-semibold text-slate-700 mb-1">Bio / programmes</label><textarea name="bio" rows="3" maxlength="1500" class="w-full">${platformEsc(p.bio || '')}</textarea></div>
+    </div>` : `<div class="space-y-1.5 text-slate-700"><div><span class="font-semibold">Designation:</span> ${platformEsc(t.designation || '—')}</div><div><span class="font-semibold">Qualifications:</span> ${platformEsc(t.qualifications || '—')}</div><div><span class="font-semibold">Specialties:</span> ${platformEsc(t.specialties || '—')}</div><div><span class="font-semibold">Experience:</span> ${t.experienceYears !== null && t.experienceYears !== undefined ? platformEsc(t.experienceYears) + ' year(s)' : '—'}</div><div><span class="font-semibold">Profile:</span> ${platformEsc(t.bio || '—')}</div></div>`}
+    <p class="hidden text-red-600 text-[11px] rounded-lg bg-red-50 border border-red-200 px-3 py-2" data-pt-form-error></p>
+    <div class="flex justify-end gap-2 pt-2 border-t border-slate-100"><button type="button" onclick="closeLightbox()" class="px-3 py-2 rounded-xl bg-slate-100 font-semibold">Close</button>${editable ? `<button type="submit" class="px-4 py-2 rounded-xl bg-red-600 text-white font-semibold">Save Profile</button>` : ''}</div>
+  </form>`;
+  showLightbox({ title: 'Trainer Profile', html, wide: true, hideActions: true, type: 'prompt' });
+};
+
+window.savePtTrainerProfile = async function (form, trainerId) {
+  const fd = new FormData(form);
+  const payload = Object.fromEntries(fd.entries());
+  payload.trainerId = trainerId;
+  const errEl = form.querySelector('[data-pt-form-error]');
+  if (errEl) errEl.classList.add('hidden');
+  const { res, data } = await platformApi('/api/pt/trainer-profile', { method: 'POST', body: payload });
+  if (!res.ok || !data.success) { if (errEl) { errEl.textContent = data.error || 'Could not save trainer profile.'; errEl.classList.remove('hidden'); } return; }
+  closeLightbox();
+  showToast(data.message || 'Trainer profile saved.');
+  await loadPtSection();
+};
 
 function populatePtModalSelects() {
   const trainers = oxyPt.overview?.trainers || [];
@@ -15817,6 +16188,23 @@ async function loadPtSection() {
   }
   const assignBtn = document.getElementById('pt-assign-btn');
   if (assignBtn) assignBtn.classList.toggle('hidden', !data.canManage);
+  const role = String(data.role || appState.userRole || '').toLowerCase();
+  const canManage = !!data.canManage;
+  // Manager-only tenant setting: multiple simultaneous trainers per member.
+  if (canManage) {
+    try {
+      const sRes = await platformApi('/api/pt/settings');
+      if (sRes.res.ok && sRes.data.success) oxyPt.settings = sRes.data.settings || oxyPt.settings;
+    } catch (e) {}
+  }
+  const settingsCard = document.getElementById('pt-settings-card');
+  if (settingsCard) settingsCard.classList.toggle('hidden', !canManage);
+  const multiChk = document.getElementById('pt-settings-multiple');
+  if (multiChk) multiChk.checked = !!(oxyPt.settings && oxyPt.settings.allowMultipleTrainers);
+  const auditTabBtn = document.querySelector('#pt-tabs [data-pt-tab="audit"]');
+  if (auditTabBtn) auditTabBtn.classList.toggle('hidden', role === 'member');
+  const availTabBtn = document.querySelector('#pt-tabs [data-pt-tab="availability"]');
+  if (availTabBtn) availTabBtn.classList.toggle('hidden', role === 'member');
   renderPtAssignments();
   renderPtAvailability();
   populatePtModalSelects();
@@ -16122,12 +16510,55 @@ function svgLineChart(title, points, color, unit) {
   </div>`;
 }
 
+function bmiCompositionText(r) {
+  const parts = [];
+  if (r.derivedLeanMassKg !== null && r.derivedLeanMassKg !== undefined) parts.push(`Lean ${Number(r.derivedLeanMassKg).toFixed(1)} kg`);
+  if (r.muscleMassKg !== null && r.muscleMassKg !== undefined) parts.push(`Muscle ${Number(r.muscleMassKg).toFixed(1)} kg`);
+  if (r.bodyFatPct !== null && r.bodyFatPct !== undefined) parts.push(`Fat ${Number(r.bodyFatPct).toFixed(1)}%`);
+  if (r.waistCm !== null && r.waistCm !== undefined) parts.push(`Waist ${Number(r.waistCm).toFixed(1)} cm`);
+  if (r.hipCm !== null && r.hipCm !== undefined) parts.push(`Hip ${Number(r.hipCm).toFixed(1)} cm`);
+  if (r.waistHipRatio !== null && r.waistHipRatio !== undefined) parts.push(`WHR ${Number(r.waistHipRatio).toFixed(2)}`);
+  if (r.bodyWaterPct !== null && r.bodyWaterPct !== undefined) parts.push(`Water ${Number(r.bodyWaterPct).toFixed(1)}%`);
+  if (r.boneMassKg !== null && r.boneMassKg !== undefined) parts.push(`Bone ${Number(r.boneMassKg).toFixed(1)} kg`);
+  if (r.restingHeartRate !== null && r.restingHeartRate !== undefined) parts.push(`RHR ${r.restingHeartRate} bpm`);
+  if (r.bpSystolic && r.bpDiastolic) parts.push(`BP ${r.bpSystolic}/${r.bpDiastolic}`);
+  if (r.bloodPressureHidden) parts.push('BP hidden by policy');
+  if (Array.isArray(r.customMeasurements)) {
+    r.customMeasurements.forEach(cm => { if (cm && (cm.label || cm.value !== undefined)) parts.push(`${cm.label || 'Custom'}: ${cm.value ?? ''}${cm.unit ? ' ' + cm.unit : ''}`); });
+  }
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+function bmiDeltaFmt(val, unit = '', digits = 2) {
+  if (val === null || val === undefined) return '—';
+  const n = Number(val);
+  if (Number.isNaN(n)) return '—';
+  return `${n > 0 ? '+' : ''}${n.toFixed(digits)}${unit ? ' ' + unit : ''}`;
+}
+
+function renderBmiCompositionCharts(containerId, series) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const list = Array.isArray(series) ? series : [];
+  const defs = [
+    ['Waist trend', 'waistCm', 'cm', '#DA092D'],
+    ['Waist-to-hip ratio', 'waistHipRatio', '', '#7c3aed'],
+    ['Body fat trend', 'bodyFatPct', '%', '#b45309'],
+    ['Lean mass trend', 'leanMassKg', 'kg', '#0F172B'],
+  ];
+  const charts = defs.map(([title, key, unit, color]) => {
+    const pts = list.filter(s => s[key] !== null && s[key] !== undefined && !Number.isNaN(Number(s[key]))).map(s => ({ label: String(s.date || '').slice(0, 7), value: Number(s[key]) }));
+    return svgLineChart(title, pts, color, unit);
+  });
+  el.innerHTML = charts.join('');
+}
+
 function renderBmiCharts(containerId, summary) {
   const el = document.getElementById(containerId);
   if (!el) return;
   const series = Array.isArray(summary?.series) ? summary.series : (oxyBmi.series || []);
-  const bmiPoints = series.map(s => ({ label: String(s.date || '').slice(0, 7), value: Number(s.bmi) }));
-  const weightPoints = series.map(s => ({ label: String(s.date || '').slice(0, 7), value: oxyBmi.preferences.unitSystem === 'imperial' ? Number(s.weightKg) * 2.20462 : Number(s.weightKg) }));
+  const bmiPoints = series.filter(s => s.bmi !== null && s.bmi !== undefined).map(s => ({ label: String(s.date || '').slice(0, 7), value: Number(s.bmi) }));
+  const weightPoints = series.filter(s => s.weightKg !== null && s.weightKg !== undefined).map(s => ({ label: String(s.date || '').slice(0, 7), value: oxyBmi.preferences.unitSystem === 'imperial' ? Number(s.weightKg) * 2.20462 : Number(s.weightKg) }));
   el.innerHTML = svgLineChart('BMI trend', bmiPoints, '#DA092D', 'kg/m²') + svgLineChart('Weight trend', weightPoints, '#0F172B', oxyBmi.preferences.unitSystem === 'imperial' ? 'lb' : 'kg');
 }
 
@@ -16143,10 +16574,144 @@ function renderBmiSummary(containerId, summary) {
   const bmiDelta = summary.bmiDelta;
   const wDelta = summary.weightDelta;
   const card = (label, value, sub, tone = 'text-slate-900') => `<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><div class="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">${platformEsc(label)}</div><div class="text-lg font-bold ${tone} mt-0.5">${platformEsc(value)}</div><div class="text-[10px] text-slate-500 mt-0.5">${platformEsc(sub || '')}</div></div>`;
-  el.innerHTML = card('Current BMI', Number(cur.bmi).toFixed(2), `${summary.memberName ? summary.memberName + ' · ' : ''}${cur.classification?.label || cls.category || ''} · ${bmiFormatDate(cur.measuredDate)}`)
+  const ageNote = cur.ageOnDate !== null && cur.ageOnDate !== undefined ? ` · Age ${cur.ageOnDate}` : '';
+  el.innerHTML = card('Current BMI', Number(cur.bmi).toFixed(2), `${summary.memberName ? summary.memberName + ' · ' : ''}${cls.label || cls.category || ''}${ageNote} · ${bmiFormatDate(cur.measuredDate)}`)
     + card('Screening category', cls.category || '—', cls.explanation || 'Screening indicator only')
     + card('BMI change', bmiDelta === null || bmiDelta === undefined ? '—' : `${bmiDelta > 0 ? '+' : ''}${Number(bmiDelta).toFixed(2)}`, 'vs previous measurement', Number(bmiDelta || 0) > 0 ? 'text-amber-700' : (Number(bmiDelta || 0) < 0 ? 'text-emerald-700' : 'text-slate-900'))
     + card('Weight change', wDelta === null || wDelta === undefined ? '—' : `${wDelta > 0 ? '+' : ''}${oxyBmi.preferences.unitSystem === 'imperial' ? (Number(wDelta) * 2.20462).toFixed(1) + ' lb' : Number(wDelta).toFixed(1) + ' kg'}`, `Current ${bmiWeightDisplay(cur.weightKg)} · Height ${bmiHeightDisplay(cur.heightCm)}`);
+}
+
+function renderBmiComparisons() {
+  const body = document.getElementById('bmi-comparisons-body');
+  if (!body) return;
+  const period = document.getElementById('bmi-compare-period')?.value || 'monthly';
+  const list = (oxyBmi.comparisons && oxyBmi.comparisons[period]) || [];
+  if (!list.length) {
+    body.innerHTML = `<tr><td colspan="7" class="py-5 px-2 text-center text-slate-400">No ${platformEsc(period)} comparisons available yet.</td></tr>`;
+    return;
+  }
+  body.innerHTML = list.slice().reverse().map(c => `<tr class="hover:bg-slate-50"><td class="py-2 px-2 font-semibold">${platformEsc(c.period)}</td><td class="py-2 px-2">${Number(c.count || 0)}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.bmiChange))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.weightChange, 'kg', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.bodyFatChange, '%', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.waistChange, 'cm', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.whrChange))}</td></tr>`).join('');
+  const memberOut = document.getElementById('member-bmi-comparisons');
+  if (memberOut) {
+    memberOut.innerHTML = `<div class="flex gap-2 mb-2">${['monthly','quarterly','yearly'].map(p => `<button type="button" onclick="renderMemberBmiComparisons('${p}')" class="px-2 py-1 rounded-lg border border-slate-300 ${p === (memberOut.dataset.period || 'monthly') ? 'bg-red-600 text-white' : 'bg-white text-slate-700'} font-semibold capitalize">${p}</button>`).join('')}</div><table class="w-full text-left"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2 px-2">Period</th><th class="py-2 px-2">BMI change</th><th class="py-2 px-2">Weight change</th><th class="py-2 px-2">Body fat</th><th class="py-2 px-2">Waist</th></tr></thead><tbody class="divide-y divide-slate-100">${list.slice().reverse().map(c => `<tr><td class="py-2 px-2 font-semibold">${platformEsc(c.period)}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.bmiChange))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.weightChange, 'kg', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.bodyFatChange, '%', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.waistChange, 'cm', 1))}</td></tr>`).join('') || `<tr><td colspan="5" class="p-3 text-center text-slate-400">No ${platformEsc(period)} comparisons yet.</td></tr>`}</tbody></table>`;
+    memberOut.dataset.period = period;
+  }
+}
+
+window.renderMemberBmiComparisons = function (period) {
+  const out = document.getElementById('member-bmi-comparisons');
+  if (!out) return;
+  out.dataset.period = period;
+  const list = (oxyBmi.comparisons && oxyBmi.comparisons[period]) || [];
+  out.innerHTML = `<div class="flex gap-2 mb-2">${['monthly','quarterly','yearly'].map(p => `<button type="button" onclick="renderMemberBmiComparisons('${p}')" class="px-2 py-1 rounded-lg border border-slate-300 ${p === period ? 'bg-red-600 text-white' : 'bg-white text-slate-700'} font-semibold capitalize">${p}</button>`).join('')}</div><table class="w-full text-left"><thead class="bg-slate-50 text-slate-600 uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2 px-2">Period</th><th class="py-2 px-2">BMI change</th><th class="py-2 px-2">Weight change</th><th class="py-2 px-2">Body fat</th><th class="py-2 px-2">Waist</th></tr></thead><tbody class="divide-y divide-slate-100">${list.slice().reverse().map(c => `<tr><td class="py-2 px-2 font-semibold">${platformEsc(c.period)}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.bmiChange))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.weightChange, 'kg', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.bodyFatChange, '%', 1))}</td><td class="py-2 px-2">${platformEsc(bmiDeltaFmt(c.waistChange, 'cm', 1))}</td></tr>`).join('') || `<tr><td colspan="5" class="p-3 text-center text-slate-400">No ${platformEsc(period)} comparisons yet.</td></tr>`}</tbody></table>`;
+};
+
+function bmiGoalTypeLabel(t) {
+  return ({ weight: 'Weight', bmi: 'BMI', waist: 'Waist', hip: 'Hip', body_fat: 'Body fat', lean_mass: 'Lean mass', whr: 'WHR', other: 'Other' })[t] || t;
+}
+
+function renderBmiGoals(targetId, goals, canEdit) {
+  const el = document.getElementById(targetId);
+  if (!el) return;
+  const list = Array.isArray(goals) ? goals : [];
+  el.innerHTML = list.length ? list.map(g => {
+    const pct = g.progressPct === null || g.progressPct === undefined ? null : Math.max(0, Math.min(100, Number(g.progressPct)));
+    return `<div class="rounded-xl border border-slate-200 p-3 space-y-1.5">
+      <div class="flex items-center justify-between gap-2"><div class="font-semibold text-slate-800">${platformEsc(bmiGoalTypeLabel(g.goalType))}: target ${platformEsc(g.targetValue)}${g.targetDate ? ` by ${platformEsc(bmiFormatDate(g.targetDate))}` : ''}</div><span class="text-[10px] px-2 py-0.5 rounded-full border capitalize ${g.status === 'active' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">${platformEsc(g.status)}</span></div>
+      <div class="text-[11px] text-slate-500">Current: ${platformEsc(g.currentValue ?? '—')} · Start: ${platformEsc(g.startValue ?? '—')}${g.notes ? ' · ' + platformEsc(g.notes) : ''}</div>
+      ${pct !== null ? `<div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-red-600" style="width:${pct}%"></div></div><div class="text-[10px] text-slate-400">${pct}% toward target</div>` : ''}
+      ${canEdit && g.status === 'active' ? `<button type="button" onclick="cancelBmiGoal('${platformEsc(g.id)}')" class="text-[10px] text-red-600 font-semibold">Cancel goal</button>` : ''}
+    </div>`;
+  }).join('') : `<div class="text-slate-400 text-xs">No goals set yet.</div>`;
+}
+
+window.cancelBmiGoal = async function (id) {
+  const memberId = document.getElementById('bmi-form-member')?.value || document.getElementById('bmi-member-filter')?.value || '';
+  if (!confirm('Cancel this goal? It remains in history.')) return;
+  const sqlId = document.getElementById('bmi-member-filter')?.value || memberId;
+  const { res, data } = await platformApi('/api/bmi/goals?id=' + encodeURIComponent(id) + '&studentId=' + encodeURIComponent(sqlId), { method: 'DELETE' });
+  if (!res.ok || !data.success) { showToast(data.error || 'Could not cancel goal.'); return; }
+  showToast(data.message || 'Goal cancelled.');
+  await loadBmiSection();
+};
+
+function renderBmiAuditTimeline(rows) {
+  const el = document.getElementById('bmi-audit-timeline');
+  if (!el) return;
+  if (!rows.length) { el.innerHTML = `<div class="text-slate-400">No audit entries for the selected member/record yet.</div>`; return; }
+  el.innerHTML = rows.map(h => {
+    const actionLabel = String(h.action || '').replace(/_/g, ' ');
+    const changed = [];
+    if (h.before && h.after) {
+      ['bmi', 'weightKg', 'heightCm', 'waistCm', 'bodyFatPct', 'notes', 'trainerComment'].forEach(k => {
+        const a = h.before[k] ?? null; const b = h.after[k] ?? null;
+        if (JSON.stringify(a) !== JSON.stringify(b)) changed.push(`${k}: ${a === null || a === '' ? '—' : a} → ${b === null || b === '' ? '—' : b}`);
+      });
+    }
+    return `<div class="flex items-start gap-3 border-b border-slate-100 pb-2 last:border-0">
+      <div class="w-2 h-2 rounded-full bg-red-500 mt-1.5 shrink-0"></div>
+      <div class="min-w-0 flex-1"><div><span class="font-semibold capitalize">${platformEsc(actionLabel)}</span>${h.reason ? ` — ${platformEsc(h.reason)}` : ''}</div>${changed.length ? `<div class="text-[11px] text-slate-500 break-words">${platformEsc(changed.join('; '))}</div>` : ''}<div class="text-[10px] text-slate-400">${platformEsc(h.actorName || h.actorId || 'System')}${h.actorRole ? ' · ' + platformEsc(h.actorRole) : ''}</div></div>
+      <div class="text-[10px] text-slate-400 whitespace-nowrap">${platformEsc(String(h.createdAt || '').replace('T', ' ').slice(0, 16))}</div>
+    </div>`;
+  }).join('');
+}
+
+async function loadBmiAudit(recordId = '') {
+  const el = document.getElementById('bmi-audit-timeline');
+  if (!el) return;
+  const studentId = document.getElementById('bmi-member-filter')?.value || oxyBmi.records?.[0]?.studentId || '';
+  if (!studentId && !recordId) { el.innerHTML = `<div class="text-slate-400">Select a member or record to view its audit timeline.</div>`; return; }
+  const params = new URLSearchParams();
+  if (recordId) params.set('recordId', recordId); else params.set('studentId', studentId);
+  if (document.getElementById('bmi-member-filter')?.value) params.set('studentId', document.getElementById('bmi-member-filter').value);
+  const { res, data } = await platformApi('/api/bmi/record-history?' + params.toString());
+  if (!res.ok || !data.success) { el.innerHTML = `<div class="text-red-600">${platformEsc(data.error || 'Unable to load audit history.')}</div>`; return; }
+  renderBmiAuditTimeline(data.history || []);
+}
+
+function bmiFormPayload() {
+  const val = id => document.getElementById(id)?.value ?? '';
+  const num = id => { const v = val(id); return v === '' ? null : Number(v); };
+  const heightUnit = val('bmi-height-unit') || 'cm';
+  const weightUnit = val('bmi-weight-unit') || 'kg';
+  const heightRaw = val('bmi-height');
+  const payload = {
+    studentId: val('bmi-form-member'),
+    measuredDate: val('bmi-date'),
+    measuredTime: val('bmi-time'),
+    heightUnit, weightUnit,
+    weight: Number(val('bmi-weight') || 0),
+    notes: val('bmi-notes'),
+    source: val('bmi-source') || 'manual',
+    deviceMethod: val('bmi-device-method'),
+    trainerComment: val('bmi-trainer-comment')
+  };
+  if (heightUnit === 'ft_in') {
+    payload.heightFt = Number(heightRaw);
+    payload.heightIn = Number(val('bmi-height-in') || 0);
+    payload.height = Number(heightRaw);
+  } else {
+    payload.height = Number(heightRaw);
+  }
+  const optional = [
+    ['waistCm', 'bmi-waist'], ['hipCm', 'bmi-hip'], ['bodyFatPct', 'bmi-body-fat'],
+    ['leanMassKg', 'bmi-lean-mass'], ['muscleMassKg', 'bmi-muscle-mass'], ['bodyWaterPct', 'bmi-body-water'],
+    ['boneMassKg', 'bmi-bone-mass'], ['restingHeartRate', 'bmi-rhr'], ['bpSystolic', 'bmi-bp-sys'], ['bpDiastolic', 'bmi-bp-dia']
+  ];
+  optional.forEach(([key, id]) => { const v = num(id); if (v !== null && !Number.isNaN(v)) payload[key] = v; });
+  const customLines = String(val('bmi-custom') || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  if (customLines.length) {
+    payload.customMeasurements = customLines.map(line => {
+      const idx = line.indexOf(':');
+      const label = (idx >= 0 ? line.slice(0, idx) : line).trim();
+      const rest = (idx >= 0 ? line.slice(idx + 1) : '').trim();
+      const m = rest.match(/^(-?\d+(?:\.\d+)?)\s*(.*)$/);
+      return m ? { label, value: Number(m[1]), unit: m[2] || '' } : { label, value: rest, unit: '' };
+    });
+  }
+  const trainerId = val('bmi-trainer');
+  if (trainerId) payload.trainerId = trainerId;
+  return payload;
 }
 
 async function loadBmiSection() {
@@ -16176,7 +16741,10 @@ async function loadBmiSection() {
   if (memberId) params.set('studentId', memberId);
   if (document.getElementById('bmi-from')?.value) params.set('from', document.getElementById('bmi-from').value);
   if (document.getElementById('bmi-to')?.value) params.set('to', document.getElementById('bmi-to').value);
-  const { res, data } = await platformApi('/api/bmi/records' + (params.toString() ? '?' + params.toString() : ''));
+  const [{ res, data }, settingsRes] = await Promise.all([
+    platformApi('/api/bmi/records' + (params.toString() ? '?' + params.toString() : '')),
+    platformApi('/api/bmi/settings')
+  ]);
   if (!res.ok || !data.success) {
     showToast(data.error || 'Unable to load BMI analytics.');
     return;
@@ -16184,12 +16752,52 @@ async function loadBmiSection() {
   oxyBmi.records = data.records || [];
   oxyBmi.series = data.series || [];
   oxyBmi.summary = data.summary || null;
+  oxyBmi.comparisons = data.comparisons || { monthly: [], quarterly: [], yearly: [] };
+  oxyBmi.goals = data.goals || [];
+  oxyBmi.safeguards = data.safeguards || oxyBmi.safeguards;
+  oxyBmi.formulaNotes = data.formulaNotes || oxyBmi.formulaNotes;
   oxyBmi.preferences = data.preferences || oxyBmi.preferences;
+  if (settingsRes.res.ok && settingsRes.data.success) oxyBmi.settings = settingsRes.data.settings || {};
+  const role = String(appState.userRole || '').toLowerCase();
+  const canManageBmi = ['root','admin','global_manager','branch_manager'].includes(role);
+  const toggle = document.getElementById('bmi-settings-toggle');
+  if (toggle) toggle.classList.toggle('hidden', !canManageBmi);
+  const setP = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
+  setP('bmi-set-member-record', oxyBmi.settings.allowMemberRecord !== false);
+  setP('bmi-set-member-edit', !!oxyBmi.settings.allowMemberEdit);
+  setP('bmi-set-comments', oxyBmi.settings.showTrainerComments !== false);
+  setP('bmi-set-bp', !!oxyBmi.settings.showBloodPressureToMembers);
   applyBmiPreferencesUi();
   renderBmiSummary('bmi-summary-cards', oxyBmi.summary);
   renderBmiCharts('bmi-charts', oxyBmi.summary);
+  renderBmiCompositionCharts('bmi-composition-charts', oxyBmi.series || oxyBmi.summary?.series || []);
+  renderBmiComparisons();
+  renderBmiGoals('bmi-goals-list', oxyBmi.goals, !!memberId);
+  const goalForm = document.getElementById('bmi-goal-form');
+  if (goalForm) goalForm.classList.toggle('hidden', !memberId);
+  const sf = document.getElementById('bmi-safeguards');
+  if (sf && oxyBmi.safeguards) sf.textContent = `${oxyBmi.safeguards.statement || ''} ${oxyBmi.safeguards.ageGuidance || ''} ${oxyBmi.safeguards.limitations || ''}`.trim();
   renderBmiRecordsTable();
+  await loadBmiAudit();
 }
+
+window.toggleBmiSettings = function () {
+  document.getElementById('bmi-settings-panel')?.classList.toggle('hidden');
+};
+
+window.saveBmiSettings = async function () {
+  const payload = {
+    allowMemberRecord: !!document.getElementById('bmi-set-member-record')?.checked,
+    allowMemberEdit: !!document.getElementById('bmi-set-member-edit')?.checked,
+    showTrainerComments: !!document.getElementById('bmi-set-comments')?.checked,
+    showBloodPressureToMembers: !!document.getElementById('bmi-set-bp')?.checked
+  };
+  const { res, data } = await platformApi('/api/bmi/settings', { method: 'PUT', body: payload });
+  if (!res.ok || !data.success) { showLightbox({ title: 'Policy Not Saved', message: data.error || 'Could not save BMI policy.', type: 'error' }); return; }
+  oxyBmi.settings = data.settings || payload;
+  showToast(data.message || 'BMI policy saved.');
+  await loadBmiSection();
+};
 
 function applyBmiPreferencesUi() {
   const p = oxyBmi.preferences || {};
@@ -16205,27 +16813,68 @@ function renderBmiRecordsTable() {
   const body = document.getElementById('bmi-records-body');
   if (!body) return;
   if (!oxyBmi.records.length) {
-    body.innerHTML = `<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400">No BMI measurements found.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400">No BMI measurements found. Adjust the member/date filters or record the first measurement.</td></tr>`;
     return;
   }
   const canEdit = ['root','admin','global_manager','branch_manager','instructor'].includes(String(appState.userRole || '').toLowerCase()) || canUserAccessModule('bmi', 'edit');
   body.innerHTML = oxyBmi.records.map(r => {
     const cls = r.classification || {};
     const tone = cls.key === 'normal' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (cls.key === 'paediatric_review' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-amber-50 text-amber-800 border-amber-200');
-    return `<tr class="hover:bg-slate-50">
-      <td class="py-2 px-3 whitespace-nowrap">${platformEsc(bmiFormatDate(r.measuredDate))}</td>
-      <td class="py-2 px-3 font-semibold text-slate-800">${platformEsc(r.memberName || r.studentId)}</td>
+    const when = `${bmiFormatDate(r.measuredDate)}${r.measuredTime ? ' ' + platformEsc(String(r.measuredTime).slice(0, 5)) : ''}`;
+    const recBy = [r.recordedByName || r.recordedBy || '', r.trainerName ? 'Trainer: ' + r.trainerName : '', r.source || 'manual', r.deviceMethod || ''].filter(Boolean).join(' · ');
+    return `<tr class="hover:bg-slate-50 align-top">
+      <td class="py-2 px-3 whitespace-nowrap">${platformEsc(when)}</td>
+      <td class="py-2 px-3 font-semibold text-slate-800">${platformEsc(r.memberName || r.studentId)}<div class="text-[10px] font-normal text-slate-400">${platformEsc(bmiHeightDisplay(r.heightCm))} / ${platformEsc(bmiWeightDisplay(r.weightKg))}</div></td>
       <td class="py-2 px-3 font-bold">${Number(r.bmi).toFixed(2)}</td>
       <td class="py-2 px-3"><span class="text-[10px] px-2 py-0.5 rounded-full border ${tone}">${platformEsc(cls.category || '—')}</span>${cls.caveat ? `<div class="text-[9px] text-slate-400 mt-0.5">Screening only</div>` : ''}</td>
-      <td class="py-2 px-3">${platformEsc(bmiHeightDisplay(r.heightCm))} / ${platformEsc(bmiWeightDisplay(r.weightKg))}</td>
-      <td class="py-2 px-3">${platformEsc(r.trainerName || '—')}</td>
+      <td class="py-2 px-3 text-[11px] text-slate-600 max-w-[240px]">${platformEsc(bmiCompositionText(r))}${r.trainerComment ? `<div class="text-[10px] text-slate-500 mt-0.5">Trainer: ${platformEsc(r.trainerComment)}</div>` : ''}${r.notes ? `<div class="text-[10px] text-slate-500">Notes: ${platformEsc(r.notes)}</div>` : ''}</td>
+      <td class="py-2 px-3 text-[11px] text-slate-600">${platformEsc(recBy)}</td>
       <td class="py-2 px-3 text-right whitespace-nowrap">
+        <button type="button" onclick="loadBmiAudit('${platformEsc(r.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold">History</button>
         ${canEdit ? `<button type="button" onclick="editBmiRecord('${platformEsc(r.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold">Edit</button>
         <button type="button" onclick="deleteBmiRecord('${platformEsc(r.id)}')" class="px-2 py-1 rounded-lg bg-red-50 text-red-700 text-[10px] font-semibold">Delete</button>` : ''}
       </td>
     </tr>`;
   }).join('');
 }
+
+function bmiQueryParams() {
+  const params = new URLSearchParams();
+  const memberId = document.getElementById('bmi-member-filter')?.value || '';
+  if (memberId) params.set('studentId', memberId);
+  if (document.getElementById('bmi-from')?.value) params.set('from', document.getElementById('bmi-from').value);
+  if (document.getElementById('bmi-to')?.value) params.set('to', document.getElementById('bmi-to').value);
+  return params;
+}
+
+window.openBmiPrint = function () {
+  const w = window.open('', '_blank');
+  const params = bmiQueryParams();
+  apiFetch('/api/bmi/print' + (params.toString() ? '?' + params.toString() : '')).then(async res => {
+    const text = await res.text();
+    if (!res.ok) { w?.close(); showLightbox({ title: 'Print Failed', message: 'Could not open printable BMI history.', type: 'error' }); return; }
+    const blob = new Blob([text], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    if (w) w.location.href = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }).catch(() => { w?.close(); showLightbox({ title: 'Print Failed', message: 'Network error while preparing print view.', type: 'error' }); });
+};
+
+window.openMemberBmiPrint = function () {
+  const w = window.open('', '_blank');
+  apiFetch('/api/bmi/print').then(async res => {
+    const text = await res.text();
+    if (!res.ok) { w?.close(); showLightbox({ title: 'Print Failed', message: 'Could not open printable BMI history.', type: 'error' }); return; }
+    const blob = new Blob([text], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    if (w) w.location.href = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }).catch(() => { w?.close(); showLightbox({ title: 'Print Failed', message: 'Network error while preparing print view.', type: 'error' }); });
+};
+
+window.exportMemberBmiCsv = function () {
+  downloadPlatformFile('/api/bmi/export', 'my-bmi-records.csv');
+};
 
 window.saveBmiPreferences = async function () {
   const payload = {
@@ -16243,31 +16892,44 @@ window.saveBmiPreferences = async function () {
 };
 
 window.exportBmiCsv = function () {
-  const params = new URLSearchParams();
-  const memberId = document.getElementById('bmi-member-filter')?.value || '';
-  if (memberId) params.set('studentId', memberId);
-  if (document.getElementById('bmi-from')?.value) params.set('from', document.getElementById('bmi-from').value);
-  if (document.getElementById('bmi-to')?.value) params.set('to', document.getElementById('bmi-to').value);
+  const params = bmiQueryParams();
   downloadPlatformFile('/api/bmi/export' + (params.toString() ? '?' + params.toString() : ''), 'bmi-records.csv');
 };
 
 window.editBmiRecord = async function (id) {
   const r = oxyBmi.records.find(x => x.id === id);
   if (!r) return;
-  const ok = await showCustomPrompt({
-    title: `Edit BMI ${bmiFormatDate(r.measuredDate)}`,
-    confirmText: 'Save Measurement',
-    fields: [
-      { name: 'measuredDate', label: 'Date', type: 'date', value: r.measuredDate, required: true },
-      { name: 'heightCm', label: 'Height (cm)', type: 'number', value: r.heightCm, required: true },
-      { name: 'weightKg', label: 'Weight (kg)', type: 'number', value: r.weightKg, required: true },
-      { name: 'waistCm', label: 'Waist (cm)', type: 'number', value: r.waistCm ?? '' },
-      { name: 'bodyFatPct', label: 'Body fat (%)', type: 'number', value: r.bodyFatPct ?? '' },
-      { name: 'notes', label: 'Notes', type: 'textarea', value: r.notes || '' }
-    ]
-  });
+  const isMember = String(appState.userRole || '').toLowerCase() === 'member';
+  const fields = [
+    { name: 'measuredDate', label: 'Date', type: 'date', value: r.measuredDate, required: true },
+    { name: 'measuredTime', label: 'Time', type: 'time', value: r.measuredTime || '' },
+    { name: 'heightCm', label: 'Height (cm)', type: 'number', value: r.heightCm, required: true },
+    { name: 'weightKg', label: 'Weight (kg)', type: 'number', value: r.weightKg, required: true },
+    { name: 'waistCm', label: 'Waist (cm)', type: 'number', value: r.waistCm ?? '' },
+    { name: 'hipCm', label: 'Hip (cm)', type: 'number', value: r.hipCm ?? '' },
+    { name: 'bodyFatPct', label: 'Body fat (%)', type: 'number', value: r.bodyFatPct ?? '' },
+    { name: 'leanMassKg', label: 'Lean mass (kg)', type: 'number', value: r.leanMassKg ?? '' },
+    { name: 'muscleMassKg', label: 'Muscle mass (kg)', type: 'number', value: r.muscleMassKg ?? '' },
+    { name: 'bodyWaterPct', label: 'Body water (%)', type: 'number', value: r.bodyWaterPct ?? '' },
+    { name: 'boneMassKg', label: 'Bone mass (kg)', type: 'number', value: r.boneMassKg ?? '' },
+    { name: 'restingHeartRate', label: 'Resting heart rate', type: 'number', value: r.restingHeartRate ?? '' },
+    { name: 'notes', label: 'Notes', type: 'textarea', value: r.notes || '' }
+  ];
+  if (!isMember) {
+    fields.push(
+      { name: 'bpSystolic', label: 'BP systolic', type: 'number', value: r.bpSystolic ?? '' },
+      { name: 'bpDiastolic', label: 'BP diastolic', type: 'number', value: r.bpDiastolic ?? '' },
+      { name: 'trainerComment', label: 'Trainer comment', type: 'textarea', value: r.trainerComment || '' },
+      { name: 'changeReason', label: 'Reason for change (audit)', type: 'text', value: '' }
+    );
+  }
+  const ok = await showCustomPrompt({ title: `Edit BMI ${bmiFormatDate(r.measuredDate)}`, confirmText: 'Save Measurement', fields });
   if (!ok) return;
-  const payload = { id, ...ok, heightUnit: 'cm', weightUnit: 'kg', height: ok.heightCm, weight: ok.weightKg };
+  const payload = { id, heightUnit: 'cm', weightUnit: 'kg', height: Number(ok.heightCm), weight: Number(ok.weightKg) };
+  Object.keys(ok).forEach(k => {
+    if (ok[k] === '' || ok[k] === null || ok[k] === undefined) return;
+    payload[k] = ok[k];
+  });
   const { res, data } = await platformApi('/api/bmi/records', { method: 'PUT', body: payload });
   if (!res.ok || !data.success) { showLightbox({ title: 'Update Failed', message: data.error || 'Could not update BMI record.', type: 'error' }); return; }
   showToast(data.message || 'BMI record updated.');
@@ -16297,27 +16959,51 @@ window.loadMemberTrainingSection = async function () {
     wrap.innerHTML = `<div class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">You do not have an active Personal Training trainer yet. Contact your branch team to get assigned.</div>`;
     return;
   }
+  const trainers = data.trainers || [];
+  const availability = data.availability || [];
+  const trainerById = id => trainers.find(t => String(t.id) === String(id));
+  const availHtml = (tid) => {
+    const slots = availability.filter(sl => String(sl.trainerId) === String(tid));
+    if (!slots.length) return '<div class="text-slate-400">No published availability yet.</div>';
+    return `<div class="flex flex-wrap gap-1.5">${slots.map(sl => `<span class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-700">${platformEsc(sl.dayOfWeek)} ${platformEsc(sl.startTime)}–${platformEsc(sl.endTime)}</span>`).join('')}</div>`;
+  };
+  const trainerCardsHtml = trainers.length ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${trainers.map(t => `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+      <div class="flex items-center justify-between gap-2"><div class="font-bold text-slate-900">${platformEsc(t.name || 'Trainer')}</div><span class="text-[10px] px-2 py-0.5 rounded-full border ${t.status === 'active' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'} capitalize">${platformEsc(t.status || 'active')}</span></div>
+      <div class="text-[11px] text-slate-600">${platformEsc(t.designation || 'Personal Trainer')}${t.experienceYears !== null && t.experienceYears !== undefined ? ' · ' + platformEsc(t.experienceYears) + ' yr experience' : ''}</div>
+      ${t.qualifications ? `<div><span class="font-semibold text-slate-700">Qualifications:</span> ${platformEsc(t.qualifications)}</div>` : ''}
+      ${t.specialties ? `<div><span class="font-semibold text-slate-700">Specialties:</span> ${platformEsc(t.specialties)}</div>` : ''}
+      ${t.bio ? `<div><span class="font-semibold text-slate-700">About:</span> ${platformEsc(t.bio)}</div>` : ''}
+      ${(t.programmes || []).length ? `<div><span class="font-semibold text-slate-700">Programmes:</span> ${platformEsc((t.programmes || []).join(', '))}</div>` : ''}
+      <div><span class="font-semibold text-slate-700">Assignment status:</span> ${platformEsc((t.assignmentStatuses || []).join(', ') || '—')}</div>
+      <div><div class="font-semibold text-slate-700 mb-1">Availability</div>${availHtml(t.id)}</div>
+    </div>`).join('')}</div>` : '';
   const blocks = [];
   for (const a of assignments) {
-    let profile = null, workout = [], diet = [], sessions = [];
+    let profile = null, workout = [], diet = [], sessions = [], history = [];
     try {
-      const [pR, wR, dR, sR] = await Promise.all([
+      const [pR, wR, dR, sR, hR] = await Promise.all([
         platformApi('/api/pt/profiles?assignmentId=' + encodeURIComponent(a.id)),
         platformApi('/api/pt/workout-plans?assignmentId=' + encodeURIComponent(a.id)),
         platformApi('/api/pt/diet-plans?assignmentId=' + encodeURIComponent(a.id)),
-        platformApi('/api/pt/sessions?assignmentId=' + encodeURIComponent(a.id))
+        platformApi('/api/pt/sessions?assignmentId=' + encodeURIComponent(a.id)),
+        platformApi('/api/pt/assignments?id=' + encodeURIComponent(a.id))
       ]);
       profile = pR.data?.profile || null;
       workout = wR.data?.plans || [];
       diet = dR.data?.plans || [];
       sessions = sR.data?.sessions || [];
+      history = hR.data?.history || [];
     } catch (e) {}
     const goals = (profile?.goals || []).map(g => typeof g === 'string' ? g : (g.title || g.goal || JSON.stringify(g)));
     const assessments = (profile?.assessments || []).map(x => typeof x === 'string' ? x : (x.note || x.title || JSON.stringify(x)));
     const plansHtml = (title, plans, key) => `<div><div class="font-semibold text-slate-800 mb-1">${title}</div>${plans.length ? plans.map(pl => `<div class="rounded-xl border border-slate-200 p-3 mb-2"><div class="font-semibold">${platformEsc(pl.title)}</div><div class="text-[11px] text-slate-500">${platformEsc(pl.goal || '')} · ${platformEsc(pl.startDate || '')} → ${platformEsc(pl.endDate || 'ongoing')}</div><div class="mt-1 whitespace-pre-wrap">${platformEsc((pl[key] || []).map(x => typeof x === 'string' ? x : (x.text || x.name || JSON.stringify(x))).join('\n')) || '—'}</div>${pl.notes ? `<div class="text-[11px] text-slate-500 mt-1">${platformEsc(pl.notes)}</div>` : ''}</div>`).join('') : `<div class="text-slate-400">None assigned yet.</div>`}</div>`;
     const sessRows = sessions.map(s => `<tr><td class="py-1.5 px-2">${platformEsc(s.sessionDate)}</td><td class="py-1.5 px-2">${platformEsc(s.startTime || '')}${s.endTime ? '–' + platformEsc(s.endTime) : ''}</td><td class="py-1.5 px-2 capitalize">${platformEsc(s.status)}</td><td class="py-1.5 px-2">${platformEsc(s.trainerFeedback || '—')}</td><td class="py-1.5 px-2">${s.status === 'completed' || s.attendanceStatus ? `<button type="button" onclick="promptMemberSessionFeedback('${platformEsc(s.id)}')" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold">${s.memberFeedback ? 'Edit feedback' : 'Leave feedback'}${s.memberFeedback ? ' ✓' : ''}</button>` : '—'}</td></tr>`).join('');
+    const tr = trainerById(a.trainerId);
+    const histHtml = history.length ? `<details class="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"><summary class="cursor-pointer font-semibold text-slate-700">Assignment status &amp; history (${history.length})</summary><div class="mt-2 space-y-1.5">${history.map(h => `<div class="flex items-start justify-between gap-2 border-b border-slate-200/60 pb-1.5 last:border-0"><div><span class="font-semibold capitalize">${platformEsc(String(h.action || '').replace(/_/g,' '))}</span>${h.note ? ` — ${platformEsc(h.note)}` : ''}<div class="text-[10px] text-slate-400">${platformEsc(h.actorName || '')}${h.actorRole ? ' · ' + platformEsc(h.actorRole) : ''}</div></div><span class="text-[10px] whitespace-nowrap text-slate-400">${platformEsc(String(h.createdAt || '').replace('T',' ').slice(0,16))}</span></div>`).join('')}</div></details>` : '';
     blocks.push(`<div class="rounded-xl border border-slate-200 p-4 space-y-3">
-      <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-900 text-sm">Trainer: ${platformEsc(a.trainerName || a.trainerId)}</div><div class="text-[11px] text-slate-500">${platformEsc(a.assignmentType || 'individual')}${a.groupName ? ' · ' + platformEsc(a.groupName) : ''} · ${platformEsc(a.startDate || '')} → ${platformEsc(a.endDate || 'ongoing')} · ${platformEsc(a.status)}</div></div><span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">${platformEsc(a.status)}</span></div>
+      <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-900 text-sm">Trainer: ${platformEsc(a.trainerName || a.trainerId)}${tr && tr.designation ? ` <span class="font-normal text-slate-500">· ${platformEsc(tr.designation)}</span>` : ''}</div><div class="text-[11px] text-slate-500">${platformEsc(a.assignmentType || 'individual')}${a.groupName ? ' · ' + platformEsc(a.groupName) : ''} · ${platformEsc(a.startDate || '')} → ${platformEsc(a.endDate || 'ongoing')}</div></div><span class="text-[10px] px-2 py-0.5 rounded-full border capitalize ${a.status === 'active' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">${platformEsc(a.status)}</span></div>
+      <div class="text-[11px] text-slate-600"><span class="font-semibold text-slate-700">Assignment status:</span> <span class="capitalize">${platformEsc(a.status)}</span>${a.endDate ? ' · Ends ' + platformEsc(a.endDate) : ' · Ongoing'}${!data.allowMultipleTrainers ? ' · Single-trainer programme for this organisation' : ''}</div>
+      ${histHtml}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div><div class="font-semibold text-slate-800 mb-1">My goals</div>${goals.length ? `<ul class="list-disc pl-4 space-y-1">${goals.map(g => `<li>${platformEsc(g)}</li>`).join('')}</ul>` : '<div class="text-slate-400">No goals added yet.</div>'}</div>
         <div><div class="font-semibold text-slate-800 mb-1">Assessments &amp; progress</div>${assessments.length ? `<ul class="list-disc pl-4 space-y-1">${assessments.map(x => `<li>${platformEsc(x)}</li>`).join('')}</ul>` : '<div class="text-slate-400">No assessments added yet.</div>'}</div>
@@ -16326,7 +17012,7 @@ window.loadMemberTrainingSection = async function () {
       <div><div class="font-semibold text-slate-800 mb-1">Sessions, attendance &amp; feedback</div><div class="overflow-x-auto border border-slate-200 rounded-xl"><table class="w-full text-left"><thead class="bg-slate-50"><tr><th class="py-2 px-2">Date</th><th class="py-2 px-2">Time</th><th class="py-2 px-2">Status</th><th class="py-2 px-2">Trainer feedback</th><th class="py-2 px-2">My feedback</th></tr></thead><tbody class="divide-y divide-slate-100">${sessRows || `<tr><td colspan="5" class="p-3 text-center text-slate-400">No sessions scheduled yet.</td></tr>`}</tbody></table></div></div>
     </div>`);
   }
-  wrap.innerHTML = blocks.join('');
+  wrap.innerHTML = trainerCardsHtml + (trainerCardsHtml ? `<div class="text-[11px] text-slate-500">Only trainers assigned to you by your branch team are shown. ${!data.allowMultipleTrainers ? 'Your organisation allows one active trainer at a time.' : 'Multiple trainers are enabled for your organisation.'}</div>` : '') + blocks.join('');
 };
 
 window.promptMemberSessionFeedback = async function (sessionId) {
@@ -16345,25 +17031,129 @@ window.promptMemberSessionFeedback = async function (sessionId) {
 window.loadMemberBmiSection = async function () {
   const { res, data } = await platformApi('/api/bmi/records');
   const summaryEl = document.getElementById('member-bmi-summary');
-  const chartEl = document.getElementById('member-bmi-charts');
-  const body = document.getElementById('member-bmi-body');
   if (!res.ok || !data.success) {
     if (summaryEl) summaryEl.innerHTML = `<div class="col-span-2 md:col-span-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">${platformEsc(data.error || 'Unable to load your BMI data.')}</div>`;
     return;
   }
   oxyBmi.preferences = data.preferences || oxyBmi.preferences;
+  oxyBmi.comparisons = data.comparisons || { monthly: [], quarterly: [], yearly: [] };
+  oxyBmi.goals = data.goals || [];
+  oxyBmi.settings = data.settings || {};
+  oxyBmi.safeguards = data.safeguards || oxyBmi.safeguards;
   const summary = data.summary || null;
+  const records = data.records || [];
+  const canRecord = oxyBmi.settings.allowMemberRecord !== false;
+  const canEdit = !!oxyBmi.settings.allowMemberEdit;
+  const form = document.getElementById('member-bmi-form');
+  if (form) form.classList.toggle('hidden', !canRecord);
+  const policy = document.getElementById('member-bmi-policy-note');
+  if (policy) policy.textContent = `${canRecord ? 'You can record your own measurements.' : 'Member self-recording is disabled by your organisation. Ask your trainer or branch team.'}${canEdit ? ' You can edit your own entries.' : ' Existing entries can only be edited by authorised staff unless your organisation enables member editing.'}`;
   renderBmiSummary('member-bmi-summary', summary);
   renderBmiCharts('member-bmi-charts', summary);
+  renderBmiCompositionCharts('member-bmi-composition-charts', data.series || summary?.series || []);
+  const compOut = document.getElementById('member-bmi-comparisons');
+  if (compOut) { compOut.dataset.period = 'monthly'; window.renderMemberBmiComparisons('monthly'); }
+  renderBmiGoals('member-bmi-goals', oxyBmi.goals, false);
+  const body = document.getElementById('member-bmi-body');
   if (body) {
-    const rows = data.records || [];
-    body.innerHTML = rows.length ? rows.map(r => `<tr><td class="py-2 px-3 whitespace-nowrap">${platformEsc(bmiFormatDate(r.measuredDate))}</td><td class="py-2 px-3 font-bold">${Number(r.bmi).toFixed(2)}</td><td class="py-2 px-3">${platformEsc(r.classification?.category || '—')}</td><td class="py-2 px-3">${platformEsc(bmiHeightDisplay(r.heightCm))} / ${platformEsc(bmiWeightDisplay(r.weightKg))}</td><td class="py-2 px-3 text-slate-500">${platformEsc(r.notes || '—')}</td></tr>`).join('') : `<tr><td colspan="5" class="py-6 px-3 text-center text-slate-400">No measurements recorded yet.</td></tr>`;
+    body.innerHTML = records.length ? records.map(r => {
+      const cls = r.classification || {};
+      const tone = cls.key === 'normal' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (cls.key === 'paediatric_review' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-amber-50 text-amber-800 border-amber-200');
+      return `<tr class="align-top"><td class="py-2 px-3 whitespace-nowrap">${platformEsc(bmiFormatDate(r.measuredDate))}${r.measuredTime ? ' ' + platformEsc(String(r.measuredTime).slice(0, 5)) : ''}</td><td class="py-2 px-3 font-bold">${Number(r.bmi).toFixed(2)}</td><td class="py-2 px-3"><span class="text-[10px] px-2 py-0.5 rounded-full border ${tone}">${platformEsc(cls.category || '—')}</span></td><td class="py-2 px-3 text-[11px] text-slate-600">${platformEsc(bmiCompositionText(r))}<div class="text-[10px] text-slate-400">${platformEsc(bmiHeightDisplay(r.heightCm))} / ${platformEsc(bmiWeightDisplay(r.weightKg))}</div></td><td class="py-2 px-3 text-slate-500 text-[11px]">${platformEsc(r.notes || '—')}${r.trainerComment ? `<div class="text-[10px] text-slate-600 mt-0.5"><span class="font-semibold">Trainer:</span> ${platformEsc(r.trainerComment)}</div>` : ''}${r.bloodPressureHidden ? `<div class="text-[10px] text-slate-400">Blood pressure hidden by policy</div>` : ''}</td><td class="py-2 px-3 text-right">${canEdit ? `<button type="button" onclick="editBmiRecord('${platformEsc(r.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold">Edit</button>` : '—'}</td></tr>`;
+    }).join('') : `<tr><td colspan="6" class="py-6 px-3 text-center text-slate-400">No measurements recorded yet.${canRecord ? ' Add your first measurement on the left.' : ''}</td></tr>`;
+  }
+  const timeline = document.getElementById('member-bmi-timeline');
+  if (timeline) {
+    if (!records.length) timeline.innerHTML = `<div class="text-slate-400">Your measurement timeline will appear here.</div>`;
+    else {
+      timeline.innerHTML = records.map(r => `<div class="flex items-start gap-3 border-b border-slate-100 pb-2 last:border-0"><div class="w-2 h-2 rounded-full bg-red-500 mt-1.5 shrink-0"></div><div><div class="font-semibold">${platformEsc(bmiFormatDate(r.measuredDate))}${r.measuredTime ? ' · ' + platformEsc(String(r.measuredTime).slice(0, 5)) : ''} — BMI ${Number(r.bmi).toFixed(2)} <span class="font-normal text-slate-500">(${platformEsc(r.classification?.category || '—')})</span></div><div class="text-[11px] text-slate-500">${platformEsc(bmiCompositionText(r))}</div>${r.trainerComment ? `<div class="text-[11px] text-slate-600">Trainer: ${platformEsc(r.trainerComment)}</div>` : ''}</div></div>`).join('');
+    }
   }
 };
 
 // ---------------------------------------------------------------------------
 // Platform pricing configuration (platform owner only)
 // ---------------------------------------------------------------------------
+const oxyPricingUi = { pricing: null, publicPricing: null, subscriptions: [], tsQuote: null };
+
+function pricingEscAttr(v) { return platformEsc(v == null ? '' : String(v)); }
+
+window.addPricingPlanRow = function (plan = {}) {
+  const wrap = document.getElementById('pp-plans-list');
+  if (!wrap) return;
+  const div = document.createElement('div');
+  div.className = 'rounded-xl border border-slate-200 bg-slate-50 p-3 grid grid-cols-1 md:grid-cols-4 gap-2';
+  div.setAttribute('data-pricing-plan-row', '1');
+  div.innerHTML = `
+    <div><label class="block font-semibold text-slate-600 mb-1">Plan ID</label><input data-pf="id" type="text" maxlength="60" class="w-full" placeholder="e.g. growth" value="${pricingEscAttr(plan.id)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Plan name</label><input data-pf="name" type="text" maxlength="120" class="w-full" placeholder="Growth" value="${pricingEscAttr(plan.name)}" /></div>
+    <div class="md:col-span-2"><label class="block font-semibold text-slate-600 mb-1">Summary</label><input data-pf="summary" type="text" maxlength="300" class="w-full" value="${pricingEscAttr(plan.summary)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Base price</label><input data-pf="basePrice" type="number" min="0" step="0.01" class="w-full" value="${pricingEscAttr(plan.basePrice)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Included branches</label><input data-pf="includedBranches" type="number" min="1" max="500" step="1" class="w-full" value="${pricingEscAttr(plan.includedBranches ?? 1)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Additional branch price</label><input data-pf="additionalBranchPrice" type="number" min="0" step="0.01" class="w-full" value="${pricingEscAttr(plan.additionalBranchPrice)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Trial days</label><input data-pf="trialDays" type="number" min="0" max="365" step="1" class="w-full" value="${pricingEscAttr(plan.trialDays ?? 0)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Effective from</label><input data-pf="effectiveFrom" type="date" class="w-full" value="${pricingEscAttr(plan.effectiveFrom)}" /></div>
+    <div class="flex items-center justify-between gap-2 md:col-span-3"><label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input data-pf="active" type="checkbox" class="accent-red-600" ${plan.active === false ? '' : 'checked'} /> Active (visible publicly when effective)</label></div>
+    <div class="flex justify-end"><button type="button" onclick="this.closest('[data-pricing-plan-row]').remove()" class="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold">Remove</button></div>`;
+  wrap.appendChild(div);
+};
+
+window.addPricingAddonRow = function (ad = {}) {
+  const wrap = document.getElementById('pp-addon-catalog-list');
+  if (!wrap) return;
+  const div = document.createElement('div');
+  div.className = 'rounded-xl border border-slate-200 bg-slate-50 p-2.5 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end';
+  div.setAttribute('data-pricing-addon-row', '1');
+  div.innerHTML = `
+    <div><label class="block font-semibold text-slate-600 mb-1">ID</label><input data-af="id" type="text" maxlength="60" class="w-full" value="${pricingEscAttr(ad.id)}" /></div>
+    <div class="sm:col-span-2"><label class="block font-semibold text-slate-600 mb-1">Label</label><input data-af="label" type="text" maxlength="120" class="w-full" value="${pricingEscAttr(ad.label)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Price</label><input data-af="price" type="number" min="0" step="0.01" class="w-full" value="${pricingEscAttr(ad.price)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Unit</label><select data-af="unit" class="w-full"><option value="monthly" ${(ad.unit || 'monthly') === 'monthly' ? 'selected' : ''}>Monthly</option><option value="cycle" ${ad.unit === 'cycle' ? 'selected' : ''}>Per cycle</option></select></div>
+    <label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input data-af="active" type="checkbox" class="accent-red-600" ${ad.active === false ? '' : 'checked'} /> Active</label>
+    <div class="col-span-2 sm:col-span-4 flex justify-end"><button type="button" onclick="this.closest('[data-pricing-addon-row]').remove()" class="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold">Remove</button></div>`;
+  wrap.appendChild(div);
+};
+
+window.addPricingDiscountRow = function (dc = {}) {
+  const wrap = document.getElementById('pp-discounts-list');
+  if (!wrap) return;
+  const div = document.createElement('div');
+  div.className = 'rounded-xl border border-slate-200 bg-slate-50 p-2.5 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end';
+  div.setAttribute('data-pricing-discount-row', '1');
+  div.innerHTML = `
+    <div><label class="block font-semibold text-slate-600 mb-1">Code</label><input data-df="code" type="text" maxlength="40" class="w-full uppercase" value="${pricingEscAttr(dc.code)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Label</label><input data-df="label" type="text" maxlength="120" class="w-full" value="${pricingEscAttr(dc.label)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Type</label><select data-df="type" class="w-full"><option value="percent" ${(dc.type || 'percent') === 'percent' ? 'selected' : ''}>Percent %</option><option value="fixed" ${dc.type === 'fixed' ? 'selected' : ''}>Fixed amount</option></select></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Value</label><input data-df="value" type="number" min="0" step="0.01" class="w-full" value="${pricingEscAttr(dc.value)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Expires</label><input data-df="expiresAt" type="date" class="w-full" value="${pricingEscAttr(dc.expiresAt)}" /></div>
+    <label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input data-df="active" type="checkbox" class="accent-red-600" ${dc.active === false ? '' : 'checked'} /> Active</label>
+    <div class="col-span-2 sm:col-span-4 flex justify-end"><button type="button" onclick="this.closest('[data-pricing-discount-row]').remove()" class="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold">Remove</button></div>`;
+  wrap.appendChild(div);
+};
+
+function collectPricingRows(containerSel, rowAttr, fieldAttr) {
+  return Array.from(document.querySelectorAll(`${containerSel} [${rowAttr}]`)).map(row => {
+    const out = {};
+    row.querySelectorAll(`[${fieldAttr}]`).forEach(inp => {
+      const key = inp.getAttribute(fieldAttr);
+      if (inp.type === 'checkbox') out[key] = inp.checked;
+      else if (inp.type === 'number') out[key] = inp.value === '' ? null : Number(inp.value);
+      else out[key] = inp.value.trim();
+    });
+    return out;
+  });
+}
+
+window.loadPricingHistory = async function () {
+  const body = document.getElementById('pp-history-body');
+  if (!body) return;
+  const { res, data } = await platformApi('/api/root/pricing/history');
+  if (!res.ok || !data.success) { body.innerHTML = `<tr><td colspan="6" class="py-4 px-3 text-center text-red-600">${platformEsc(data.error || 'Unable to load pricing history.')}</td></tr>`; return; }
+  const rows = data.history || [];
+  if (!rows.length) { body.innerHTML = `<tr><td colspan="6" class="py-4 px-3 text-center text-slate-400">No pricing versions saved yet.</td></tr>`; return; }
+  body.innerHTML = rows.map(h => `<tr class="align-top"><td class="py-2 px-3 font-bold">v${Number(h.version || 0)}</td><td class="py-2 px-3 whitespace-nowrap">${platformEsc(String(h.savedAt || '').replace('T', ' ').slice(0, 16))}</td><td class="py-2 px-3">${platformEsc(h.currency || '—')}</td><td class="py-2 px-3">${Number(h.planCount || 0)}</td><td class="py-2 px-3">${h.active ? 'Yes' : 'No'}</td><td class="py-2 px-3 text-slate-600">${platformEsc(h.summary || '—')}</td></tr>`).join('');
+};
+
 window.loadPlatformPricingForm = async function () {
   const status = document.getElementById('platform-pricing-status');
   const { res, data } = await platformApi('/api/root/pricing');
@@ -16372,6 +17162,7 @@ window.loadPlatformPricingForm = async function () {
     return;
   }
   const p = data.pricing || {};
+  oxyPricingUi.pricing = p;
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
   const chk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
   set('pp-plan-name', p.planName || 'OxyFit Subscription');
@@ -16385,6 +17176,9 @@ window.loadPlatformPricingForm = async function () {
   set('pp-inclusions', (p.inclusions || []).join('\n'));
   set('pp-addons', (p.addons || []).join('\n'));
   set('pp-notes', p.notes || '');
+  set('pp-effective-from', p.effectiveFrom || '');
+  set('pp-trial-days', p.trialDays ?? 0);
+  chk('pp-active', p.active !== false);
   chk('pp-checkout-enabled', p.checkoutEnabled);
   const cycles = Array.isArray(p.billingCycles) ? p.billingCycles : [];
   ['monthly','quarterly','annual'].forEach((key, i) => {
@@ -16396,13 +17190,20 @@ window.loadPlatformPricingForm = async function () {
     set(`pp-cycle-${key}-discount`, src.discountPct || 0);
   });
   set('pp-default-cycle', p.defaultCycle || 'monthly');
+  const plansWrap = document.getElementById('pp-plans-list');
+  if (plansWrap) { plansWrap.innerHTML = ''; (p.plans || []).forEach(pl => addPricingPlanRow(pl)); }
+  const addonsWrap = document.getElementById('pp-addon-catalog-list');
+  if (addonsWrap) { addonsWrap.innerHTML = ''; (p.addonCatalog || []).forEach(ad => addPricingAddonRow(ad)); }
+  const discountsWrap = document.getElementById('pp-discounts-list');
+  if (discountsWrap) { discountsWrap.innerHTML = ''; (p.discounts || []).forEach(dc => addPricingDiscountRow(dc)); }
   if (status) {
     const configured = !!p.configured;
     status.className = `rounded-xl border px-3.5 py-2.5 text-[11px] ${configured ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`;
     status.textContent = configured
-      ? `Configured: base ${platformEsc(p.currencySymbol || '')}${Number(p.baseSubscription).toFixed(2)} includes 1 branch; additional branches ${platformEsc(p.currencySymbol || '')}${Number(p.branchAddOnRate).toFixed(2)} each; tax ${Number(p.taxRate || 0)}%. Checkout is ${p.checkoutEnabled ? 'enabled' : 'disabled'} on the public site.`
+      ? `Configured v${Number(p.version || 1)}: ${Array.isArray(p.plans) ? p.plans.length : 0} plan(s); primary base ${platformEsc(p.currencySymbol || '')}${Number(p.baseSubscription || 0).toFixed(2)}; tax ${Number(p.taxRate || 0)}%. Pricing is ${p.active === false ? 'inactive' : 'active'}${p.effectiveFrom ? ' from ' + p.effectiveFrom : ''}. Checkout is ${p.checkoutEnabled ? 'enabled' : 'disabled'} on the public site.`
       : 'Not configured yet: public pricing shows no rates and checkout stays disabled until a base subscription and branch add-on rate are saved.';
   }
+  await loadPricingHistory();
 };
 
 window.savePlatformPricing = async function (e) {
@@ -16415,6 +17216,18 @@ window.savePlatformPricing = async function (e) {
     months: parseInt(val(`pp-cycle-${key}-months`) || '1', 10) || 1,
     discountPct: Number(val(`pp-cycle-${key}-discount`) || 0)
   })).filter(c => c.months > 0);
+  const plans = collectPricingRows('#pp-plans-list', 'data-pricing-plan-row', 'data-pf').map(pl => ({
+    id: pl.id, name: pl.name, summary: pl.summary || '', basePrice: pl.basePrice,
+    includedBranches: pl.includedBranches ?? 1, additionalBranchPrice: pl.additionalBranchPrice,
+    trialDays: pl.trialDays ?? 0, effectiveFrom: pl.effectiveFrom || null, active: pl.active !== false
+  }));
+  const addonCatalog = collectPricingRows('#pp-addon-catalog-list', 'data-pricing-addon-row', 'data-af').map(ad => ({
+    id: ad.id, label: ad.label, price: ad.price, unit: ad.unit || 'monthly', active: ad.active !== false
+  }));
+  const discounts = collectPricingRows('#pp-discounts-list', 'data-pricing-discount-row', 'data-df').map(dc => ({
+    code: String(dc.code || '').toUpperCase(), label: dc.label || dc.code, type: dc.type || 'percent',
+    value: dc.value, expiresAt: dc.expiresAt || null, active: dc.active !== false
+  }));
   const payload = {
     planName: val('pp-plan-name').trim(),
     currency: val('pp-currency').trim().toUpperCase(),
@@ -16429,6 +17242,10 @@ window.savePlatformPricing = async function (e) {
     notes: val('pp-notes').trim(),
     billingCycles,
     defaultCycle: val('pp-default-cycle') || 'monthly',
+    effectiveFrom: val('pp-effective-from') || null,
+    trialDays: parseInt(val('pp-trial-days') || '0', 10) || 0,
+    active: !!document.getElementById('pp-active')?.checked,
+    plans, addonCatalog, discounts,
     checkoutEnabled: !!document.getElementById('pp-checkout-enabled')?.checked
   };
   const { res, data } = await platformApi('/api/root/pricing', { method: 'POST', body: payload });
@@ -16438,6 +17255,173 @@ window.savePlatformPricing = async function (e) {
   }
   showToast(data.message || 'Pricing configuration saved.');
   await loadPlatformPricingForm();
+};
+
+// ---------------------------------------------------------------------------
+// Tenant subscription management
+// ---------------------------------------------------------------------------
+function tenantSubEsc(v) { return platformEsc(v == null ? '' : String(v)); }
+function tenantSubCycleLabel(key) { return ({ monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual', billingCycle: 'Billing cycle' })[key] || key || '—'; }
+
+window.loadTenantSubscriptionSection = async function () {
+  const status = document.getElementById('tenant-subscription-status');
+  const [{ res: pRes, data: pData }, { res: sRes, data: sData }] = await Promise.all([
+    platformApi('/api/public/pricing'),
+    platformApi('/api/subscriptions')
+  ]);
+  const p = (pRes.ok && pData.success) ? (pData.pricing || {}) : {};
+  oxyPricingUi.publicPricing = p;
+  const plans = (p.plans || []).filter(pl => pl && pl.active !== false && pl.configured !== false);
+  const planSel = document.getElementById('ts-plan');
+  if (planSel) {
+    planSel.innerHTML = plans.length
+      ? plans.map(pl => `<option value="${tenantSubEsc(pl.id)}">${tenantSubEsc(pl.name || pl.id)} — ${tenantSubEsc(p.currencySymbol || '')}${Number(pl.basePrice || 0).toFixed(2)} · ${Number(pl.includedBranches || 1)} branch(es) included${Number(pl.trialDays) > 0 ? ' · ' + pl.trialDays + '-day trial' : ''}</option>`).join('')
+      : `<option value="">${tenantSubEsc(p.planName || 'Configured plan')}</option>`;
+  }
+  const cycleSel = document.getElementById('ts-cycle');
+  if (cycleSel) {
+    const cycles = Array.isArray(p.billingCycles) ? p.billingCycles : [];
+    cycleSel.innerHTML = cycles.length
+      ? cycles.map(c => `<option value="${tenantSubEsc(c.key)}" ${c.key === (p.defaultCycle || 'monthly') ? 'selected' : ''}>${tenantSubEsc(c.label || c.key)}${Number(c.discountPct) > 0 ? ' (' + Number(c.discountPct) + '% off)' : ''}</option>`).join('')
+      : `<option value="monthly">Monthly</option>`;
+  }
+  const addonsWrap = document.getElementById('ts-addons-wrap');
+  const addonsList = document.getElementById('ts-addons-list');
+  const catalog = (p.addonCatalog || []).filter(ad => ad && ad.price !== null && ad.price !== undefined);
+  if (addonsWrap && addonsList) {
+    addonsWrap.classList.toggle('hidden', catalog.length === 0);
+    addonsList.innerHTML = catalog.map(ad => `<label class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"><span><span class="font-semibold">${tenantSubEsc(ad.label || ad.id)}</span><span class="block text-[10px] text-slate-500">${tenantSubEsc(p.currencySymbol || '')}${Number(ad.price).toFixed(2)} ${ad.unit === 'cycle' ? 'per cycle' : 'per month'}</span></span><input type="number" min="0" max="1000" step="1" value="0" data-ts-addon-id="${tenantSubEsc(ad.id)}" class="w-20" aria-label="Quantity for ${tenantSubEsc(ad.label || ad.id)}" /></label>`).join('');
+  }
+  const body = document.getElementById('tenant-subscriptions-body');
+  if (!sRes.ok || !sData.success) {
+    if (status) { status.className = 'rounded-xl border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-[11px]'; status.textContent = sData.error || 'Unable to load subscriptions.'; }
+    if (body) body.innerHTML = `<tr><td colspan="6" class="py-4 px-3 text-center text-slate-400">Unable to load subscriptions.</td></tr>`;
+    return;
+  }
+  const subs = sData.subscriptions || [];
+  oxyPricingUi.subscriptions = subs;
+  if (status) {
+    const configured = !!p.configured;
+    status.className = `rounded-xl border px-3.5 py-2.5 text-[11px] ${configured ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`;
+    status.textContent = configured
+      ? `Pricing is configured centrally (${plans.length} active plan(s)). Quotes are recomputed and validated on the server before a subscription is saved.`
+      : 'Central pricing is not configured yet. A subscription cannot be created until pricing is published by the platform team.';
+  }
+  if (body) {
+    body.innerHTML = subs.length ? subs.map(sub => {
+      const statusOpts = ['trialing','active','past_due','cancelled'].map(st => `<option value="${st}" ${sub.status === st ? 'selected' : ''}>${st}</option>`).join('');
+      return `<tr class="align-top" data-subscription-id="${tenantSubEsc(sub.id)}">
+        <td class="py-2 px-3"><div class="font-semibold">${tenantSubEsc(sub.planName || sub.planId)}</div><div class="text-[10px] text-slate-400">${tenantSubEsc(tenantSubCycleLabel(sub.billingCycle))} · ${Number(sub.billingMonths || 1)} month(s)${sub.discountCode ? ' · ' + tenantSubEsc(sub.discountCode) : ''}</div></td>
+        <td class="py-2 px-3">${Number(sub.branches || 1)}${Number(sub.includedBranches || 1) ? ` <span class="text-[10px] text-slate-400">(${Number(sub.includedBranches)} incl.)</span>` : ''}</td>
+        <td class="py-2 px-3 font-semibold">${tenantSubEsc(sub.currency || '')} ${Number(sub.total || 0).toFixed(2)}${Number(sub.adjustmentTotal || 0) !== 0 ? `<div class="text-[10px] ${Number(sub.adjustmentTotal) < 0 ? 'text-emerald-600' : 'text-amber-700'}">Adjustment ${Number(sub.adjustmentTotal) > 0 ? '+' : ''}${Number(sub.adjustmentTotal).toFixed(2)}</div>` : ''}</td>
+        <td class="py-2 px-3"><select onchange="updateTenantSubscription('${tenantSubEsc(sub.id)}', {status: this.value})" class="text-[11px] rounded-lg border border-slate-300">${statusOpts}</select></td>
+        <td class="py-2 px-3 text-[11px] text-slate-600">${tenantSubEsc(sub.startsAt || '—')}<div class="text-[10px] text-slate-400">to ${tenantSubEsc(sub.currentPeriodEnd || '—')}</div></td>
+        <td class="py-2 px-3 text-right whitespace-nowrap">
+          <button type="button" onclick="openTenantSubscriptionAdjustment('${tenantSubEsc(sub.id)}')" class="px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-semibold">Adjust</button>
+          <button type="button" onclick="loadTenantSubscriptionHistory('${tenantSubEsc(sub.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-semibold">History</button>
+        </td>
+      </tr>`;
+    }).join('') : `<tr><td colspan="6" class="py-4 px-3 text-center text-slate-400">No subscriptions recorded for this organisation yet.</td></tr>`;
+  }
+};
+
+function tenantSubscriptionQuotePayload() {
+  const addons = Array.from(document.querySelectorAll('#ts-addons-list [data-ts-addon-id]')).map(inp => ({
+    id: inp.getAttribute('data-ts-addon-id'), quantity: parseInt(inp.value || '0', 10) || 0
+  })).filter(a => a.quantity > 0);
+  return {
+    planId: document.getElementById('ts-plan')?.value || '',
+    branches: document.getElementById('ts-branches')?.value || '',
+    billingCycle: document.getElementById('ts-cycle')?.value || '',
+    addons,
+    discountCode: document.getElementById('ts-discount')?.value.trim() || ''
+  };
+}
+
+window.previewTenantSubscriptionQuote = async function () {
+  const preview = document.getElementById('ts-quote-preview');
+  const status = document.getElementById('tenant-subscription-status');
+  const payload = tenantSubscriptionQuotePayload();
+  const { res, data } = await platformApi('/api/public/pricing/quote', { method: 'POST', body: payload });
+  if (!res.ok || !data.success) {
+    const msg = data.error || 'Unable to calculate quote.';
+    if (preview) { preview.className = 'rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800'; preview.textContent = msg; }
+    if (status) { status.className = 'rounded-xl border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-[11px]'; status.textContent = msg; }
+    return null;
+  }
+  const q = data.quote || {};
+  oxyPricingUi.tsQuote = { payload, quote: q };
+  if (preview) {
+    const sym = q.currencySymbol || q.currency || '';
+    const addonLines = (q.addonLines || []).map(a => `<div class="flex justify-between gap-2"><span>${tenantSubEsc(a.label)} × ${Number(a.quantity)}</span><span>${tenantSubEsc(sym)}${Number(a.total).toFixed(2)}</span></div>`).join('');
+    preview.className = 'rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1';
+    preview.innerHTML = `<div class="font-bold">${tenantSubEsc(q.planName || 'Subscription')} — ${tenantSubEsc(q.billingCycleLabel || q.billingCycle)}</div>
+      <div class="flex justify-between gap-2"><span>Base price</span><span>${tenantSubEsc(sym)}${Number(q.baseSubscription || 0).toFixed(2)}</span></div>
+      <div class="flex justify-between gap-2"><span>Included branches</span><span>${Number(q.includedBranches || 1)}</span></div>
+      <div class="flex justify-between gap-2"><span>Additional branches</span><span>${Number(q.branches || 0) - Number(q.includedBranches || 1)} × ${tenantSubEsc(sym)}${Number(q.branchAddOnRate || 0).toFixed(2)} = ${tenantSubEsc(sym)}${Number(q.branchAddOns || 0).toFixed(2)}</span></div>
+      ${addonLines}
+      ${Number(q.discountAmount || 0) > 0 ? `<div class="flex justify-between gap-2"><span>Discounts${q.discountCode ? ' (' + tenantSubEsc(q.discountCode.code) + ')' : ''}</span><span>−${tenantSubEsc(sym)}${Number(q.discountAmount).toFixed(2)}</span></div>` : ''}
+      <div class="flex justify-between gap-2"><span>${tenantSubEsc(q.taxLabel || 'Tax')} (${Number(q.taxRate || 0)}%)</span><span>${tenantSubEsc(sym)}${Number(q.taxAmount || 0).toFixed(2)}</span></div>
+      <div class="flex justify-between gap-2 font-bold border-t border-emerald-200 pt-1"><span>Total</span><span>${tenantSubEsc(sym)}${Number(q.total || 0).toFixed(2)}</span>${Number(q.trialDays || 0) > 0 ? `<span class="font-normal"> · ${Number(q.trialDays)}-day trial available</span>` : ''}</div>`;
+  }
+  return oxyPricingUi.tsQuote;
+};
+
+window.updateTenantSubscription = async function (id, patch) {
+  const status = document.getElementById('tenant-subscription-status');
+  const { res, data } = await platformApi('/api/subscriptions', { method: 'PUT', body: Object.assign({ id }, patch) });
+  if (!res.ok || !data.success) {
+    if (status) { status.className = 'rounded-xl border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-[11px]'; status.textContent = data.error || 'Could not update subscription.'; }
+    return;
+  }
+  showToast(data.message || 'Subscription updated.');
+  await loadTenantSubscriptionSection();
+};
+
+window.openTenantSubscriptionAdjustment = async function (id) {
+  const result = await showCustomPrompt({
+    title: 'Authorised Billing Adjustment',
+    confirmText: 'Post Adjustment',
+    fields: [
+      { name: 'amount', label: 'Adjustment amount (additive; use negative for a credit)', type: 'number', required: true, value: '' },
+      { name: 'reason', label: 'Reason (recorded in audit history)', type: 'text', required: true, value: '' }
+    ]
+  });
+  if (!result) return;
+  await updateTenantSubscription(id, { adjustment: { amount: Number(result.amount), reason: String(result.reason || '') } });
+};
+
+window.loadTenantSubscriptionHistory = async function (id) {
+  const el = document.getElementById('tenant-subscription-history');
+  if (!el) return;
+  el.innerHTML = `<div class="text-slate-400">Loading subscription history…</div>`;
+  const { res, data } = await platformApi('/api/subscriptions/history?id=' + encodeURIComponent(id));
+  if (!res.ok || !data.success) { el.innerHTML = `<div class="text-red-600">${tenantSubEsc(data.error || 'Unable to load subscription history.')}</div>`; return; }
+  const rows = data.history || [];
+  el.innerHTML = rows.length ? rows.map(h => `<div class="flex items-start gap-3 border-b border-slate-100 pb-2 last:border-0"><div class="w-2 h-2 rounded-full bg-red-500 mt-1.5 shrink-0"></div><div class="min-w-0 flex-1"><div class="font-semibold capitalize">${tenantSubEsc(String(h.action || '').replace(/_/g, ' '))}</div><div class="text-[11px] text-slate-600">${tenantSubEsc(h.summary || '')}</div><div class="text-[10px] text-slate-400">${tenantSubEsc(h.actorName || '')}${h.actorRole ? ' · ' + tenantSubEsc(h.actorRole) : ''} · ${tenantSubEsc(String(h.createdAt || '').replace('T', ' ').slice(0, 16))}</div></div></div>`).join('') : `<div class="text-slate-400">No history records yet.</div>`;
+};
+
+window.saveTenantSubscription = async function (e) {
+  e?.preventDefault?.();
+  const quotePack = oxyPricingUi.tsQuote && JSON.stringify(oxyPricingUi.tsQuote.payload) === JSON.stringify(tenantSubscriptionQuotePayload())
+    ? oxyPricingUi.tsQuote
+    : await previewTenantSubscriptionQuote();
+  if (!quotePack) return;
+  const payload = Object.assign({}, tenantSubscriptionQuotePayload(), {
+    startTrial: !!document.getElementById('ts-start-trial')?.checked,
+    notes: document.getElementById('ts-notes')?.value.trim() || ''
+  });
+  const { res, data } = await platformApi('/api/subscriptions', { method: 'POST', body: payload });
+  const status = document.getElementById('tenant-subscription-status');
+  if (!res.ok || !data.success) {
+    if (status) { status.className = 'rounded-xl border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-[11px]'; status.textContent = data.error || 'Could not create subscription.'; }
+    return;
+  }
+  showToast(data.message || 'Subscription created.');
+  oxyPricingUi.tsQuote = null;
+  const form = document.getElementById('tenant-subscription-form');
+  if (form) form.reset();
+  await loadTenantSubscriptionSection();
 };
 
 function setupPlatformModulesHandlers() {
@@ -16465,29 +17449,7 @@ function setupPlatformModulesHandlers() {
   });
   document.getElementById('bmi-record-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const heightUnit = document.getElementById('bmi-height-unit')?.value || 'cm';
-    const weightUnit = document.getElementById('bmi-weight-unit')?.value || 'kg';
-    const heightRaw = document.getElementById('bmi-height')?.value || '';
-    const payload = {
-      studentId: document.getElementById('bmi-form-member')?.value || '',
-      measuredDate: document.getElementById('bmi-date')?.value || '',
-      heightUnit, weightUnit,
-      weight: Number(document.getElementById('bmi-weight')?.value || 0),
-      notes: document.getElementById('bmi-notes')?.value || ''
-    };
-    if (heightUnit === 'ft_in') {
-      payload.heightFt = Number(heightRaw);
-      payload.heightIn = Number(document.getElementById('bmi-height-in')?.value || 0);
-      payload.height = Number(heightRaw);
-    } else {
-      payload.height = Number(heightRaw);
-    }
-    const waist = document.getElementById('bmi-waist')?.value;
-    const bf = document.getElementById('bmi-body-fat')?.value;
-    if (waist) payload.waistCm = Number(waist);
-    if (bf) payload.bodyFatPct = Number(bf);
-    const trainerId = document.getElementById('bmi-trainer')?.value;
-    if (trainerId) payload.trainerId = trainerId;
+    const payload = bmiFormPayload();
     if (!payload.studentId) { showToast('Select a member.'); return; }
     const { res, data } = await platformApi('/api/bmi/records', { method: 'POST', body: payload });
     if (!res.ok || !data.success) { showLightbox({ title: 'BMI Save Failed', message: data.error || 'Could not save measurement.', type: 'error' }); return; }
@@ -16495,6 +17457,23 @@ function setupPlatformModulesHandlers() {
     const dateEl = document.getElementById('bmi-date');
     if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
     showToast(data.message || 'BMI measurement saved.');
+    await loadBmiSection();
+  });
+  document.getElementById('bmi-goal-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const studentId = document.getElementById('bmi-member-filter')?.value || '';
+    if (!studentId) { showToast('Select a single member before adding a goal.'); return; }
+    const payload = {
+      studentId,
+      goalType: document.getElementById('bmi-goal-type')?.value || 'weight',
+      targetValue: Number(document.getElementById('bmi-goal-target')?.value || 0),
+      targetDate: document.getElementById('bmi-goal-date')?.value || '',
+      notes: document.getElementById('bmi-goal-notes')?.value || ''
+    };
+    const { res, data } = await platformApi('/api/bmi/goals', { method: 'POST', body: payload });
+    if (!res.ok || !data.success) { showToast(data.error || 'Could not add goal.'); return; }
+    e.target.reset();
+    showToast(data.message || 'Goal added.');
     await loadBmiSection();
   });
   const heightUnitSel = document.getElementById('bmi-height-unit');
@@ -16506,13 +17485,16 @@ function setupPlatformModulesHandlers() {
     e.preventDefault();
     const payload = {
       measuredDate: document.getElementById('mbmi-date')?.value || '',
+      measuredTime: document.getElementById('mbmi-time')?.value || '',
       height: Number(document.getElementById('mbmi-height')?.value || 0),
       weight: Number(document.getElementById('mbmi-weight')?.value || 0),
-      heightUnit: 'cm', weightUnit: 'kg',
+      heightUnit: 'cm', weightUnit: 'kg', source: 'member',
       notes: document.getElementById('mbmi-notes')?.value || ''
     };
-    const waist = document.getElementById('mbmi-waist')?.value;
-    if (waist) payload.waistCm = Number(waist);
+    [['waistCm', 'mbmi-waist'], ['hipCm', 'mbmi-hip'], ['bodyFatPct', 'mbmi-body-fat'], ['leanMassKg', 'mbmi-lean-mass']].forEach(([key, id]) => {
+      const v = document.getElementById(id)?.value;
+      if (v !== '' && v !== undefined && v !== null) payload[key] = Number(v);
+    });
     const { res, data } = await platformApi('/api/bmi/records', { method: 'POST', body: payload });
     if (!res.ok || !data.success) { showLightbox({ title: 'BMI Save Failed', message: data.error || 'Could not save measurement.', type: 'error' }); return; }
     e.target.reset();
@@ -16522,6 +17504,7 @@ function setupPlatformModulesHandlers() {
     await loadMemberBmiSection();
   });
   document.getElementById('platform-pricing-form')?.addEventListener('submit', window.savePlatformPricing);
+  document.getElementById('tenant-subscription-form')?.addEventListener('submit', window.saveTenantSubscription);
   const bmiFilter = document.getElementById('bmi-member-filter');
   const formMember = document.getElementById('bmi-form-member');
   bmiFilter?.addEventListener('change', () => loadBmiSection());

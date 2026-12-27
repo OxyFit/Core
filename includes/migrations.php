@@ -107,6 +107,15 @@ function runDatabaseMigrations(PDO $pdo) {
             "CREATE TABLE IF NOT EXISTS dynamic_form_versions (id TEXT PRIMARY KEY, formId TEXT NOT NULL, version INTEGER NOT NULL, schemaJson TEXT NOT NULL, createdBy TEXT, createdAt TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS dynamic_form_submissions (id TEXT PRIMARY KEY, formId TEXT NOT NULL, formVersion INTEGER DEFAULT 1, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, userId TEXT, responderName TEXT, responderEmail TEXT, dataJson TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'submitted', ipAddress TEXT, userAgent TEXT, createdAt TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS dynamic_form_submission_events (id TEXT PRIMARY KEY, submissionId TEXT NOT NULL, formId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', action TEXT NOT NULL, actorId TEXT, actorName TEXT, note TEXT, createdAt TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS tenant_subscriptions (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', planId TEXT NOT NULL DEFAULT 'default', planName TEXT, billingCycle TEXT NOT NULL DEFAULT 'monthly', billingMonths INTEGER DEFAULT 1, branches INTEGER DEFAULT 1, includedBranches INTEGER DEFAULT 1, basePrice REAL DEFAULT 0, branchAddOnRate REAL DEFAULT 0, branchAddOns REAL DEFAULT 0, addonTotal REAL DEFAULT 0, addonLinesJson TEXT, discountPct REAL DEFAULT 0, discountCode TEXT, discountAmount REAL DEFAULT 0, subtotal REAL DEFAULT 0, taxRate REAL DEFAULT 0, taxAmount REAL DEFAULT 0, total REAL DEFAULT 0, adjustmentTotal REAL DEFAULT 0, adjustmentReason TEXT, currency TEXT DEFAULT 'INR', trialDays INTEGER DEFAULT 0, pricingVersion INTEGER DEFAULT 1, status TEXT NOT NULL DEFAULT 'active', startsAt TEXT, currentPeriodEnd TEXT, notes TEXT, createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
+            "CREATE TABLE IF NOT EXISTS api_refresh_tokens (id TEXT PRIMARY KEY, tokenHash TEXT UNIQUE NOT NULL, userId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', deviceId TEXT, expiresAt TEXT NOT NULL, revokedAt TEXT, revokedReason TEXT, replacedBy TEXT, createdAt TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_api_refresh_user ON api_refresh_tokens (userId, expiresAt)",
+            "CREATE INDEX IF NOT EXISTS idx_api_refresh_hash ON api_refresh_tokens (tokenHash)",
+            "CREATE TABLE IF NOT EXISTS api_devices (id TEXT PRIMARY KEY, userId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', deviceId TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'web', appVersion TEXT, osVersion TEXT, deviceName TEXT, pushToken TEXT, pushProvider TEXT, pushEnabled INTEGER DEFAULT 0, isActive INTEGER DEFAULT 1, lastSeenAt TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS uniq_api_device_user ON api_devices (userId, deviceId)",
+            "CREATE TABLE IF NOT EXISTS tenant_subscription_history (id TEXT PRIMARY KEY, subscriptionId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', action TEXT NOT NULL, summary TEXT, snapshotJson TEXT, actorId TEXT, actorName TEXT, actorRole TEXT, createdAt TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_subscriptions_inst ON tenant_subscriptions (institutionId, status)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_subscription_history_sub ON tenant_subscription_history (subscriptionId, createdAt)",
             "CREATE TABLE IF NOT EXISTS support_ticket_comments (id TEXT PRIMARY KEY, ticketId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, authorId TEXT, authorName TEXT, authorRole TEXT, body TEXT NOT NULL, isInternal INTEGER DEFAULT 0, createdAt TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS support_ticket_attachments (id TEXT PRIMARY KEY, ticketId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, uploaderId TEXT, uploaderName TEXT, fileName TEXT NOT NULL, mimeType TEXT NOT NULL, sizeBytes INTEGER DEFAULT 0, contentData TEXT NOT NULL, createdAt TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS pt_trainer_availability (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, trainerId TEXT NOT NULL, dayOfWeek TEXT NOT NULL, startTime TEXT NOT NULL, endTime TEXT NOT NULL, maxClients INTEGER DEFAULT 1, isActive INTEGER DEFAULT 1, createdAt TEXT, updatedAt TEXT)",
@@ -114,11 +123,17 @@ function runDatabaseMigrations(PDO $pdo) {
             "CREATE TABLE IF NOT EXISTS pt_assignment_history (id TEXT PRIMARY KEY, assignmentId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, action TEXT NOT NULL, note TEXT, actorId TEXT, actorName TEXT, actorRole TEXT, createdAt TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS pt_member_profiles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, assignmentId TEXT NOT NULL, memberId TEXT NOT NULL, trainerId TEXT NOT NULL, goalsJson TEXT, assessmentsJson TEXT, medicalNotes TEXT, trainerNotes TEXT, updatedBy TEXT, updatedAt TEXT, createdAt TEXT)",
             "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pt_profile_assignment ON pt_member_profiles (assignmentId)",
+            "CREATE TABLE IF NOT EXISTS pt_trainer_profiles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, trainerId TEXT NOT NULL, designation TEXT, qualifications TEXT, specialties TEXT, bio TEXT, experienceYears REAL, updatedBy TEXT, createdAt TEXT, updatedAt TEXT)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pt_trainer_profile ON pt_trainer_profiles (institutionId, trainerId)",
+            "CREATE TABLE IF NOT EXISTS member_bmi_record_audit (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, recordId TEXT NOT NULL, studentId TEXT NOT NULL, action TEXT NOT NULL, actorId TEXT, actorName TEXT, actorRole TEXT, reason TEXT, beforeJson TEXT, afterJson TEXT, createdAt TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_bmi_audit_record ON member_bmi_record_audit (institutionId, recordId, createdAt)",
+            "CREATE TABLE IF NOT EXISTS member_bmi_goals (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, studentId TEXT NOT NULL, memberName TEXT, goalType TEXT NOT NULL DEFAULT 'weight', targetValue REAL, targetDate TEXT, startValue REAL, status TEXT NOT NULL DEFAULT 'active', notes TEXT, createdBy TEXT, updatedBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
+            "CREATE INDEX IF NOT EXISTS idx_bmi_goals_member ON member_bmi_goals (institutionId, studentId, status)",
             "CREATE TABLE IF NOT EXISTS pt_workout_plans (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, assignmentId TEXT, memberId TEXT NOT NULL, trainerId TEXT NOT NULL, title TEXT NOT NULL, goal TEXT, startDate TEXT, endDate TEXT, daysJson TEXT, status TEXT NOT NULL DEFAULT 'active', notes TEXT, createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
             "CREATE TABLE IF NOT EXISTS pt_diet_plans (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, assignmentId TEXT, memberId TEXT NOT NULL, trainerId TEXT NOT NULL, title TEXT NOT NULL, goal TEXT, mealsJson TEXT, status TEXT NOT NULL DEFAULT 'active', notes TEXT, startDate TEXT, endDate TEXT, createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
             "CREATE TABLE IF NOT EXISTS pt_sessions (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, assignmentId TEXT, memberId TEXT NOT NULL, trainerId TEXT NOT NULL, sessionDate TEXT NOT NULL, startTime TEXT, endTime TEXT, status TEXT NOT NULL DEFAULT 'scheduled', attendanceStatus TEXT, notes TEXT, memberFeedback TEXT, trainerFeedback TEXT, createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
             "CREATE TABLE IF NOT EXISTS pt_audit_log (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, entityType TEXT NOT NULL, entityId TEXT NOT NULL, action TEXT NOT NULL, actorId TEXT, actorName TEXT, actorRole TEXT, detailsJson TEXT, createdAt TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS member_bmi_records (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, studentId TEXT NOT NULL, memberName TEXT, memberUserId TEXT, measuredDate TEXT NOT NULL, heightCm REAL NOT NULL, weightKg REAL NOT NULL, bmi REAL NOT NULL, heightUnit TEXT DEFAULT 'cm', weightUnit TEXT DEFAULT 'kg', rawHeight REAL, rawWeight REAL, waistCm REAL, bodyFatPct REAL, notes TEXT, trainerId TEXT, trainerName TEXT, recordedBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
+            "CREATE TABLE IF NOT EXISTS member_bmi_records (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, studentId TEXT NOT NULL, memberName TEXT, memberUserId TEXT, measuredDate TEXT NOT NULL, measuredTime TEXT, measuredAt TEXT, heightCm REAL NULL, weightKg REAL NULL, bmi REAL NULL, heightUnit TEXT DEFAULT 'cm', weightUnit TEXT DEFAULT 'kg', rawHeight REAL, rawWeight REAL, waistCm REAL, hipCm REAL, waistHipRatio REAL, bodyFatPct REAL, leanMassKg REAL, muscleMassKg REAL, bodyWaterPct REAL, boneMassKg REAL, restingHeartRate INTEGER, bpSystolic INTEGER, bpDiastolic INTEGER, source TEXT DEFAULT 'manual', deviceMethod TEXT, customMeasurementsJson TEXT, notes TEXT, trainerComment TEXT, trainerId TEXT, trainerName TEXT, recordedBy TEXT, updatedBy TEXT, isDeleted INTEGER DEFAULT 0, deletedAt TEXT, deletedBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
             "CREATE TABLE IF NOT EXISTS member_bmi_preferences (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', userId TEXT NOT NULL, unitSystem TEXT NOT NULL DEFAULT 'metric', locale TEXT, dateFormat TEXT, updatedAt TEXT)",
             "CREATE UNIQUE INDEX IF NOT EXISTS uniq_bmi_pref_user ON member_bmi_preferences (institutionId, userId)",
             "CREATE INDEX IF NOT EXISTS idx_bmi_member ON member_bmi_records (institutionId, studentId, measuredDate)",
@@ -127,7 +142,16 @@ function runDatabaseMigrations(PDO $pdo) {
             "CREATE INDEX IF NOT EXISTS idx_pt_sessions_trainer ON pt_sessions (institutionId, trainerId, sessionDate)",
             "CREATE INDEX IF NOT EXISTS idx_dfs_form ON dynamic_form_submissions (formId, createdAt)",
             "CREATE INDEX IF NOT EXISTS idx_stc_ticket ON support_ticket_comments (ticketId, createdAt)",
-            "CREATE INDEX IF NOT EXISTS idx_sta_ticket ON support_ticket_attachments (ticketId, createdAt)"
+            "CREATE INDEX IF NOT EXISTS idx_sta_ticket ON support_ticket_attachments (ticketId, createdAt)",
+            "CREATE INDEX IF NOT EXISTS idx_dfv_form ON dynamic_form_versions (formId, version)",
+            "CREATE INDEX IF NOT EXISTS idx_dfs_inst ON dynamic_form_submissions (institutionId, createdAt)",
+            "CREATE INDEX IF NOT EXISTS idx_dfse_submission ON dynamic_form_submission_events (submissionId, createdAt)",
+            "CREATE INDEX IF NOT EXISTS idx_pt_avail_trainer ON pt_trainer_availability (institutionId, trainerId, dayOfWeek)",
+            "CREATE INDEX IF NOT EXISTS idx_pt_hist_assignment ON pt_assignment_history (assignmentId, createdAt)",
+            "CREATE INDEX IF NOT EXISTS idx_pt_workout_member ON pt_workout_plans (institutionId, memberId, status)",
+            "CREATE INDEX IF NOT EXISTS idx_pt_diet_member ON pt_diet_plans (institutionId, memberId)",
+            "CREATE INDEX IF NOT EXISTS idx_pt_sessions_member ON pt_sessions (institutionId, memberId, sessionDate)",
+            "CREATE INDEX IF NOT EXISTS idx_pt_audit_entity ON pt_audit_log (institutionId, entityType, entityId)"
         ];
 
         foreach ($sqliteTables as $ddl) {
@@ -369,6 +393,33 @@ function runDatabaseMigrations(PDO $pdo) {
         ['pending_admissions', 'demoBatchId', 'VARCHAR(80) NULL'],
         ['financial_ledger', 'isDemo', 'TINYINT(1) DEFAULT 0'],
         ['financial_ledger', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['member_bmi_records', 'measuredTime', 'VARCHAR(10) NULL'],
+        ['member_bmi_records', 'measuredAt', 'VARCHAR(40) NULL'],
+        ['member_bmi_records', 'hipCm', 'REAL NULL'],
+        ['member_bmi_records', 'waistHipRatio', 'REAL NULL'],
+        ['member_bmi_records', 'leanMassKg', 'REAL NULL'],
+        ['member_bmi_records', 'muscleMassKg', 'REAL NULL'],
+        ['member_bmi_records', 'bodyWaterPct', 'REAL NULL'],
+        ['member_bmi_records', 'boneMassKg', 'REAL NULL'],
+        ['member_bmi_records', 'restingHeartRate', 'INT NULL'],
+        ['member_bmi_records', 'bpSystolic', 'INT NULL'],
+        ['member_bmi_records', 'bpDiastolic', 'INT NULL'],
+        ['member_bmi_records', 'source', "VARCHAR(40) DEFAULT 'manual'"],
+        ['member_bmi_records', 'deviceMethod', 'VARCHAR(160) NULL'],
+        ['member_bmi_records', 'customMeasurementsJson', 'LONGTEXT NULL'],
+        ['member_bmi_records', 'trainerComment', 'TEXT NULL'],
+        ['member_bmi_records', 'updatedBy', 'VARCHAR(80) NULL'],
+        ['member_bmi_records', 'isDeleted', 'TINYINT(1) DEFAULT 0'],
+        ['member_bmi_records', 'deletedAt', 'VARCHAR(100) NULL'],
+        ['member_bmi_records', 'deletedBy', 'VARCHAR(80) NULL'],
+        ['dynamic_forms', 'startsAt', 'VARCHAR(100) NULL'],
+        ['dynamic_forms', 'endsAt', 'VARCHAR(100) NULL'],
+        ['dynamic_forms', 'timezone', 'VARCHAR(64) NULL'],
+        ['dynamic_forms', 'maxSubmissions', 'INT DEFAULT 0'],
+        ['dynamic_forms', 'onePerMember', 'TINYINT(1) DEFAULT 0'],
+        ['dynamic_forms', 'closedAt', 'VARCHAR(100) NULL'],
+        ['dynamic_forms', 'closedReason', 'VARCHAR(60) NULL'],
+        ['dynamic_forms', 'themeJson', 'LONGTEXT NULL'],
     ];
 
     $existingColsCache = [];
@@ -481,9 +532,64 @@ function runDatabaseMigrations(PDO $pdo) {
             `completedAt` VARCHAR(100) NULL,
             INDEX `idx_demo_runs_inst` (`institutionId`, `completedAt`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS `pt_trainer_profiles` (
+            `id` VARCHAR(80) NOT NULL PRIMARY KEY,
+            `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+            `branchId` VARCHAR(50) NULL,
+            `trainerId` VARCHAR(80) NOT NULL,
+            `designation` VARCHAR(120) NULL,
+            `qualifications` TEXT NULL,
+            `specialties` VARCHAR(500) NULL,
+            `bio` TEXT NULL,
+            `experienceYears` DECIMAL(5,1) NULL,
+            `updatedBy` VARCHAR(80) NULL,
+            `createdAt` VARCHAR(100) NULL,
+            `updatedAt` VARCHAR(100) NULL,
+            UNIQUE KEY `uniq_pt_trainer_profile` (`institutionId`, `trainerId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS `member_bmi_record_audit` (
+            `id` VARCHAR(80) NOT NULL PRIMARY KEY,
+            `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+            `branchId` VARCHAR(50) NULL,
+            `recordId` VARCHAR(80) NOT NULL,
+            `studentId` VARCHAR(80) NOT NULL,
+            `action` VARCHAR(40) NOT NULL,
+            `actorId` VARCHAR(80) NULL,
+            `actorName` VARCHAR(160) NULL,
+            `actorRole` VARCHAR(60) NULL,
+            `reason` TEXT NULL,
+            `beforeJson` LONGTEXT NULL,
+            `afterJson` LONGTEXT NULL,
+            `createdAt` VARCHAR(100) NOT NULL,
+            INDEX `idx_bmi_audit_record` (`institutionId`, `recordId`, `createdAt`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS `member_bmi_goals` (
+            `id` VARCHAR(80) NOT NULL PRIMARY KEY,
+            `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+            `branchId` VARCHAR(50) NULL,
+            `studentId` VARCHAR(80) NOT NULL,
+            `memberName` VARCHAR(160) NULL,
+            `goalType` VARCHAR(30) NOT NULL DEFAULT 'weight',
+            `targetValue` DECIMAL(10,2) NULL,
+            `targetDate` VARCHAR(20) NULL,
+            `startValue` DECIMAL(10,2) NULL,
+            `status` VARCHAR(20) NOT NULL DEFAULT 'active',
+            `notes` TEXT NULL,
+            `createdBy` VARCHAR(80) NULL,
+            `updatedBy` VARCHAR(80) NULL,
+            `createdAt` VARCHAR(100) NOT NULL,
+            `updatedAt` VARCHAR(100) NULL,
+            INDEX `idx_bmi_goals_member` (`institutionId`, `studentId`, `status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     ] : [
         "CREATE TABLE IF NOT EXISTS custom_roles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', roleKey TEXT NOT NULL, label TEXT NOT NULL, baseRole TEXT NOT NULL DEFAULT 'viewer', status TEXT NOT NULL DEFAULT 'active', createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uniq_custom_roles_inst_key ON custom_roles (institutionId, roleKey)",
+        "CREATE TABLE IF NOT EXISTS pt_trainer_profiles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, trainerId TEXT NOT NULL, designation TEXT, qualifications TEXT, specialties TEXT, bio TEXT, experienceYears REAL, updatedBy TEXT, createdAt TEXT, updatedAt TEXT)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pt_trainer_profile ON pt_trainer_profiles (institutionId, trainerId)",
+        "CREATE TABLE IF NOT EXISTS member_bmi_record_audit (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, recordId TEXT NOT NULL, studentId TEXT NOT NULL, action TEXT NOT NULL, actorId TEXT, actorName TEXT, actorRole TEXT, reason TEXT, beforeJson TEXT, afterJson TEXT, createdAt TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_bmi_audit_record ON member_bmi_record_audit (institutionId, recordId, createdAt)",
+        "CREATE TABLE IF NOT EXISTS member_bmi_goals (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, studentId TEXT NOT NULL, memberName TEXT, goalType TEXT NOT NULL DEFAULT 'weight', targetValue REAL, targetDate TEXT, startValue REAL, status TEXT NOT NULL DEFAULT 'active', notes TEXT, createdBy TEXT, updatedBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
+        "CREATE INDEX IF NOT EXISTS idx_bmi_goals_member ON member_bmi_goals (institutionId, studentId, status)",
     ];
     foreach ($securityDdls as $ddl) {
         try {
@@ -493,7 +599,69 @@ function runDatabaseMigrations(PDO $pdo) {
         }
     }
 
+    oxyfitMigrateAddPerformanceIndexes($pdo, $driver);
+
     seedDefaultSystemData($pdo);
+}
+
+/**
+ * Additive, idempotent index migration for platform modules (forms, PT, BMI,
+ * subscriptions, native API). Uses CREATE INDEX IF NOT EXISTS on SQLite and
+ * inspects SHOW INDEX on MySQL so existing installations gain the same
+ * lookup indexes as fresh schema.sql installs. Never drops data.
+ */
+function oxyfitMigrateAddPerformanceIndexes(PDO $pdo, string $driver): void {
+    $indexes = [
+        ['dynamic_form_versions', 'idx_dfv_form', ['formId', 'version'], false],
+        ['dynamic_form_submissions', 'idx_dfs_form', ['formId', 'createdAt'], false],
+        ['dynamic_form_submissions', 'idx_dfs_inst', ['institutionId', 'createdAt'], false],
+        ['dynamic_form_submission_events', 'idx_dfse_submission', ['submissionId', 'createdAt'], false],
+        ['tenant_subscriptions', 'idx_tenant_subscriptions_inst', ['institutionId', 'status'], false],
+        ['tenant_subscription_history', 'idx_tenant_subscription_history_sub', ['subscriptionId', 'createdAt'], false],
+        ['api_refresh_tokens', 'idx_api_refresh_user', ['userId', 'expiresAt'], false],
+        ['api_devices', 'uniq_api_device_user', ['userId', 'deviceId'], true],
+        ['support_ticket_comments', 'idx_stc_ticket', ['ticketId', 'createdAt'], false],
+        ['support_ticket_attachments', 'idx_sta_ticket', ['ticketId', 'createdAt'], false],
+        ['pt_trainer_availability', 'idx_pt_avail_trainer', ['institutionId', 'trainerId', 'dayOfWeek'], false],
+        ['pt_assignments', 'idx_pt_assign_trainer', ['institutionId', 'trainerId', 'status'], false],
+        ['pt_assignments', 'idx_pt_assign_member', ['institutionId', 'memberId', 'status'], false],
+        ['pt_assignment_history', 'idx_pt_hist_assignment', ['assignmentId', 'createdAt'], false],
+        ['pt_member_profiles', 'uniq_pt_profile_assignment', ['assignmentId'], true],
+        ['pt_trainer_profiles', 'uniq_pt_trainer_profile', ['institutionId', 'trainerId'], true],
+        ['pt_workout_plans', 'idx_pt_workout_member', ['institutionId', 'memberId', 'status'], false],
+        ['pt_diet_plans', 'idx_pt_diet_member', ['institutionId', 'memberId'], false],
+        ['pt_sessions', 'idx_pt_sessions_trainer', ['institutionId', 'trainerId', 'sessionDate'], false],
+        ['pt_sessions', 'idx_pt_sessions_member', ['institutionId', 'memberId', 'sessionDate'], false],
+        ['pt_audit_log', 'idx_pt_audit_entity', ['institutionId', 'entityType', 'entityId'], false],
+        ['member_bmi_records', 'idx_bmi_member', ['institutionId', 'studentId', 'measuredDate'], false],
+        ['member_bmi_preferences', 'uniq_bmi_pref_user', ['institutionId', 'userId'], true],
+        ['member_bmi_record_audit', 'idx_bmi_audit_record', ['institutionId', 'recordId', 'createdAt'], false],
+        ['member_bmi_goals', 'idx_bmi_goals_member', ['institutionId', 'studentId', 'status'], false],
+    ];
+    foreach ($indexes as [$table, $name, $cols, $unique]) {
+        try {
+            $exists = false;
+            if ($driver === 'sqlite') {
+                $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?");
+                $stmt->execute([$name, $table]);
+                $exists = (bool)$stmt->fetchColumn();
+                if (!$exists) {
+                    $colSql = implode(', ', array_map(static fn($c) => "`{$c}`", $cols));
+                    $pdo->exec("CREATE " . ($unique ? 'UNIQUE ' : '') . "INDEX IF NOT EXISTS `{$name}` ON `{$table}` ({$colSql})");
+                }
+            } else {
+                $stmt = $pdo->prepare("SHOW INDEX FROM `{$table}` WHERE Key_name = ?");
+                $stmt->execute([$name]);
+                $exists = (bool)$stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$exists) {
+                    $colSql = implode(', ', array_map(static fn($c) => "`{$c}`", $cols));
+                    $pdo->exec("ALTER TABLE `{$table}` ADD " . ($unique ? 'UNIQUE KEY' : 'INDEX') . " `{$name}` ({$colSql})");
+                }
+            }
+        } catch (Throwable $e) {
+            error_log("[Migration Index {$table}.{$name}] " . $e->getMessage());
+        }
+    }
 }
 
 /**
@@ -631,7 +799,30 @@ function inspectSchemaAgainstCodebase(PDO $pdo) {
         'custom_roles' => ['id', 'institutionId', 'roleKey', 'label', 'baseRole', 'status', 'createdAt'],
         'demo_data_state' => ['institutionId', 'activeBatchId', 'autoRestoreEnabled', 'lastRestoredAt', 'nextRestoreAt'],
         'demo_data_batches' => ['id', 'institutionId', 'status', 'recordCount', 'createdAt'],
-        'demo_data_runs' => ['id', 'institutionId', 'runType', 'triggerSource', 'status', 'startedAt', 'completedAt']
+        'demo_data_runs' => ['id', 'institutionId', 'runType', 'triggerSource', 'status', 'startedAt', 'completedAt'],
+        'dynamic_forms' => ['id', 'institutionId', 'branchId', 'title', 'slug', 'status', 'version', 'startsAt', 'endsAt', 'timezone', 'maxSubmissions', 'onePerMember', 'closedAt', 'themeJson'],
+        'dynamic_form_versions' => ['id', 'formId', 'version', 'schemaJson', 'createdAt'],
+        'dynamic_form_submissions' => ['id', 'formId', 'formVersion', 'institutionId', 'branchId', 'dataJson', 'status', 'createdAt'],
+        'dynamic_form_submission_events' => ['id', 'submissionId', 'formId', 'institutionId', 'action', 'createdAt'],
+        'tenant_subscriptions' => ['id', 'institutionId', 'planId', 'billingCycle', 'basePrice', 'total', 'status', 'createdAt'],
+        'tenant_subscription_history' => ['id', 'subscriptionId', 'institutionId', 'action', 'snapshotJson', 'createdAt'],
+        'api_refresh_tokens' => ['id', 'tokenHash', 'userId', 'institutionId', 'expiresAt', 'revokedAt'],
+        'api_devices' => ['id', 'userId', 'institutionId', 'deviceId', 'platform', 'pushEnabled', 'isActive'],
+        'support_ticket_comments' => ['id', 'ticketId', 'institutionId', 'authorId', 'body', 'createdAt'],
+        'support_ticket_attachments' => ['id', 'ticketId', 'institutionId', 'fileName', 'mimeType', 'contentData', 'createdAt'],
+        'pt_trainer_availability' => ['id', 'institutionId', 'branchId', 'trainerId', 'dayOfWeek', 'startTime', 'endTime'],
+        'pt_assignments' => ['id', 'institutionId', 'branchId', 'memberId', 'trainerId', 'status', 'createdAt'],
+        'pt_assignment_history' => ['id', 'assignmentId', 'institutionId', 'action', 'createdAt'],
+        'pt_member_profiles' => ['id', 'institutionId', 'assignmentId', 'memberId', 'trainerId'],
+        'pt_trainer_profiles' => ['id', 'institutionId', 'branchId', 'trainerId', 'designation'],
+        'pt_workout_plans' => ['id', 'institutionId', 'branchId', 'assignmentId', 'memberId', 'trainerId', 'status'],
+        'pt_diet_plans' => ['id', 'institutionId', 'branchId', 'memberId', 'trainerId', 'status'],
+        'pt_sessions' => ['id', 'institutionId', 'branchId', 'memberId', 'trainerId', 'sessionDate', 'status'],
+        'pt_audit_log' => ['id', 'institutionId', 'entityType', 'entityId', 'action', 'createdAt'],
+        'member_bmi_records' => ['id', 'institutionId', 'branchId', 'studentId', 'measuredDate', 'heightCm', 'weightKg', 'bmi', 'source', 'isDeleted', 'createdAt'],
+        'member_bmi_preferences' => ['id', 'institutionId', 'userId', 'unitSystem'],
+        'member_bmi_record_audit' => ['id', 'institutionId', 'recordId', 'studentId', 'action', 'createdAt'],
+        'member_bmi_goals' => ['id', 'institutionId', 'studentId', 'goalType', 'status', 'createdAt']
     ];
 
     $existingTables = [];
@@ -939,7 +1130,6 @@ function seedDefaultSystemData(PDO $pdo) {
             'schedules' => ['view'],
             'idcards' => ['view'],
             'applications' => ['view', 'create'],
-            'enquiries' => ['view', 'create', 'edit'],
             'exams' => ['view'],
             'financials' => ['view', 'create'],
             'support' => ['view', 'create'],
@@ -954,7 +1144,6 @@ function seedDefaultSystemData(PDO $pdo) {
             'batches' => ['view'],
             'idcards' => ['view'],
             'applications' => ['view'],
-            'enquiries' => ['view'],
             'exams' => ['view'],
             'support' => ['view', 'create'],
             'pt' => ['view', 'create', 'edit'],
@@ -968,7 +1157,6 @@ function seedDefaultSystemData(PDO $pdo) {
             'schedules' => ['view'],
             'idcards' => ['view'],
             'applications' => ['view'],
-            'enquiries' => ['view'],
             'exams' => ['view'],
             'reports' => ['view'],
             'support' => ['view', 'create']
@@ -1227,6 +1415,54 @@ function seedDefaultSystemData(PDO $pdo) {
         }
     } catch (Throwable $e) {
         error_log('[Migration RBAC 7d Error] ' . $e->getMessage());
+    }
+
+    // 7d-2. Enforce strict CRM access: only ADMIN, Global Manager and Branch Manager may use CRM.
+    // Existing enquiry records are preserved; only stale read-only grants on other roles are removed.
+    try {
+        $markerStmt = $pdo->prepare("SELECT COUNT(*) FROM config WHERE `key` = 'migration_crm_manager_only_v1'");
+        $markerStmt->execute();
+        if ((int)$markerStmt->fetchColumn() === 0) {
+            $allowedCrmRoles = ['admin', 'global_manager', 'branch_manager'];
+            $policyRows = $pdo->query("SELECT id, role, permissionsJson FROM rbac_policies")->fetchAll(PDO::FETCH_ASSOC);
+            $updPolicy = $pdo->prepare("UPDATE rbac_policies SET permissionsJson = ?, updatedBy = 'system', updatedAt = ? WHERE id = ?");
+            foreach ($policyRows as $row) {
+                $roleKey = normalizeRoleKey($row['role'] ?? '');
+                if (in_array($roleKey, $allowedCrmRoles, true) || $roleKey === 'root') continue;
+                $perms = json_decode((string)($row['permissionsJson'] ?? ''), true);
+                if (!is_array($perms)) continue;
+                $changed = false;
+                foreach (['enquiries', 'crm', 'leads'] as $k) {
+                    if (array_key_exists($k, $perms)) { unset($perms[$k]); $changed = true; }
+                }
+                if ($changed) $updPolicy->execute([json_encode($perms), $now, $row['id']]);
+            }
+            foreach (['rbac_granular_matrix', 'rbac_policies'] as $cfgKey) {
+                $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ?");
+                $sel->execute([$cfgKey]);
+                $decoded = json_decode((string)$sel->fetchColumn(), true);
+                if (!is_array($decoded)) continue;
+                $changed = false;
+                foreach ($decoded as $roleKey => $perms) {
+                    $rk = normalizeRoleKey($roleKey);
+                    if (in_array($rk, $allowedCrmRoles, true) || $rk === 'root' || !is_array($perms)) continue;
+                    if ($cfgKey === 'rbac_granular_matrix') {
+                        foreach (['enquiries', 'crm', 'leads'] as $k) {
+                            if (array_key_exists($k, $perms)) { unset($perms[$k]); $changed = true; }
+                        }
+                    } else {
+                        $before = count($perms);
+                        $perms = array_values(array_filter($perms, static fn($p) => !in_array(strtolower((string)$p), ['enquiries', 'crm', 'leads'], true)));
+                        if (count($perms) !== $before) $changed = true;
+                    }
+                    $decoded[$roleKey] = $perms;
+                }
+                if ($changed) $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = ?")->execute([json_encode($decoded), $cfgKey]);
+            }
+            $pdo->prepare("INSERT INTO config (`key`, `value`) VALUES ('migration_crm_manager_only_v1', ?)")->execute([$now]);
+        }
+    } catch (Throwable $e) {
+        error_log('[Migration RBAC 7d-2 Error] ' . $e->getMessage());
     }
 
     // 7e. Attendance status casing: counts match lowercase values; older syncs stored client casing.

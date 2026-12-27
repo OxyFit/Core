@@ -11,7 +11,7 @@ error_reporting(E_ALL);
 
 define('APP_NAME', 'OxyFit Management Portal ERP');
 // Central domain & ecosystem configuration (public oxyfit.org, docs.oxyfit.org, SaaS oxyfit.app).
-foreach ([__DIR__ . '/../public/_domains.php', __DIR__ . '/_domains.php'] as $oxyDomainFile) {
+foreach ([__DIR__ . '/_domains.php', __DIR__ . '/../public/_domains.php'] as $oxyDomainFile) {
     if (is_file($oxyDomainFile)) { require_once $oxyDomainFile; break; }
 }
 if (!function_exists('oxyfitDomainDefineConstants')) {

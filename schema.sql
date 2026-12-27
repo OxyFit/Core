@@ -1092,6 +1092,14 @@ CREATE TABLE IF NOT EXISTS `dynamic_forms` (
   `createdAt` VARCHAR(100) NOT NULL,
   `updatedAt` VARCHAR(100) NULL,
   `publishedAt` VARCHAR(100) NULL,
+  `startsAt` VARCHAR(100) NULL,
+  `endsAt` VARCHAR(100) NULL,
+  `timezone` VARCHAR(64) NULL,
+  `maxSubmissions` INT DEFAULT 0,
+  `onePerMember` TINYINT(1) DEFAULT 0,
+  `closedAt` VARCHAR(100) NULL,
+  `closedReason` VARCHAR(60) NULL,
+  `themeJson` LONGTEXT NULL,
   UNIQUE KEY `uniq_dynamic_forms_slug` (`slug`), INDEX `idx_dynamic_forms_inst` (`institutionId`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -1133,6 +1141,90 @@ CREATE TABLE IF NOT EXISTS `dynamic_form_submission_events` (
   `note` TEXT NULL,
   `createdAt` VARCHAR(100) NOT NULL,
   INDEX `idx_dfse_submission` (`submissionId`, `createdAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `tenant_subscriptions` (
+  `id` VARCHAR(60) NOT NULL PRIMARY KEY,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `planId` VARCHAR(80) NOT NULL DEFAULT 'default',
+  `planName` VARCHAR(160) NULL,
+  `billingCycle` VARCHAR(30) NOT NULL DEFAULT 'monthly',
+  `billingMonths` INT DEFAULT 1,
+  `branches` INT DEFAULT 1,
+  `includedBranches` INT DEFAULT 1,
+  `basePrice` DECIMAL(12,2) DEFAULT 0,
+  `branchAddOnRate` DECIMAL(12,2) DEFAULT 0,
+  `branchAddOns` DECIMAL(12,2) DEFAULT 0,
+  `addonTotal` DECIMAL(12,2) DEFAULT 0,
+  `addonLinesJson` LONGTEXT NULL,
+  `discountPct` DECIMAL(8,2) DEFAULT 0,
+  `discountCode` VARCHAR(60) NULL,
+  `discountAmount` DECIMAL(12,2) DEFAULT 0,
+  `subtotal` DECIMAL(12,2) DEFAULT 0,
+  `taxRate` DECIMAL(8,4) DEFAULT 0,
+  `taxAmount` DECIMAL(12,2) DEFAULT 0,
+  `total` DECIMAL(12,2) DEFAULT 0,
+  `adjustmentTotal` DECIMAL(12,2) DEFAULT 0,
+  `adjustmentReason` TEXT NULL,
+  `currency` VARCHAR(10) DEFAULT 'INR',
+  `trialDays` INT DEFAULT 0,
+  `pricingVersion` INT DEFAULT 1,
+  `status` VARCHAR(30) NOT NULL DEFAULT 'active',
+  `startsAt` VARCHAR(40) NULL,
+  `currentPeriodEnd` VARCHAR(40) NULL,
+  `notes` TEXT NULL,
+  `createdBy` VARCHAR(80) NULL,
+  `createdAt` VARCHAR(100) NOT NULL,
+  `updatedAt` VARCHAR(100) NULL,
+  INDEX `idx_tenant_subscriptions_inst` (`institutionId`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `tenant_subscription_history` (
+  `id` VARCHAR(60) NOT NULL PRIMARY KEY,
+  `subscriptionId` VARCHAR(60) NOT NULL,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `action` VARCHAR(60) NOT NULL,
+  `summary` TEXT NULL,
+  `snapshotJson` LONGTEXT NULL,
+  `actorId` VARCHAR(80) NULL,
+  `actorName` VARCHAR(160) NULL,
+  `actorRole` VARCHAR(60) NULL,
+  `createdAt` VARCHAR(100) NOT NULL,
+  INDEX `idx_tenant_subscription_history_sub` (`subscriptionId`, `createdAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `api_refresh_tokens` (
+  `id` VARCHAR(60) NOT NULL PRIMARY KEY,
+  `tokenHash` VARCHAR(128) NOT NULL,
+  `userId` VARCHAR(60) NOT NULL,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `deviceId` VARCHAR(160) NULL,
+  `expiresAt` VARCHAR(100) NOT NULL,
+  `revokedAt` VARCHAR(100) NULL,
+  `revokedReason` VARCHAR(80) NULL,
+  `replacedBy` VARCHAR(128) NULL,
+  `createdAt` VARCHAR(100) NOT NULL,
+  UNIQUE KEY `uniq_api_refresh_hash` (`tokenHash`),
+  INDEX `idx_api_refresh_user` (`userId`, `expiresAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `api_devices` (
+  `id` VARCHAR(60) NOT NULL PRIMARY KEY,
+  `userId` VARCHAR(60) NOT NULL,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `deviceId` VARCHAR(160) NOT NULL,
+  `platform` VARCHAR(30) NOT NULL DEFAULT 'web',
+  `appVersion` VARCHAR(40) NULL,
+  `osVersion` VARCHAR(80) NULL,
+  `deviceName` VARCHAR(160) NULL,
+  `pushToken` TEXT NULL,
+  `pushProvider` VARCHAR(40) NULL,
+  `pushEnabled` TINYINT(1) DEFAULT 0,
+  `isActive` TINYINT(1) DEFAULT 1,
+  `lastSeenAt` VARCHAR(100) NULL,
+  `createdAt` VARCHAR(100) NOT NULL,
+  `updatedAt` VARCHAR(100) NOT NULL,
+  UNIQUE KEY `uniq_api_device_user` (`userId`, `deviceId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `support_ticket_comments` (
@@ -1315,19 +1407,38 @@ CREATE TABLE IF NOT EXISTS `member_bmi_records` (
   `memberName` VARCHAR(160) NULL,
   `memberUserId` VARCHAR(60) NULL,
   `measuredDate` VARCHAR(20) NOT NULL,
-  `heightCm` REAL NOT NULL,
-  `weightKg` REAL NOT NULL,
-  `bmi` REAL NOT NULL,
+  `heightCm` REAL NULL,
+  `weightKg` REAL NULL,
+  `bmi` REAL NULL,
+  `measuredTime` VARCHAR(10) NULL,
+  `measuredAt` VARCHAR(40) NULL,
   `heightUnit` VARCHAR(10) DEFAULT 'cm',
   `weightUnit` VARCHAR(10) DEFAULT 'kg',
   `rawHeight` REAL NULL,
   `rawWeight` REAL NULL,
   `waistCm` REAL NULL,
+  `hipCm` REAL NULL,
+  `waistHipRatio` REAL NULL,
   `bodyFatPct` REAL NULL,
+  `leanMassKg` REAL NULL,
+  `muscleMassKg` REAL NULL,
+  `bodyWaterPct` REAL NULL,
+  `boneMassKg` REAL NULL,
+  `restingHeartRate` INT NULL,
+  `bpSystolic` INT NULL,
+  `bpDiastolic` INT NULL,
+  `source` VARCHAR(40) DEFAULT 'manual',
+  `deviceMethod` VARCHAR(160) NULL,
+  `customMeasurementsJson` LONGTEXT NULL,
   `notes` TEXT NULL,
+  `trainerComment` TEXT NULL,
   `trainerId` VARCHAR(60) NULL,
   `trainerName` VARCHAR(160) NULL,
   `recordedBy` VARCHAR(80) NULL,
+  `updatedBy` VARCHAR(80) NULL,
+  `isDeleted` TINYINT(1) DEFAULT 0,
+  `deletedAt` VARCHAR(100) NULL,
+  `deletedBy` VARCHAR(80) NULL,
   `createdAt` VARCHAR(100) NOT NULL,
   `updatedAt` VARCHAR(100) NULL,
   INDEX `idx_bmi_member` (`institutionId`, `studentId`, `measuredDate`)
@@ -1342,5 +1453,57 @@ CREATE TABLE IF NOT EXISTS `member_bmi_preferences` (
   `dateFormat` VARCHAR(20) NULL,
   `updatedAt` VARCHAR(100) NULL,
   UNIQUE KEY `uniq_bmi_pref_user` (`institutionId`, `userId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `member_bmi_record_audit` (
+  `id` VARCHAR(80) NOT NULL PRIMARY KEY,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `branchId` VARCHAR(50) NULL,
+  `recordId` VARCHAR(80) NOT NULL,
+  `studentId` VARCHAR(80) NOT NULL,
+  `action` VARCHAR(40) NOT NULL,
+  `actorId` VARCHAR(80) NULL,
+  `actorName` VARCHAR(160) NULL,
+  `actorRole` VARCHAR(60) NULL,
+  `reason` TEXT NULL,
+  `beforeJson` LONGTEXT NULL,
+  `afterJson` LONGTEXT NULL,
+  `createdAt` VARCHAR(100) NOT NULL,
+  INDEX `idx_bmi_audit_record` (`institutionId`, `recordId`, `createdAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `member_bmi_goals` (
+  `id` VARCHAR(80) NOT NULL PRIMARY KEY,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `branchId` VARCHAR(50) NULL,
+  `studentId` VARCHAR(80) NOT NULL,
+  `memberName` VARCHAR(160) NULL,
+  `goalType` VARCHAR(30) NOT NULL DEFAULT 'weight',
+  `targetValue` DECIMAL(10,2) NULL,
+  `targetDate` VARCHAR(20) NULL,
+  `startValue` DECIMAL(10,2) NULL,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'active',
+  `notes` TEXT NULL,
+  `createdBy` VARCHAR(80) NULL,
+  `updatedBy` VARCHAR(80) NULL,
+  `createdAt` VARCHAR(100) NOT NULL,
+  `updatedAt` VARCHAR(100) NULL,
+  INDEX `idx_bmi_goals_member` (`institutionId`, `studentId`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `pt_trainer_profiles` (
+  `id` VARCHAR(80) NOT NULL PRIMARY KEY,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `branchId` VARCHAR(50) NULL,
+  `trainerId` VARCHAR(80) NOT NULL,
+  `designation` VARCHAR(120) NULL,
+  `qualifications` TEXT NULL,
+  `specialties` VARCHAR(500) NULL,
+  `bio` TEXT NULL,
+  `experienceYears` DECIMAL(5,1) NULL,
+  `updatedBy` VARCHAR(80) NULL,
+  `createdAt` VARCHAR(100) NULL,
+  `updatedAt` VARCHAR(100) NULL,
+  UNIQUE KEY `uniq_pt_trainer_profile` (`institutionId`, `trainerId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

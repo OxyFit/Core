@@ -131,6 +131,27 @@ function isMemberPortalRole($role) {
     return normalizeRoleKey($role) === 'member';
 }
 
+/**
+ * CRM / enquiries access is limited to tenant managers and internal platform administration.
+ * Every CRM route, query and UI surface enforces this server-side; other roles are denied
+ * even if a stale or custom permission entry exists.
+ */
+const OXYFIT_CRM_ROLES = ['admin', 'global_manager', 'branch_manager'];
+function oxyfitCanUseCrmRole($roleOrUser): bool {
+    if (isRootUser($roleOrUser)) return true;
+    $role = is_array($roleOrUser) ? ($roleOrUser['role'] ?? '') : $roleOrUser;
+    return in_array(normalizeRoleKey($role), OXYFIT_CRM_ROLES, true);
+}
+function oxyfitIsCrmModuleKey($module): bool {
+    $m = strtolower(trim((string)$module));
+    return in_array($m, ['enquiries', 'crm', 'leads'], true);
+}
+function oxyfitStripCrmPermissionsFromMap($map): array {
+    if (!is_array($map)) return [];
+    foreach (['enquiries', 'crm', 'leads'] as $k) unset($map[$k]);
+    return $map;
+}
+
 // Modules a member (student/candidate/end-user) may ever hold. Members are never
 // granted staff/management permissions, even via legacy or per-user overrides.
 const OXYFIT_MEMBER_MODULES = ['membership', 'idcards', 'payments', 'support'];
@@ -554,6 +575,9 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
 
     $matrix = $db ? getGranularRbacMatrix($db, $instId) : [];
     $roleGranular = $matrix[$role] ?? ($role === 'admin' ? ($matrix['admin'] ?? []) : []);
+    if (is_array($roleGranular) && !oxyfitCanUseCrmRole($role)) {
+        $roleGranular = oxyfitStripCrmPermissionsFromMap($roleGranular);
+    }
     $userPermsOverride = is_string($userRow['userPermissionsJson'] ?? null)
         ? (json_decode($userRow['userPermissionsJson'], true) ?: [])
         : ($userRow['userPermissionsJson'] ?? []);
@@ -577,6 +601,14 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
                 if (oxyfitIsMemberAllowedModule($m)) $safeOverride[$m] = $acts;
             }
             $userPermsOverride = $safeOverride;
+        }
+        if (!oxyfitCanUseCrmRole($role)) {
+            if (is_array($rawPerms)) {
+                $rawPerms = !array_is_list($rawPerms)
+                    ? oxyfitStripCrmPermissionsFromMap($rawPerms)
+                    : array_values(array_filter($rawPerms, static fn($p) => !oxyfitIsCrmModuleKey($p)));
+            }
+            $userPermsOverride = oxyfitStripCrmPermissionsFromMap($userPermsOverride);
         }
     }
 
@@ -729,6 +761,9 @@ function revokeUserSessions(PDO $db, string $userId, ?string $keepToken = null) 
             $del = $db->prepare("DELETE FROM sessions WHERE token = ?");
             foreach ($tokens as $t) $del->execute([$t]);
         }
+        try {
+            $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = 'session_revoked' WHERE userId = ? AND revokedAt IS NULL")->execute([date('c'), $userId]);
+        } catch (Throwable $e) {}
     } catch (Throwable $e) {
         // Fallback for sessions that carry a malformed/legacy payload
         try {
@@ -921,6 +956,42 @@ function saveTokenInDb($token, array $userDto, $institutionId = 'inst_default', 
     ]);
 }
 
+if (!defined('OXYFIT_REFRESH_TOKEN_TTL_SECONDS')) define('OXYFIT_REFRESH_TOKEN_TTL_SECONDS', 30 * 24 * 60 * 60);
+
+/**
+ * Issue an opaque, rotating refresh token for native/mobile API clients.
+ * Only the SHA-256 hash is persisted; the raw token is returned once.
+ */
+function oxyfitIssueRefreshToken(PDO $db, string $userId, string $institutionId, ?string $deviceId = null): array {
+    $raw = bin2hex(random_bytes(32));
+    $hash = hash('sha256', $raw);
+    $id = function_exists('generateUuid') ? generateUuid('rt') : ('rt_' . bin2hex(random_bytes(8)));
+    $now = date('c');
+    $expiresAt = date('c', time() + OXYFIT_REFRESH_TOKEN_TTL_SECONDS);
+    $deviceId = $deviceId !== null ? substr(trim($deviceId), 0, 160) : null;
+    if ($deviceId === '') $deviceId = null;
+    $db->prepare("INSERT INTO api_refresh_tokens (id, tokenHash, userId, institutionId, deviceId, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        ->execute([$id, $hash, $userId, $institutionId, $deviceId, $expiresAt, $now]);
+    return ['id' => $id, 'token' => $raw, 'tokenHash' => $hash, 'expiresAt' => $expiresAt, 'expiresIn' => OXYFIT_REFRESH_TOKEN_TTL_SECONDS];
+}
+
+function oxyfitRevokeRefreshTokensForUser(PDO $db, string $userId, string $reason = 'revoked'): void {
+    try {
+        $db->prepare("UPDATE api_refresh_tokens SET revokedAt = ?, revokedReason = ? WHERE userId = ? AND revokedAt IS NULL")
+            ->execute([date('c'), substr($reason, 0, 80), $userId]);
+    } catch (Throwable $e) {}
+}
+
+function oxyfitBuildTokenResponse(array $base, PDO $db, string $userId, string $instId, ?string $deviceId = null): array {
+    $refresh = oxyfitIssueRefreshToken($db, $userId, $instId, $deviceId);
+    $base['accessToken'] = $base['token'] ?? '';
+    $base['tokenType'] = 'Bearer';
+    $base['expiresIn'] = OXYFIT_SESSION_MAX_SECONDS;
+    $base['refreshToken'] = $refresh['token'];
+    $base['refreshExpiresIn'] = $refresh['expiresIn'];
+    return $base;
+}
+
 function removeTokenInDb($token) {
     $db = getDB();
     if (!$db || !$token) return;
@@ -1043,6 +1114,8 @@ function authenticateUser($username, $password, $mfaCode = '') {
     $dto['mfaEnabled'] = !empty($user['mfaEnabled']);
     $token = bin2hex(random_bytes(24));
     saveTokenInDb($token, $dto, $dto['institutionId'], $dto['activeBranchId']);
+    $deviceId = trim((string)($_SERVER['HTTP_X_DEVICE_ID'] ?? ($_SERVER['HTTP_X_OXYFIT_DEVICE_ID'] ?? '')));
+    $authResult = oxyfitBuildTokenResponse(['success' => true, 'token' => $token, 'user' => $dto], $db, (string)$dto['id'], (string)($dto['institutionId'] ?? 'inst_default'), $deviceId !== '' ? $deviceId : null);
 
     $_SESSION['user'] = $dto;
     $_SESSION['token'] = $token;
@@ -1056,7 +1129,7 @@ function authenticateUser($username, $password, $mfaCode = '') {
 
     logAudit('auth', 'login_success', 'user', $dto['id'], "User {$dto['username']} logged in.", ['role' => $dto['role'], 'mfa' => !empty($user['mfaEnabled'])], $dto);
 
-    return ['success' => true, 'token' => $token, 'user' => $dto];
+    return $authResult;
 }
 
 /**
@@ -1094,6 +1167,8 @@ function completeMfaLogin($mfaToken, $mfaCode) {
     $dto['mfaEnabled'] = true;
     $token = bin2hex(random_bytes(24));
     saveTokenInDb($token, $dto, $dto['institutionId'], $dto['activeBranchId']);
+    $deviceId = trim((string)($_SERVER['HTTP_X_DEVICE_ID'] ?? ($_SERVER['HTTP_X_OXYFIT_DEVICE_ID'] ?? '')));
+    $authResult = oxyfitBuildTokenResponse(['success' => true, 'token' => $token, 'user' => $dto], $db, (string)$dto['id'], (string)($dto['institutionId'] ?? 'inst_default'), $deviceId !== '' ? $deviceId : null);
     $_SESSION['user'] = $dto;
     $_SESSION['token'] = $token;
     if (isRootUser($dto)) {
@@ -1101,7 +1176,7 @@ function completeMfaLogin($mfaToken, $mfaCode) {
     }
     @setcookie('oxyfit_session', $token, oxyfit_session_cookie_options(min(time() + OXYFIT_SESSION_IDLE_SECONDS, time() + OXYFIT_SESSION_MAX_SECONDS)));
     logAudit('auth', 'login_success', 'user', $dto['id'], "User {$dto['username']} completed MFA login.", ['role' => $dto['role'], 'mfa' => true], $dto);
-    return ['success' => true, 'token' => $token, 'user' => $dto];
+    return $authResult;
 }
 
 function requireRoot() {
@@ -1146,6 +1221,10 @@ function hasPermission(array $user, $module, $action = 'view') {
     }
     // Hard separation: member accounts can only hold member-portal modules.
     if ($role === 'member' && !oxyfitIsMemberAllowedModule($module)) {
+        return false;
+    }
+    // Hard separation: CRM/enquiries access is strictly limited to tenant managers.
+    if (oxyfitIsCrmModuleKey($module) && !oxyfitCanUseCrmRole($role)) {
         return false;
     }
 

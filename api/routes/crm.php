@@ -14,17 +14,22 @@ function handleCrmRoutes($path, $method) {
     if ($path === '/enquiries/pipeline' && $method === 'GET') {
         $user = requirePermission('enquiries', 'view');
         $instId = $user['institutionId'] ?? 'inst_default';
-        $branchId = trim((string)($_GET['branch'] ?? ($user['activeBranchId'] ?? $user['branchId'] ?? 'all')));
+        $branchId = trim((string)($_GET['branch'] ?? 'all'));
+        $scopedBranchIds = null;
         if (!isRootUser($user) && !isTenantAdmin($user)) {
-            assertBranchAccess($user, $branchId === 'all' ? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId)) : $branchId);
-            if ($branchId === 'all') {
-                $scoped = getScopedBranchIds($user);
-                if (is_array($scoped) && count($scoped) === 1) $branchId = $scoped[0];
+            if ($branchId !== 'all') {
+                assertBranchAccess($user, $branchId);
+            } else {
+                $scoped = getScopedBranchIds($user, $db);
+                if (is_array($scoped)) {
+                    $scopedBranchIds = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
+                    if (count($scopedBranchIds) === 1) $branchId = $scopedBranchIds[0];
+                }
             }
         }
         jsonResponse([
             'success' => true,
-            'pipeline' => enquiryPipelineSummary($db, $instId, $branchId),
+            'pipeline' => enquiryPipelineSummary($db, $instId, $branchId, $scopedBranchIds),
             'statuses' => getEnquiryPipelineStatuses()
         ]);
     }
@@ -34,29 +39,32 @@ function handleCrmRoutes($path, $method) {
         $user = requirePermission('enquiries', 'view');
         $instId = $user['institutionId'] ?? 'inst_default';
         $branchId = trim((string)($_GET['branch'] ?? 'all'));
-        if (!isRootUser($user) && !isTenantAdmin($user) && $branchId !== 'all') {
-            assertBranchAccess($user, $branchId);
+        $scopedBranchIds = null;
+        if (!isRootUser($user) && !isTenantAdmin($user)) {
+            if ($branchId !== 'all') {
+                assertBranchAccess($user, $branchId);
+            } else {
+                $scoped = getScopedBranchIds($user, $db);
+                if (is_array($scoped)) {
+                    $scopedBranchIds = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
+                    if (empty($scopedBranchIds)) $scopedBranchIds = ['__none__'];
+                }
+            }
         }
         $filters = [
             'institutionId' => $instId,
             'branchId' => $branchId,
+            'branchIds' => $scopedBranchIds,
             'status' => $_GET['status'] ?? null,
             'assignedTo' => $_GET['assignedTo'] ?? null,
             'q' => $_GET['q'] ?? null,
             'dueFollowUps' => !empty($_GET['due']),
             'limit' => (int)($_GET['limit'] ?? 200)
         ];
-        // Branch-scoped roles: force visible branches when branch=all
-        if (!isRootUser($user) && !isTenantAdmin($user) && ($user['role'] ?? '') !== 'global_manager' && $branchId === 'all') {
-            $scoped = getScopedBranchIds($user);
-            if (is_array($scoped) && !in_array('*', $scoped, true) && count($scoped) > 0) {
-                $filters['branchId'] = $scoped[0];
-            }
-        }
         jsonResponse([
             'success' => true,
             'enquiries' => listEnquiries($db, $filters),
-            'pipeline' => enquiryPipelineSummary($db, $instId, $filters['branchId']),
+            'pipeline' => enquiryPipelineSummary($db, $instId, $branchId, $scopedBranchIds),
             'statuses' => getEnquiryPipelineStatuses()
         ]);
     }

@@ -43,6 +43,7 @@ rsync -a \
   --exclude='.agents' \
   --exclude='public' \
   --exclude='tests' \
+  --exclude='audit' \
   --exclude='*.zip' \
   --exclude='*.sqlite*' \
   --exclude='.DS_Store' \

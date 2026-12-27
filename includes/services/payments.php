@@ -790,7 +790,10 @@ function oxyfitCompletePaymentOrder(PDO $db, array $order, array $verified, ?arr
             'status' => 'paid'
         ];
     }
-    if (!in_array(($order['status'] ?? 'pending'), ['pending'], true)) {
+    // A late gateway confirmation may legitimately arrive after an earlier failure/expiry
+    // (for example a delayed capture or provider retry). Verified amount/currency checks below
+    // still apply, and the atomic claim prevents double-recording.
+    if (!in_array(($order['status'] ?? 'pending'), ['pending', 'failed', 'expired'], true)) {
         throw new RuntimeException('Payment order is no longer pending (status: ' . ($order['status'] ?? 'unknown') . ').');
     }
 
@@ -845,7 +848,7 @@ function oxyfitCompletePaymentOrder(PDO $db, array $order, array $verified, ?arr
     }
     try {
         // Atomically claim the order first so concurrent callbacks cannot double-record.
-        $claim = $db->prepare("UPDATE payment_orders SET status = 'paid', verifiedAt = :va, updatedAt = :ua WHERE id = :oid AND status = 'pending'");
+        $claim = $db->prepare("UPDATE payment_orders SET status = 'paid', failureReason = NULL, verifiedAt = :va, updatedAt = :ua WHERE id = :oid AND status IN ('pending', 'failed', 'expired')");
         $claim->execute([
             ':va' => date('c'),
             ':ua' => date('c'),

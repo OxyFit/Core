@@ -162,6 +162,9 @@ function oidcBuildAuthorizeUrl(array $provider, array $discovery, array $pkce): 
     if ($authEndpoint === '') {
         throw new RuntimeException('OIDC discovery is missing authorization_endpoint.');
     }
+    if (!isSafeExternalHttpUrl($authEndpoint, true)) {
+        throw new RuntimeException('OIDC authorization_endpoint must be a public HTTPS URL.');
+    }
     $params = [
         'client_id' => $provider['clientId'],
         'redirect_uri' => $provider['redirectUri'],
@@ -179,6 +182,9 @@ function oidcExchangeCode(array $provider, array $discovery, string $code, strin
     $tokenEndpoint = (string)($discovery['token_endpoint'] ?? '');
     if ($tokenEndpoint === '') {
         throw new RuntimeException('OIDC discovery is missing token_endpoint.');
+    }
+    if (!isSafeExternalHttpUrl($tokenEndpoint, true)) {
+        throw new RuntimeException('OIDC token_endpoint must be a public HTTPS URL.');
     }
     $post = [
         'grant_type' => 'authorization_code',
