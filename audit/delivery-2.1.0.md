@@ -164,14 +164,14 @@ Full details in `audit/vapt-report.md` (v2.0.0 findings V-01..V-20 plus **v2.1.0
 
 ## 12. Release archives
 
-Built by `./scripts/package-release.sh` with independent project versions and ecosystem release `2026.12.27`:
+Built by `./scripts/package-release.sh` with independent project versions and ecosystem release `2026.12.27`. Staged timestamps are normalised and `zip -X` is used, so repeated builds of the same source tree produce identical archives and checksums (verified by two consecutive builds):
 
 | Archive | Size | SHA-256 | Contents / exclusions verified |
 |---|---|---|---|
-| `oxyfit-core-2.1.0.zip` | 14 MB | `a78334fe24cda3868b51d909bde385e3d17e457e3b5ddb66f86ced51e514aa57` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
-| `oxyfit-public-2.1.0.zip` | 8.1 MB | `b02af81541cb420ea123d9dd9b7b2127d9906405fcad1b58e598b0765e8b1e6a` | Public site + `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; obsolete Public pages absent |
-| `oxyfit-docs-2.1.0.zip` | 4.4 MB | `7db9e3a07f80a55e188d96b4061361eaca46ae7ce296e3f843df988115a6332e` | Docs app, manifest, 34 content files incl. `release-compatibility.md`, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
-| `oxyfit-legal-1.1.0.zip` | 625 KB | `311f814397a7844f27d92dd602f921e20666db3697462c4fc17d7717ec7c4fc4` | Legal site, manifest (siteVersion 1.1.0, policy 1.0, draft status), content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
+| `oxyfit-core-2.1.0.zip` | 14 MB | `a237a6f7d94183bb982dc86f90f7ea66f9007bb64748d5cc48f83af468bc6ee4` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
+| `oxyfit-public-2.1.0.zip` | 8.1 MB | `a146e4b3c252d0f6503b62b1975aca0627f37625d1be915ca36cb0dd43f9606f` | Public site + `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; obsolete Public pages absent |
+| `oxyfit-docs-2.1.0.zip` | 4.4 MB | `7281faf60fde8c835699ef615ad0c53cdcf384849b69c7d396fde0d9cd177a61` | Docs app, manifest, 34 content files incl. `release-compatibility.md`, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
+| `oxyfit-legal-1.1.0.zip` | 624 KB | `ae4fd5e7416da702636a0b940d71b708cfa279236c3eb8cc32fba04974ae7cb6` | Legal site, manifest (siteVersion 1.1.0, policy 1.0, draft status), content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
 
 Archives are stored outside the repositories at `/private/var/folders/1c/kn3qmd4j1x7cx8_s2z7wcd580000gn/T/opencode/oxyfit_release/` and must not be web-served from a docroot. Prior v2.0.0 archives remain in the same directory.
 

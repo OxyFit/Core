@@ -97,10 +97,13 @@ cp -R "$ROOT/legal/." "$TMP/legal/"
 cp "$ROOT/public/_domains.php" "$TMP/legal/_domains.php"
 find "$TMP/legal" -name '.DS_Store' -delete
 
-(cd "$TMP/core" && zip -r -q "$CORE_ZIP" .)
-(cd "$TMP/public" && zip -r -q "$PUBLIC_ZIP" .)
-(cd "$TMP/docs" && zip -r -q "$DOCS_ZIP" .)
-(cd "$TMP/legal" && zip -r -q "$LEGAL_ZIP" .)
+# Normalise staged timestamps and zip attributes so repeated builds of the same
+# source tree produce identical archives and stable checksums.
+find "$TMP" -exec touch -t 202612270000 {} +
+(cd "$TMP/core" && LC_ALL=C zip -r -q -X "$CORE_ZIP" .)
+(cd "$TMP/public" && LC_ALL=C zip -r -q -X "$PUBLIC_ZIP" .)
+(cd "$TMP/docs" && LC_ALL=C zip -r -q -X "$DOCS_ZIP" .)
+(cd "$TMP/legal" && LC_ALL=C zip -r -q -X "$LEGAL_ZIP" .)
 
 echo "Ecosystem release: ${ECOSYSTEM_RELEASE:-unset}"
 echo "Core version: $CORE_VERSION"
