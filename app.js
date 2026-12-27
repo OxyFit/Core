@@ -848,6 +848,15 @@ function isTenantAdminRole(role) {
   return normalizeRoleKey(role) === 'admin';
 }
 
+function canManagePlatformPricing() {
+  const u = appState.currentUser || {};
+  if (u.canManagePricing === true) return true;
+  if (isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole)) return true;
+  const un = String(u.username || '').toLowerCase();
+  const managers = Array.isArray(appState.pricingManagers) ? appState.pricingManagers.map(x => String(x).toLowerCase()) : [];
+  return un !== '' && managers.includes(un);
+}
+
 function syncLoginBeltExamLinkVisibility() {
   // Login is authentication-only. Public admission and exam portals are shared from their dedicated modules.
 }
@@ -1195,6 +1204,7 @@ function isMemberApprovalManagerRole(role) {
 
 function isTabAllowedForRole(tabId, role, adminSec = null) {
   const r = String(role || 'staff').toLowerCase();
+  if (adminSec === 'pricing' && tabId === 'admin-settings' && canManagePlatformPricing()) return true;
   if (tabId === 'enquiries' && !isSuperAdminRole(r) && !['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(r))) return false;
   if (isSuperAdminRole(r)) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
@@ -1211,8 +1221,9 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
     // Admin is strictly scoped to System Administration (Operations Console & Root Core are hidden deeply)
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
     if (tabId === 'admin-settings') {
-      // Core Branding & Config is ROOT-only. Tenant Admin uses Bank/UPI and gateway sections for payments.
-      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data', 'pricing'];
+      // Core Branding & Config is ROOT-only. Authorised Administrator/pricing managers can manage Platform Pricing.
+      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data'];
+      if (adminSec === 'pricing' && canManagePlatformPricing()) return true;
       return !adminSec || !rootOnlySecs.includes(adminSec);
     }
     return false;
@@ -1225,6 +1236,9 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
       return true;
     }
     if (tabId === 'admin-settings' && adminSec === 'subscription' && ['global_manager', 'admin'].includes(normalizeRoleKey(r))) {
+      return true;
+    }
+    if (tabId === 'admin-settings' && adminSec === 'pricing' && canManagePlatformPricing()) {
       return true;
     }
     return false;
@@ -2679,6 +2693,7 @@ function applyRolePermissions() {
       if (el.classList.contains('admin-tab-area')) return;
       el.classList.toggle('hidden', !isRoot);
     });
+    document.querySelectorAll('[data-pricing-nav]').forEach(el => el.classList.toggle('hidden', !canManagePlatformPricing()));
     document.querySelectorAll('#administrative-sidebar-section [data-tab]:not([data-admin-sec])').forEach(el => {
       el.classList.toggle('hidden', !isTabAllowedForRole(el.getAttribute('data-tab'), role));
     });
@@ -2699,19 +2714,21 @@ function applyRolePermissions() {
     // here are global_manager / branch_manager / front_desk / staff.
     const canApprovals = isMemberApprovalManagerRole(role) && role !== 'admin';
     const canSubscription = ['global_manager'].includes(role) || canUserAccessModule('subscriptions', 'manage');
-    const showAdminSide = mgrRbac || canApprovals || canSubscription;
+    const canPricingMgr = canManagePlatformPricing();
+    const showAdminSide = mgrRbac || canApprovals || canSubscription || canPricingMgr;
     adminSec?.classList.toggle('hidden', !showAdminSide);
     if (adminSec) {
       adminSec.style.display = showAdminSide ? 'block' : 'none';
       if (showAdminSide) {
         adminSec.querySelectorAll('[data-tab]').forEach(el => {
           const sec = el.getAttribute('data-admin-sec');
-          const permitted = (sec === 'rbac' && mgrRbac) || (sec === 'approvals' && canApprovals) || (sec === 'subscription' && canSubscription);
+          const permitted = (sec === 'rbac' && mgrRbac) || (sec === 'approvals' && canApprovals) || (sec === 'subscription' && canSubscription) || (sec === 'pricing' && canPricingMgr);
           el.classList.toggle('hidden', !permitted);
         });
       }
     }
     document.querySelectorAll('.root-only-nav').forEach(el => el.classList.add('hidden'));
+    document.querySelectorAll('[data-pricing-nav]').forEach(el => el.classList.toggle('hidden', !canPricingMgr));
     mobOpsNav?.classList.remove('hidden');
     if (mobOpsNav) mobOpsNav.style.display = '';
     mobAdminNav?.classList.add('hidden');
@@ -17041,11 +17058,51 @@ window.loadMemberBmiSection = async function () {
 };
 
 // ---------------------------------------------------------------------------
-// Platform pricing configuration (platform owner only)
+// Platform pricing configuration (ROOT, Administrator and authorised pricing managers)
 // ---------------------------------------------------------------------------
 const oxyPricingUi = { pricing: null, publicPricing: null, subscriptions: [], tsQuote: null };
 
 function pricingEscAttr(v) { return platformEsc(v == null ? '' : String(v)); }
+
+window.addPricingCycleRow = function (cycle = {}) {
+  const wrap = document.getElementById('pp-cycles-list');
+  if (!wrap) return;
+  const div = document.createElement('div');
+  div.className = 'rounded-xl border border-slate-200 bg-slate-50 p-3 grid grid-cols-2 md:grid-cols-4 gap-2 items-end';
+  div.setAttribute('data-pricing-cycle-row', '1');
+  const key = String(cycle.key || '');
+  div.innerHTML = `
+    <div><label class="block font-semibold text-slate-600 mb-1">Key</label><input data-cf="key" type="text" maxlength="20" class="w-full font-mono" value="${pricingEscAttr(key)}" placeholder="monthly" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Label</label><input data-cf="label" type="text" maxlength="40" class="w-full" value="${pricingEscAttr(cycle.label)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Months</label><input data-cf="months" type="number" min="1" max="36" step="1" class="w-full" value="${pricingEscAttr(cycle.months ?? 1)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Discount %</label><input data-cf="discountPct" type="number" min="0" max="90" step="0.01" class="w-full" value="${pricingEscAttr(cycle.discountPct ?? 0)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Fixed price (overrides %)</label><input data-cf="price" type="number" min="0" step="0.01" class="w-full" value="${pricingEscAttr(cycle.price)}" placeholder="Calculated" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Badge</label><input data-cf="badge" type="text" maxlength="40" class="w-full" value="${pricingEscAttr(cycle.badge)}" placeholder="Save 5%" /></div>
+    <div class="md:col-span-2"><label class="block font-semibold text-slate-600 mb-1">Summary</label><input data-cf="summary" type="text" maxlength="300" class="w-full" value="${pricingEscAttr(cycle.summary)}" /></div>
+    <label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input data-cf="popular" type="checkbox" class="accent-red-600" ${cycle.popular ? 'checked' : ''} /> Popular</label>
+    <div class="col-span-2 md:col-span-3 flex justify-end"><button type="button" onclick="this.closest('[data-pricing-cycle-row]').remove()" class="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold">Remove cycle</button></div>`;
+  wrap.appendChild(div);
+};
+
+window.addPricingPackageRow = function (pkg = {}) {
+  const wrap = document.getElementById('pp-packages-list');
+  if (!wrap) return;
+  const div = document.createElement('div');
+  div.className = 'rounded-xl border border-slate-200 bg-slate-50 p-2.5 grid grid-cols-2 md:grid-cols-7 gap-2 items-end';
+  div.setAttribute('data-pricing-package-row', '1');
+  div.innerHTML = `
+    <div><label class="block font-semibold text-slate-600 mb-1">ID</label><input data-kf="id" type="text" maxlength="40" class="w-full font-mono" value="${pricingEscAttr(pkg.id)}" /></div>
+    <div class="md:col-span-2"><label class="block font-semibold text-slate-600 mb-1">Label</label><input data-kf="label" type="text" maxlength="120" class="w-full" value="${pricingEscAttr(pkg.label)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Min branches</label><input data-kf="minBranches" type="number" min="1" max="500" step="1" class="w-full" value="${pricingEscAttr(pkg.minBranches ?? 1)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Max branches</label><input data-kf="maxBranches" type="number" min="1" max="500" step="1" class="w-full" value="${pricingEscAttr(pkg.maxBranches ?? 500)}" /></div>
+    <div><label class="block font-semibold text-slate-600 mb-1">Discount %</label><input data-kf="discountPct" type="number" min="0" max="90" step="0.01" class="w-full" value="${pricingEscAttr(pkg.discountPct ?? 0)}" /></div>
+    <div class="flex flex-col gap-1">
+      <label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input data-kf="enterprise" type="checkbox" class="accent-red-600" ${pkg.enterprise ? 'checked' : ''} /> Enterprise</label>
+      <label class="inline-flex items-center gap-2 font-semibold text-slate-700"><input data-kf="active" type="checkbox" class="accent-red-600" ${pkg.active === false ? '' : 'checked'} /> Active</label>
+    </div>
+    <div class="col-span-2 md:col-span-7 flex justify-end"><button type="button" onclick="this.closest('[data-pricing-package-row]').remove()" class="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold">Remove package</button></div>`;
+  wrap.appendChild(div);
+};
 
 window.addPricingPlanRow = function (plan = {}) {
   const wrap = document.getElementById('pp-plans-list');
@@ -17132,6 +17189,7 @@ window.loadPlatformPricingForm = async function () {
   }
   const p = data.pricing || {};
   oxyPricingUi.pricing = p;
+  if (Array.isArray(p.pricingManagers)) appState.pricingManagers = p.pricingManagers;
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
   const chk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
   set('pp-plan-name', p.planName || 'OxyFit Subscription');
@@ -17140,25 +17198,37 @@ window.loadPlatformPricingForm = async function () {
   set('pp-base', p.baseSubscription ?? '');
   set('pp-addon', p.branchAddOnRate ?? '');
   set('pp-tax-rate', p.taxRate ?? 0);
-  set('pp-tax-label', p.taxLabel || 'Applicable taxes');
+  set('pp-tax-label', p.taxLabel || 'GST');
+  set('pp-tax-note', p.taxNote || '');
+  set('pp-billing-note', p.billingNote || '');
   set('pp-summary', p.planSummary || '');
   set('pp-inclusions', (p.inclusions || []).join('\n'));
   set('pp-addons', (p.addons || []).join('\n'));
   set('pp-notes', p.notes || '');
+  set('pp-pricing-managers', (p.pricingManagers || []).join('\n'));
   set('pp-effective-from', p.effectiveFrom || '');
   set('pp-trial-days', p.trialDays ?? 0);
   chk('pp-active', p.active !== false);
   chk('pp-checkout-enabled', p.checkoutEnabled);
-  const cycles = Array.isArray(p.billingCycles) ? p.billingCycles : [];
-  ['monthly','quarterly','annual'].forEach((key, i) => {
-    const c = cycles.find(x => x.key === key);
-    const fallback = cycles[i];
-    const src = c || fallback || { label: key, months: key === 'annual' ? 12 : (key === 'quarterly' ? 3 : 1), discountPct: 0 };
-    set(`pp-cycle-${key}-label`, src.label || key);
-    set(`pp-cycle-${key}-months`, src.months || 1);
-    set(`pp-cycle-${key}-discount`, src.discountPct || 0);
-  });
+  const cyclesWrap = document.getElementById('pp-cycles-list');
+  if (cyclesWrap) {
+    cyclesWrap.innerHTML = '';
+    const cycles = Array.isArray(p.billingCycles) && p.billingCycles.length ? p.billingCycles : [
+      { key: 'monthly', label: 'Monthly', months: 1, discountPct: 0 },
+      { key: 'quarterly', label: '3 months', months: 3, discountPct: 5 },
+      { key: 'half_yearly', label: '6 months', months: 6, discountPct: 10 },
+      { key: 'yearly', label: 'Yearly', months: 12, discountPct: 16.67 }
+    ];
+    cycles.forEach(c => addPricingCycleRow(c));
+  }
   set('pp-default-cycle', p.defaultCycle || 'monthly');
+  const defSel = document.getElementById('pp-default-cycle');
+  if (defSel && p.defaultCycle && !Array.from(defSel.options).some(o => o.value === p.defaultCycle)) {
+    const opt = document.createElement('option'); opt.value = p.defaultCycle; opt.textContent = p.defaultCycle; defSel.appendChild(opt);
+    defSel.value = p.defaultCycle;
+  }
+  const pkgWrap = document.getElementById('pp-packages-list');
+  if (pkgWrap) { pkgWrap.innerHTML = ''; (p.branchPackages || []).forEach(pkg => addPricingPackageRow(pkg)); }
   const plansWrap = document.getElementById('pp-plans-list');
   if (plansWrap) { plansWrap.innerHTML = ''; (p.plans || []).forEach(pl => addPricingPlanRow(pl)); }
   const addonsWrap = document.getElementById('pp-addon-catalog-list');
@@ -17170,7 +17240,7 @@ window.loadPlatformPricingForm = async function () {
     status.className = `rounded-xl border px-3.5 py-2.5 text-[11px] ${configured ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`;
     status.textContent = configured
       ? `Configured v${Number(p.version || 1)}: ${Array.isArray(p.plans) ? p.plans.length : 0} plan(s); primary base ${platformEsc(p.currencySymbol || '')}${Number(p.baseSubscription || 0).toFixed(2)}; tax ${Number(p.taxRate || 0)}%. Pricing is ${p.active === false ? 'inactive' : 'active'}${p.effectiveFrom ? ' from ' + p.effectiveFrom : ''}. Checkout is ${p.checkoutEnabled ? 'enabled' : 'disabled'} on the public site.`
-      : 'Not configured yet: public pricing shows no rates and checkout stays disabled until a base subscription and branch add-on rate are saved.';
+      : `Base monthly price ${platformEsc(p.currencySymbol || '')}${Number(p.baseSubscription || 0).toFixed(2)} is seeded. Additional-branch rate is not configured yet, so multi-branch quotes and checkout remain disabled until an authorised manager saves a branch rate.`;
   }
   await loadPricingHistory();
 };
@@ -17179,12 +17249,21 @@ window.savePlatformPricing = async function (e) {
   e?.preventDefault?.();
   const status = document.getElementById('platform-pricing-status');
   const val = id => document.getElementById(id)?.value ?? '';
-  const billingCycles = ['monthly','quarterly','annual'].map(key => ({
-    key,
-    label: val(`pp-cycle-${key}-label`).trim() || key,
-    months: parseInt(val(`pp-cycle-${key}-months`) || '1', 10) || 1,
-    discountPct: Number(val(`pp-cycle-${key}-discount`) || 0)
-  })).filter(c => c.months > 0);
+  const billingCycles = collectPricingRows('#pp-cycles-list', 'data-pricing-cycle-row', 'data-cf').filter(c => String(c.key || '').trim() !== '').map(c => ({
+    key: String(c.key || '').trim().toLowerCase(),
+    label: String(c.label || c.key || '').trim(),
+    months: Number(c.months || 1),
+    discountPct: Number(c.discountPct || 0),
+    price: c.price === null || c.price === '' ? null : Number(c.price),
+    badge: c.badge || '',
+    summary: c.summary || '',
+    popular: !!c.popular
+  }));
+  const branchPackages = collectPricingRows('#pp-packages-list', 'data-pricing-package-row', 'data-kf').filter(pkg => String(pkg.id || '').trim() !== '').map(pkg => ({
+    id: String(pkg.id || '').trim().toLowerCase(), label: pkg.label || pkg.id,
+    minBranches: Number(pkg.minBranches || 1), maxBranches: Number(pkg.maxBranches || 500),
+    discountPct: Number(pkg.discountPct || 0), enterprise: !!pkg.enterprise, active: pkg.active !== false
+  }));
   const plans = collectPricingRows('#pp-plans-list', 'data-pricing-plan-row', 'data-pf').map(pl => ({
     id: pl.id, name: pl.name, summary: pl.summary || '', basePrice: pl.basePrice,
     includedBranches: pl.includedBranches ?? 1, additionalBranchPrice: pl.additionalBranchPrice,
@@ -17204,13 +17283,17 @@ window.savePlatformPricing = async function (e) {
     baseSubscription: val('pp-base') === '' ? null : Number(val('pp-base')),
     branchAddOnRate: val('pp-addon') === '' ? null : Number(val('pp-addon')),
     taxRate: Number(val('pp-tax-rate') || 0),
-    taxLabel: val('pp-tax-label').trim() || 'Applicable taxes',
+    taxLabel: val('pp-tax-label').trim() || 'GST',
+    taxNote: val('pp-tax-note').trim(),
+    billingNote: val('pp-billing-note').trim(),
     planSummary: val('pp-summary').trim(),
     inclusions: val('pp-inclusions').split(/\r?\n/).map(x => x.trim()).filter(Boolean),
     addons: val('pp-addons').split(/\r?\n/).map(x => x.trim()).filter(Boolean),
     notes: val('pp-notes').trim(),
+    pricingManagers: val('pp-pricing-managers').split(/[\r\n,]+/).map(x => x.trim().toLowerCase()).filter(Boolean),
     billingCycles,
     defaultCycle: val('pp-default-cycle') || 'monthly',
+    branchPackages,
     effectiveFrom: val('pp-effective-from') || null,
     trialDays: parseInt(val('pp-trial-days') || '0', 10) || 0,
     active: !!document.getElementById('pp-active')?.checked,
@@ -17222,6 +17305,7 @@ window.savePlatformPricing = async function (e) {
     if (status) { status.className = 'rounded-xl border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-[11px]'; status.textContent = data.error || (data.fieldErrors ? Object.values(data.fieldErrors).join(' ') : 'Could not save pricing configuration.'); }
     return;
   }
+  if (data.pricing && Array.isArray(data.pricing.pricingManagers)) appState.pricingManagers = data.pricing.pricingManagers;
   showToast(data.message || 'Pricing configuration saved.');
   await loadPlatformPricingForm();
 };

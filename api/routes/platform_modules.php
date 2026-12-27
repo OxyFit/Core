@@ -102,6 +102,7 @@ function oxyfitHandlePublicPricingRoutes(PDO $db, string $path, string $method):
         $cycle = (string)($body['billingCycle'] ?? ($body['cycle'] ?? ''));
         $res = oxyfitComputePricingQuote($cfg, $branches, $cycle, [
             'planId' => (string)($body['planId'] ?? ($body['plan'] ?? '')),
+            'packageId' => (string)($body['packageId'] ?? ($body['package'] ?? '')),
             'addons' => is_array($body['addons'] ?? null) ? $body['addons'] : [],
             'discountCode' => (string)($body['discountCode'] ?? ($body['promoCode'] ?? '')),
         ]);
@@ -3920,7 +3921,10 @@ function oxyfitHandleBmiRoutes(PDO $db, string $path, string $method): void {
 function oxyfitHandlePlatformSettingsRoutes(PDO $db, string $path, string $method): void {
     if ($path === '/root/pricing' || $path === '/root/pricing/history') {
         $user = requireAuth();
-        if (!isRootUser($user)) jsonError('403 Forbidden. Platform pricing is controlled by the platform owner only.', 403);
+        if (!oxyfitCanManagePlatformPricing($user)) {
+            logAudit('pricing', 'permission_denied', 'config', 'platformPricingConfig', "Denied platform pricing access for {$user['username']} ({$user['role']}).", [], $user);
+            jsonError('403 Forbidden. Subscription pricing requires Administrator or authorised pricing-manager access.', 403);
+        }
         if ($path === '/root/pricing/history' && $method === 'GET') {
             $history = oxyfitGetPricingHistory($db);
             $list = [];
@@ -3944,13 +3948,27 @@ function oxyfitHandlePlatformSettingsRoutes(PDO $db, string $path, string $metho
         }
         if ($method === 'POST' || $method === 'PUT') {
             $body = getJsonBody();
+            // Preserve previously saved catalogue/package/manager settings when a caller sends
+            // a partial update (fields omitted from the payload keep their saved values).
+            $current = oxyfitGetPricingConfig($db);
+            $preserveKeys = [
+                'currency', 'currencySymbol', 'baseSubscription', 'branchAddOnRate', 'taxRate', 'taxLabel',
+                'taxNote', 'billingNote', 'notes', 'billingCycles', 'defaultCycle', 'planName', 'planSummary',
+                'plans', 'inclusions', 'addons', 'addonCatalog', 'discounts', 'branchPackages',
+                'pricingManagers', 'checkoutEnabled', 'active', 'trialDays', 'effectiveFrom',
+            ];
+            foreach ($preserveKeys as $pk) {
+                if (!array_key_exists($pk, $body) && array_key_exists($pk, $current)) {
+                    $body[$pk] = $current[$pk];
+                }
+            }
             $errors = [];
             $cfg = oxyfitNormalizePricingConfig($body, $errors);
             if (!empty($errors)) {
                 jsonError(implode(' ', array_unique($errors)), 400, ['fieldErrors' => array_values(array_unique($errors))]);
             }
             $cfg = oxyfitSavePricingConfig($db, $cfg, $user);
-            logAudit('pricing', 'pricing_config_updated', 'config', 'platformPricingConfig', 'Platform subscription pricing configuration updated.', ['version' => $cfg['version'], 'configured' => $cfg['configured'], 'checkoutEnabled' => $cfg['checkoutEnabled'], 'active' => $cfg['active'], 'currency' => $cfg['currency'], 'baseSubscription' => $cfg['baseSubscription'], 'branchAddOnRate' => $cfg['branchAddOnRate'], 'taxRate' => $cfg['taxRate'], 'plans' => count($cfg['plans'] ?? [])], $user);
+            logAudit('pricing', 'pricing_config_updated', 'config', 'platformPricingConfig', 'Platform subscription pricing configuration updated.', ['version' => $cfg['version'], 'configured' => $cfg['configured'], 'checkoutEnabled' => $cfg['checkoutEnabled'], 'active' => $cfg['active'], 'currency' => $cfg['currency'], 'baseSubscription' => $cfg['baseSubscription'], 'branchAddOnRate' => $cfg['branchAddOnRate'], 'taxRate' => $cfg['taxRate'], 'plans' => count($cfg['plans'] ?? []), 'branchPackages' => count($cfg['branchPackages'] ?? []), 'pricingManagers' => count($cfg['pricingManagers'] ?? [])], $user);
             jsonResponse(['success' => true, 'pricing' => $cfg, 'public' => oxyfitPublicPricingPayload($cfg), 'message' => $cfg['configured'] ? 'Pricing configuration saved.' : 'Draft saved. Configure base subscription and branch add-on rate to enable checkout.']);
         }
     }
@@ -4006,7 +4024,8 @@ function oxyfitHandleTenantSubscriptionRoutes(PDO $db, string $path, string $met
         $addons = is_array($body['addons'] ?? null) ? $body['addons'] : [];
         $discountCode = trim((string)($body['discountCode'] ?? ''));
         $cfg = oxyfitGetPricingConfig($db);
-        $quoteRes = oxyfitComputePricingQuote($cfg, $branches, $cycle, ['planId' => $planId, 'addons' => $addons, 'discountCode' => $discountCode]);
+        $packageId = trim((string)($body['packageId'] ?? ($body['package'] ?? '')));
+        $quoteRes = oxyfitComputePricingQuote($cfg, $branches, $cycle, ['planId' => $planId, 'packageId' => $packageId, 'addons' => $addons, 'discountCode' => $discountCode]);
         if (empty($quoteRes['success'])) jsonError($quoteRes['error'] ?? 'Unable to compute subscription pricing.', 400);
         $q = $quoteRes['quote'];
         // Ignore any client-supplied price/total fields by design; snapshot only server-computed values.

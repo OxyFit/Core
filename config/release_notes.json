@@ -1,16 +1,15 @@
 {
-  "version": "2.0.0",
-  "title": "OxyFit 2.0 \u2014 Guided setup, strict domain separation, public website rebuild and docs",
-  "releasedAt": "2026-12-25T20:00:00Z",
+  "version": "2.1.0",
+  "title": "OxyFit 2.1 — Historical pricing restored, branch calculator, streamlined Public site and unified Docs/Legal design",
+  "releasedAt": "2026-12-27T12:00:00Z",
   "updates": [
-    "New 10-step installation wizard with environment check, live database test, application and organisation setup, module selection, optional demo import, review and verified post-install lockdown",
-    "Platform administrators can manage clearly marked demo data (five records per category) from System -> Demo Data Management with import, restore, delete, manual runs and enable/disable hourly restoration",
-    "Central domain configuration separates the public website (www.oxyfit.org), documentation (docs.oxyfit.org) and SaaS/tenant platform (oxyfit.app plus tenant subdomains), with canonical redirects, strict host validation and no tenant redirects to the public site",
-    "Default product branding is centralised across app, wizard, public website, docs, emails and documents, with tenant custom branding overriding only when configured and valid",
-    "New Admissions and Exam Forms are gated centrally across navigation, dashboards, buttons, direct URLs and backend APIs while preserving existing data and restoring access on re-enable",
-    "Global responsive card/layout stabilisation and a shared Save action component standardise primary settings actions with validation, duplicate-submit protection, state feedback and permission checks",
-    "Documentation portal expanded to 26 sections including deployment, multi-tenancy, demo data and module access, with on-page contents, callouts, search, breadcrumbs and clean URLs",
-    "Public website rebuilt with Product, Company, Cookie Policy and public Bug Tracker pages, Book a Demo form validation/storage, OG metadata and no public pricing presentation; subscription billing inside tenant workspaces is preserved"
-    ,"Logout messages now distinguish deliberate sign-out from inactivity expiry, invalid sessions, auth failure and forced sign-out"
+    "Public subscription pricing restored from verified historical presentation: Monthly Rs 1,799, 3 months Rs 5,099, 6 months Rs 9,699 and Yearly Rs 17,990 with all product features included in every billing cycle",
+    "Backend-validated branch pricing calculator supports billing frequency, branch count, configurable branch packages, 3-branch 10% discount tier, tax breakdown and Enterprise enquiries",
+    "Authorised platform pricing managers (root, tenant administrators and configured pricing managers) can maintain subscription pricing, branch packages and pricing managers with version history and audit logging",
+    "Subscription snapshots record the pricing version and remain unchanged when pricing configuration changes later",
+    "Public website streamlined to Home, Pricing, About, Contact and Bug Tracker with header navigation limited to Contact, About and Bug Tracker and obsolete public pages removed",
+    "Public, Docs and Legal share the Plus Jakarta Sans design system, max 10px corner radius, Public-style header/footer, enlarged footer logo, Documentation link, CONZEX copyright wording and CIN",
+    "Docs and Legal headers/footers rebuilt to match Public; Legal policy links moved out of the main header into the footer legal section and duplicate ownership blocks removed",
+    "Shared ecosystem release identifier 2026.12.27 and per-project compatibility matrix documented in Docs alongside internal release metadata and changelogs"
   ]
 }

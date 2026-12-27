@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
-# Build the four OxyFit deployment archives with the same version number:
+# Build the four OxyFit deployment archives using each project's independent version:
 #   oxyfit-core-<version>.zip    Project core app (no public/legal, local config or runtime data)
 #   oxyfit-public-<version>.zip  Contents of public/ for the product website
 #   oxyfit-docs-<version>.zip    Contents of public/docs/ for standalone documentation hosting
 #   oxyfit-legal-<version>.zip   Contents of legal/ for standalone legal policy hosting
+# All four projects are grouped by the shared ecosystem release identifier in their
+# release metadata files (config/release_metadata.json, release.json).
 #
 # Usage: ./scripts/package-release.sh [output-directory]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="$(tr -d '[:space:]' < "$ROOT/version.txt")"
-if [ -z "$VERSION" ]; then
-  echo "version.txt is empty." >&2
+CORE_VERSION="$(tr -d '[:space:]' < "$ROOT/version.txt")"
+PUBLIC_VERSION="$(tr -d '[:space:]' < "$ROOT/public/VERSION" 2>/dev/null || echo "$CORE_VERSION")"
+DOCS_VERSION="$(tr -d '[:space:]' < "$ROOT/public/docs/VERSION" 2>/dev/null || echo "$CORE_VERSION")"
+LEGAL_VERSION="$(tr -d '[:space:]' < "$ROOT/legal/VERSION" 2>/dev/null || echo "$CORE_VERSION")"
+if [ -z "$CORE_VERSION" ] || [ -z "$PUBLIC_VERSION" ] || [ -z "$DOCS_VERSION" ] || [ -z "$LEGAL_VERSION" ]; then
+  echo "A project VERSION file is empty." >&2
   exit 1
 fi
+ECOSYSTEM_RELEASE="$(php -r '$m=json_decode(@file_get_contents($argv[1]), true); echo is_array($m) ? (string)($m["ecosystemRelease"] ?? "") : "";' "$ROOT/config/release_metadata.json" 2>/dev/null || true)"
 
 OUT_DIR="${1:-$ROOT}"
 mkdir -p "$OUT_DIR"
@@ -28,10 +34,10 @@ if ! command -v rsync >/dev/null 2>&1; then
   exit 1
 fi
 
-CORE_ZIP="$OUT_DIR/oxyfit-core-$VERSION.zip"
-PUBLIC_ZIP="$OUT_DIR/oxyfit-public-$VERSION.zip"
-DOCS_ZIP="$OUT_DIR/oxyfit-docs-$VERSION.zip"
-LEGAL_ZIP="$OUT_DIR/oxyfit-legal-$VERSION.zip"
+CORE_ZIP="$OUT_DIR/oxyfit-core-$CORE_VERSION.zip"
+PUBLIC_ZIP="$OUT_DIR/oxyfit-public-$PUBLIC_VERSION.zip"
+DOCS_ZIP="$OUT_DIR/oxyfit-docs-$DOCS_VERSION.zip"
+LEGAL_ZIP="$OUT_DIR/oxyfit-legal-$LEGAL_VERSION.zip"
 rm -f "$CORE_ZIP" "$PUBLIC_ZIP" "$DOCS_ZIP" "$LEGAL_ZIP"
 
 TMP="$(mktemp -d)"
@@ -96,7 +102,11 @@ find "$TMP/legal" -name '.DS_Store' -delete
 (cd "$TMP/docs" && zip -r -q "$DOCS_ZIP" .)
 (cd "$TMP/legal" && zip -r -q "$LEGAL_ZIP" .)
 
-echo "Version: $VERSION"
+echo "Ecosystem release: ${ECOSYSTEM_RELEASE:-unset}"
+echo "Core version: $CORE_VERSION"
+echo "Public version: $PUBLIC_VERSION"
+echo "Docs version: $DOCS_VERSION"
+echo "Legal version: $LEGAL_VERSION"
 echo "Created:"
 echo "  $CORE_ZIP"
 echo "  $PUBLIC_ZIP"

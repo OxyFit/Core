@@ -600,6 +600,9 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
         'homeInstitutionId' => $userRow['institutionId'] ?? 'inst_default',
         'isRootUser' => $isRoot,
         'isTenantAdmin' => isTenantAdmin($role),
+        'canManagePricing' => (function_exists('oxyfitCanManagePlatformPricing') && $db)
+            ? oxyfitCanManagePlatformPricing($userRow, oxyfitGetPricingConfig($db))
+            : ($isRoot || isTenantAdmin($role)),
         'isSystemReserved' => !empty($userRow['isSystemReserved']) || isReservedCoreUsername($userRow['username'] ?? ''),
         'mustChangePassword' => !empty($userRow['mustChangePassword']),
         'username' => $userRow['username'],

@@ -2792,24 +2792,47 @@ function oxyfitDefaultPricingConfig() {
         'currency' => 'INR',
         'currencySymbol' => '₹',
         'includedBranches' => 1,
-        'baseSubscription' => null,
+        // Approved base monthly price restored from the historical public pricing page (v1.5.10, commit 9d05cc7).
+        // Per-branch add-on rates are deliberately left unset until an authorised manager configures them;
+        // they are never guessed or fabricated.
+        'baseSubscription' => 1799.0,
         'branchAddOnRate' => null,
         'taxRate' => 0.0,
-        'taxLabel' => 'Applicable taxes',
+        'taxLabel' => 'GST',
+        'taxNote' => 'Prices exclude GST. GST is added to the invoice where applicable.',
+        'billingNote' => 'Every plan includes every feature. Longer billing cycles simply cost less per month.',
         'billingCycles' => [
-            ['key' => 'monthly', 'label' => 'Monthly', 'months' => 1, 'discountPct' => 0],
-            ['key' => 'quarterly', 'label' => 'Quarterly', 'months' => 3, 'discountPct' => 0],
-            ['key' => 'annual', 'label' => 'Annual', 'months' => 12, 'discountPct' => 0],
+            ['key' => 'monthly', 'label' => 'Monthly', 'months' => 1, 'discountPct' => 0, 'price' => 1799.0, 'badge' => '', 'summary' => 'Pay month to month. Cancel any time.', 'popular' => false],
+            ['key' => 'quarterly', 'label' => '3 months', 'months' => 3, 'discountPct' => 5.0, 'price' => 5099.0, 'badge' => 'Save 5%', 'summary' => 'Billed every 3 months.', 'popular' => false],
+            ['key' => 'half_yearly', 'label' => '6 months', 'months' => 6, 'discountPct' => 10.0, 'price' => 9699.0, 'badge' => 'Save 10%', 'summary' => 'Billed every 6 months.', 'popular' => false],
+            ['key' => 'yearly', 'label' => 'Yearly', 'months' => 12, 'discountPct' => 16.67, 'price' => 17990.0, 'badge' => '2 months free', 'summary' => 'Billed once a year — pay for 10 months, get 12.', 'popular' => true],
         ],
         'defaultCycle' => 'monthly',
         'planName' => 'OxyFit Subscription',
-        'planSummary' => 'Complete OxyFit platform with one branch included. Additional branches are paid add-ons.',
+        'planSummary' => 'Complete OxyFit platform with one branch included. Every subscription includes every product feature; additional branches are charged at the configured branch rate.',
         'plans' => [],
-        'inclusions' => [],
+        'inclusions' => [
+            'Every module and every role',
+            'Member portal with online fee payment',
+            'Multiple branches and staff accounts',
+            'Email and WhatsApp notifications',
+            'Data export to CSV and Excel',
+            'Onboarding help and email support',
+        ],
         'addons' => [],
         'addonCatalog' => [],
         'discounts' => [],
-        'notes' => '',
+        // Configurable multi-branch package rules. The 3-branch (1 included + 2 additional) 10%
+        // discount is the approved rule; other tier discounts are configurable by authorised managers.
+        'branchPackages' => [
+            ['id' => 'standard', 'label' => 'Standard (pay per additional branch)', 'minBranches' => 1, 'maxBranches' => 2, 'discountPct' => 0.0, 'enterprise' => false, 'active' => true],
+            ['id' => 'branch_3', 'label' => '3-branch package', 'minBranches' => 3, 'maxBranches' => 3, 'discountPct' => 10.0, 'enterprise' => false, 'active' => true],
+            ['id' => 'up_to_5', 'label' => 'Up to 5 branches', 'minBranches' => 4, 'maxBranches' => 5, 'discountPct' => 0.0, 'enterprise' => false, 'active' => true],
+            ['id' => 'up_to_10', 'label' => 'Up to 10 branches', 'minBranches' => 6, 'maxBranches' => 10, 'discountPct' => 0.0, 'enterprise' => false, 'active' => true],
+            ['id' => 'enterprise', 'label' => 'Enterprise (11+ branches)', 'minBranches' => 11, 'maxBranches' => 500, 'discountPct' => 0.0, 'enterprise' => true, 'active' => true],
+        ],
+        'pricingManagers' => [],
+        'notes' => 'Prices exclude GST. GST is added to the invoice where applicable. Every plan includes every feature. Additional branches are charged per branch as configured. Existing subscriptions and issued invoices are never altered by later price changes.',
         'updatedAt' => null,
         'updatedBy' => null,
     ];
@@ -2906,8 +2929,26 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
                 $errors[] = 'Billing cycle discount must be between 0 and 90 percent.';
                 $discount = 0;
             }
+            $fixedPrice = null;
+            $priceIn = $c['price'] ?? ($c['fixedPrice'] ?? null);
+            if ($priceIn !== null && $priceIn !== '' && !(is_string($priceIn) && trim($priceIn) === '')) {
+                if (!is_numeric($priceIn) || (float)$priceIn <= 0 || (float)$priceIn > 100000000) {
+                    $errors[] = 'Billing cycle fixed price must be a valid amount greater than zero (or left blank).';
+                } else {
+                    $fixedPrice = round((float)$priceIn, 2);
+                }
+            }
             $seen[$key] = true;
-            $cycles[] = ['key' => $key, 'label' => $label, 'months' => $months, 'discountPct' => round($discount, 2)];
+            $cycles[] = [
+                'key' => $key,
+                'label' => $label,
+                'months' => $months,
+                'discountPct' => round($discount, 2),
+                'price' => $fixedPrice,
+                'badge' => oxyfitSafeText($c['badge'] ?? '', 40),
+                'summary' => oxyfitSafeText($c['summary'] ?? '', 300),
+                'popular' => filter_var($c['popular'] ?? false, FILTER_VALIDATE_BOOLEAN) === true,
+            ];
         }
         if (empty($cycles)) $errors[] = 'At least one valid billing cycle is required.';
         $out['billingCycles'] = $cycles ?: $out['billingCycles'];
@@ -2932,6 +2973,8 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
     };
     $out['inclusions'] = $cleanList($in['inclusions'] ?? [], 40, 180);
     $out['addons'] = $cleanList($in['addons'] ?? [], 30, 180);
+    $out['taxNote'] = oxyfitSafeText($in['taxNote'] ?? $out['taxNote'], 500);
+    $out['billingNote'] = oxyfitSafeText($in['billingNote'] ?? $out['billingNote'], 500);
     $out['notes'] = oxyfitSafeText($in['notes'] ?? '', 1200);
     $out['checkoutEnabled'] = filter_var($in['checkoutEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN) === true;
     $out['active'] = array_key_exists('active', $in) ? filter_var($in['active'], FILTER_VALIDATE_BOOLEAN) === true : true;
@@ -3071,6 +3114,56 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
     }
     $out['discounts'] = $discounts;
 
+    // Multi-branch package/discount tiers (configurable; never hardcoded on the public frontend).
+    if (array_key_exists('branchPackages', $in) && is_array($in['branchPackages'])) {
+        $packages = [];
+        $seenPkgIds = [];
+        foreach ($in['branchPackages'] as $idx => $pkgIn) {
+            if (!is_array($pkgIn)) continue;
+            $pkgId = strtolower(preg_replace('/[^A-Za-z0-9_\-]/', '', (string)($pkgIn['id'] ?? '')) ?? '');
+            if ($pkgId === '' || isset($seenPkgIds[$pkgId])) $pkgId = 'package_' . ($idx + 1);
+            if (isset($seenPkgIds[$pkgId])) $pkgId .= '_' . ($idx + 1);
+            $pkgLabel = oxyfitSafeText($pkgIn['label'] ?? '', 120);
+            if ($pkgLabel === '') $pkgLabel = ucfirst(str_replace('_', ' ', $pkgId));
+            $minB = isset($pkgIn['minBranches']) ? (int)$pkgIn['minBranches'] : 1;
+            $maxB = isset($pkgIn['maxBranches']) ? (int)$pkgIn['maxBranches'] : 500;
+            if ($minB < 1 || $minB > 500 || $maxB < 1 || $maxB > 500 || $minB > $maxB) {
+                $errors[] = "Package '{$pkgLabel}' has an invalid branch range (1–500, min ≤ max).";
+                continue;
+            }
+            $pkgDisc = is_numeric($pkgIn['discountPct'] ?? 0) ? (float)$pkgIn['discountPct'] : 0;
+            if ($pkgDisc < 0 || $pkgDisc > 90) {
+                $errors[] = "Package '{$pkgLabel}' discount must be between 0 and 90 percent.";
+                $pkgDisc = 0;
+            }
+            $seenPkgIds[$pkgId] = true;
+            $packages[] = [
+                'id' => $pkgId,
+                'label' => $pkgLabel,
+                'minBranches' => $minB,
+                'maxBranches' => $maxB,
+                'discountPct' => round($pkgDisc, 2),
+                'enterprise' => filter_var($pkgIn['enterprise'] ?? false, FILTER_VALIDATE_BOOLEAN) === true,
+                'active' => array_key_exists('active', $pkgIn) ? filter_var($pkgIn['active'], FILTER_VALIDATE_BOOLEAN) === true : true,
+            ];
+            if (count($packages) >= 30) break;
+        }
+        $out['branchPackages'] = $packages;
+    }
+    // Usernames explicitly authorised to manage platform pricing in addition to ROOT/Administrator roles.
+    $managers = [];
+    $managersIn = $in['pricingManagers'] ?? $out['pricingManagers'] ?? [];
+    if (is_string($managersIn)) $managersIn = preg_split('/[\r\n,]+/', $managersIn);
+    if (is_array($managersIn)) {
+        foreach ($managersIn as $mgr) {
+            $mgr = strtolower(trim((string)$mgr));
+            if ($mgr === '' || !preg_match('/^[a-z0-9._\-]{2,60}$/', $mgr)) continue;
+            $managers[] = $mgr;
+            if (count($managers) >= 50) break;
+        }
+    }
+    $out['pricingManagers'] = array_values(array_unique($managers));
+
     $out['configured'] = $base !== null && $base > 0 && $addon !== null && $addon > 0;
     if (!$out['configured']) {
         $out['checkoutEnabled'] = false;
@@ -3080,20 +3173,24 @@ function oxyfitNormalizePricingConfig(array $in, array &$errors = []) {
 }
 function oxyfitPublicPricingPayload(array $cfg) {
     $today = gmdate('Y-m-d');
+    $baseConfigured = is_numeric($cfg['baseSubscription'] ?? null) && (float)$cfg['baseSubscription'] > 0;
+    $branchRateConfigured = is_numeric($cfg['branchAddOnRate'] ?? null) && (float)$cfg['branchAddOnRate'] > 0;
     $plans = [];
     foreach (($cfg['plans'] ?? []) as $pl) {
         if (!is_array($pl) || empty($pl['active'])) continue;
         $eff = trim((string)($pl['effectiveFrom'] ?? ''));
         if ($eff !== '' && $eff > $today) continue;
+        $plBase = is_numeric($pl['basePrice'] ?? null) && (float)$pl['basePrice'] > 0;
+        $plAddon = is_numeric($pl['additionalBranchPrice'] ?? null) && (float)$pl['additionalBranchPrice'] > 0;
         $plans[] = [
             'id' => $pl['id'] ?? '', 'name' => $pl['name'] ?? '', 'summary' => $pl['summary'] ?? '',
-            'basePrice' => $pl['basePrice'] ?? null,
+            'basePrice' => $plBase ? round((float)$pl['basePrice'], 2) : null,
             'includedBranches' => (int)($pl['includedBranches'] ?? 1),
-            'additionalBranchPrice' => $pl['additionalBranchPrice'] ?? null,
+            'additionalBranchPrice' => $plAddon ? round((float)$pl['additionalBranchPrice'], 2) : null,
             'trialDays' => (int)($pl['trialDays'] ?? 0),
             'effectiveFrom' => $pl['effectiveFrom'] ?? null,
-            'configured' => is_numeric($pl['basePrice'] ?? null) && (float)$pl['basePrice'] > 0
-                && is_numeric($pl['additionalBranchPrice'] ?? null) && (float)$pl['additionalBranchPrice'] > 0,
+            'baseConfigured' => $plBase,
+            'configured' => $plBase && $plAddon,
         ];
     }
     $addonCatalog = [];
@@ -3101,12 +3198,44 @@ function oxyfitPublicPricingPayload(array $cfg) {
         if (!is_array($ad) || empty($ad['active'])) continue;
         $addonCatalog[] = ['id' => $ad['id'] ?? '', 'label' => $ad['label'] ?? '', 'price' => $ad['price'] ?? null, 'unit' => $ad['unit'] ?? 'monthly'];
     }
+    $cycles = [];
+    foreach (($cfg['billingCycles'] ?? []) as $cy) {
+        if (!is_array($cy)) continue;
+        $fixed = (isset($cy['price']) && is_numeric($cy['price']) && (float)$cy['price'] > 0) ? round((float)$cy['price'], 2) : null;
+        $months = max(1, (int)($cy['months'] ?? 1));
+        $cycles[] = [
+            'key' => (string)($cy['key'] ?? ''),
+            'label' => (string)($cy['label'] ?? ''),
+            'months' => $months,
+            'discountPct' => (float)($cy['discountPct'] ?? 0),
+            'price' => $fixed,
+            'badge' => (string)($cy['badge'] ?? ''),
+            'summary' => (string)($cy['summary'] ?? ''),
+            'popular' => !empty($cy['popular']),
+            'perMonth' => $fixed !== null ? round($fixed / $months, 2) : null,
+        ];
+    }
+    $packages = [];
+    foreach (($cfg['branchPackages'] ?? []) as $pkg) {
+        if (!is_array($pkg) || empty($pkg['active'])) continue;
+        $packages[] = [
+            'id' => (string)($pkg['id'] ?? ''),
+            'label' => (string)($pkg['label'] ?? ''),
+            'minBranches' => (int)($pkg['minBranches'] ?? 1),
+            'maxBranches' => (int)($pkg['maxBranches'] ?? 500),
+            'discountPct' => (float)($pkg['discountPct'] ?? 0),
+            'enterprise' => !empty($pkg['enterprise']),
+        ];
+    }
     $effectiveFrom = $cfg['effectiveFrom'] ?? null;
     $activeNow = !array_key_exists('active', $cfg) || $cfg['active'] !== false;
     if ($effectiveFrom && $effectiveFrom > $today) $activeNow = false;
+    $configured = $baseConfigured && $branchRateConfigured;
     return [
-        'configured' => (bool)$cfg['configured'],
-        'checkoutEnabled' => (bool)$cfg['checkoutEnabled'],
+        'configured' => $configured,
+        'baseConfigured' => $baseConfigured,
+        'branchRateConfigured' => $branchRateConfigured,
+        'checkoutEnabled' => $configured && (bool)$cfg['checkoutEnabled'],
         'active' => $activeNow,
         'effectiveFrom' => $effectiveFrom,
         'trialDays' => (int)($cfg['trialDays'] ?? 0),
@@ -3114,11 +3243,13 @@ function oxyfitPublicPricingPayload(array $cfg) {
         'currency' => $cfg['currency'],
         'currencySymbol' => $cfg['currencySymbol'],
         'includedBranches' => 1,
-        'baseSubscription' => $cfg['configured'] ? $cfg['baseSubscription'] : null,
-        'branchAddOnRate' => $cfg['configured'] ? $cfg['branchAddOnRate'] : null,
+        'baseSubscription' => $baseConfigured ? round((float)$cfg['baseSubscription'], 2) : null,
+        'branchAddOnRate' => $branchRateConfigured ? round((float)$cfg['branchAddOnRate'], 2) : null,
         'taxRate' => $cfg['taxRate'],
         'taxLabel' => $cfg['taxLabel'],
-        'billingCycles' => $cfg['billingCycles'],
+        'taxNote' => (string)($cfg['taxNote'] ?? ''),
+        'billingNote' => (string)($cfg['billingNote'] ?? ''),
+        'billingCycles' => $cycles,
         'defaultCycle' => $cfg['defaultCycle'],
         'planName' => $cfg['planName'],
         'planSummary' => $cfg['planSummary'],
@@ -3126,17 +3257,17 @@ function oxyfitPublicPricingPayload(array $cfg) {
         'inclusions' => $cfg['inclusions'],
         'addons' => $cfg['addons'],
         'addonCatalog' => $addonCatalog,
+        'branchPackages' => $packages,
         'notes' => $cfg['notes'],
-        'formula' => 'Total = Base Subscription + (Additional Branches × Branch Add-on Rate) + Applicable Taxes',
+        'formula' => 'Subtotal = Base subscription for the billing period + eligible additional-branch charges (after billing-cycle and package discounts) + optional add-ons. Tax is added to the subtotal where applicable.',
     ];
 }
+
 /**
  * Server-side authoritative quote computation. Never accepts client-supplied prices or totals.
+ * All branch package rules and cycle fixed prices come from the saved central configuration.
  */
 function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array $options = []) {
-    if (empty($cfg['configured'])) {
-        return ['success' => false, 'error' => 'Pricing has not been configured yet. Please contact us for a quote.'];
-    }
     $today = gmdate('Y-m-d');
     if (array_key_exists('active', $cfg) && $cfg['active'] === false) {
         return ['success' => false, 'error' => 'Subscription pricing is currently inactive. Please contact us for a quote.'];
@@ -3168,11 +3299,11 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
             if (($c['key'] ?? '') === $def) { $cycle = $c; break; }
         }
     }
-    if (!$cycle) $cycle = ['key' => 'monthly', 'label' => 'Monthly', 'months' => 1, 'discountPct' => 0];
+    if (!$cycle) $cycle = ['key' => 'monthly', 'label' => 'Monthly', 'months' => 1, 'discountPct' => 0, 'price' => null];
 
     // Resolve the selected plan (server-side catalogue only; client-supplied prices are ignored).
-    $base = round((float)$cfg['baseSubscription'], 2);
-    $rate = round((float)$cfg['branchAddOnRate'], 2);
+    $base = is_numeric($cfg['baseSubscription'] ?? null) ? round((float)$cfg['baseSubscription'], 2) : null;
+    $rate = is_numeric($cfg['branchAddOnRate'] ?? null) ? round((float)$cfg['branchAddOnRate'], 2) : null;
     $included = 1;
     $planId = trim((string)($options['planId'] ?? ''));
     $planName = (string)($cfg['planName'] ?? 'OxyFit Subscription');
@@ -3196,22 +3327,65 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
         if (empty($selectedPlan['active'])) return ['success' => false, 'error' => 'The selected subscription plan is inactive.'];
         $pEff = trim((string)($selectedPlan['effectiveFrom'] ?? ''));
         if ($pEff !== '' && $pEff > $today) return ['success' => false, 'error' => 'The selected subscription plan is not effective yet.'];
-        if (!is_numeric($selectedPlan['basePrice'] ?? null) || (float)$selectedPlan['basePrice'] <= 0
-            || !is_numeric($selectedPlan['additionalBranchPrice'] ?? null) || (float)$selectedPlan['additionalBranchPrice'] <= 0) {
+        if (!is_numeric($selectedPlan['basePrice'] ?? null) || (float)$selectedPlan['basePrice'] <= 0) {
             return ['success' => false, 'error' => 'The selected subscription plan is not fully configured.'];
         }
         $base = round((float)$selectedPlan['basePrice'], 2);
-        $rate = round((float)$selectedPlan['additionalBranchPrice'], 2);
+        $rate = is_numeric($selectedPlan['additionalBranchPrice'] ?? null) && (float)$selectedPlan['additionalBranchPrice'] > 0
+            ? round((float)$selectedPlan['additionalBranchPrice'], 2) : null;
         $included = max(1, (int)($selectedPlan['includedBranches'] ?? 1));
         $planName = (string)($selectedPlan['name'] ?? $planName);
         $trialDays = (int)($selectedPlan['trialDays'] ?? $trialDays);
         $planId = (string)($selectedPlan['id'] ?? 'default');
     }
+    if ($base === null || $base <= 0) {
+        return ['success' => false, 'error' => 'Pricing has not been configured yet. Please contact us for a quote.'];
+    }
     $additional = max(0, $branches - $included);
+    if ($additional > 0 && ($rate === null || $rate <= 0)) {
+        return ['success' => false, 'error' => 'Additional branch pricing has not been configured yet. Please contact us for a branch quote.'];
+    }
     $months = max(1, (int)($cycle['months'] ?? 1));
-    $discountPct = (float)($cycle['discountPct'] ?? 0);
-    $branchAddOns = round($additional * $rate, 2);
-    $periodBase = round($base + $branchAddOns, 2);
+    $discountPct = max(0, min(90, (float)($cycle['discountPct'] ?? 0)));
+    $fixedPrice = isset($cycle['price']) && is_numeric($cycle['price']) && (float)$cycle['price'] > 0 ? round((float)$cycle['price'], 2) : null;
+
+    // Base subscription for the selected billing period. Fixed cycle prices (e.g. ₹5,099 for 3 months)
+    // take precedence over percentage arithmetic; otherwise the cycle discount is applied to monthly base.
+    $baseListPrice = round($base * $months, 2);
+    $baseCharge = $fixedPrice !== null ? $fixedPrice : round($baseListPrice * (1 - ($discountPct / 100)), 2);
+    $baseCycleSavings = max(0, round($baseListPrice - $baseCharge, 2));
+
+    // Additional branch charges for the billing period before discounts.
+    $branchGross = round($additional * ($rate ?? 0) * $months, 2);
+    $branchCycleDiscount = round($branchGross * ($discountPct / 100), 2);
+    $branchAfterCycle = max(0, round($branchGross - $branchCycleDiscount, 2));
+
+    // Resolve the applicable multi-branch package (configuration-driven, never frontend-hardcoded).
+    $packages = [];
+    foreach (($cfg['branchPackages'] ?? []) as $pkg) {
+        if (is_array($pkg) && !empty($pkg['active'])) $packages[] = $pkg;
+    }
+    $packageId = trim((string)($options['packageId'] ?? ($options['package'] ?? '')));
+    $selectedPackage = null;
+    if ($packageId !== '') {
+        foreach ($packages as $pkg) {
+            if ((string)($pkg['id'] ?? '') === $packageId) { $selectedPackage = $pkg; break; }
+        }
+        if (!$selectedPackage) return ['success' => false, 'error' => 'The selected branch package is not available.'];
+        $pkgMin = (int)($selectedPackage['minBranches'] ?? 1);
+        $pkgMax = (int)($selectedPackage['maxBranches'] ?? 500);
+        if ($branches < $pkgMin || $branches > $pkgMax) {
+            return ['success' => false, 'error' => sprintf('The selected package %s covers %d–%d branches, but %d branches were entered.', (string)($selectedPackage['label'] ?? $packageId), $pkgMin, $pkgMax, $branches)];
+        }
+    } else {
+        foreach ($packages as $pkg) {
+            if ($branches >= (int)($pkg['minBranches'] ?? 1) && $branches <= (int)($pkg['maxBranches'] ?? 500)) { $selectedPackage = $pkg; break; }
+        }
+    }
+    $packageDiscountPct = $selectedPackage ? max(0, min(90, (float)($selectedPackage['discountPct'] ?? 0))) : 0.0;
+    $packageDiscountAmount = round($branchAfterCycle * ($packageDiscountPct / 100), 2);
+    $branchAfterPackage = max(0, round($branchAfterCycle - $packageDiscountAmount, 2));
+    $enterpriseEnquiry = $selectedPackage ? !empty($selectedPackage['enterprise']) : ($branches > 10);
 
     // Optional priced add-ons selected by id and quantity.
     $addonLines = [];
@@ -3237,9 +3411,7 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
         if (count($addonLines) >= 30) break;
     }
 
-    $multiplied = round(($periodBase + $addonTotal) * $months, 2);
-    $cycleDiscountAmount = round($multiplied * ($discountPct / 100), 2);
-    $afterCycleDiscount = round($multiplied - $cycleDiscountAmount, 2);
+    $prePromoSubtotal = max(0, round($baseCharge + $branchAfterPackage + $addonTotal, 2));
 
     // Optional promotion/discount code (validated against central config).
     $promoCode = strtoupper(trim((string)($options['discountCode'] ?? '')));
@@ -3252,15 +3424,17 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
         }
         if (!$promo) return ['success' => false, 'error' => 'The discount code is invalid or inactive.'];
         if (!empty($promo['expiresAt']) && (string)$promo['expiresAt'] < $today) return ['success' => false, 'error' => 'The discount code has expired.'];
-        if (($promo['type'] ?? 'percent') === 'fixed') $promoDiscountAmount = min($afterCycleDiscount, round((float)$promo['value'], 2));
-        else $promoDiscountAmount = round($afterCycleDiscount * ((float)$promo['value'] / 100), 2);
+        if (($promo['type'] ?? 'percent') === 'fixed') $promoDiscountAmount = min($prePromoSubtotal, round((float)$promo['value'], 2));
+        else $promoDiscountAmount = round($prePromoSubtotal * ((float)$promo['value'] / 100), 2);
         $promoApplied = ['code' => $promo['code'], 'label' => $promo['label'] ?? $promo['code'], 'type' => $promo['type'] ?? 'percent', 'value' => (float)$promo['value']];
     }
-    $discountAmount = round($cycleDiscountAmount + $promoDiscountAmount, 2);
-    $subtotal = max(0, round($afterCycleDiscount - $promoDiscountAmount, 2));
+    $cycleDiscountAmount = round($baseCycleSavings + $branchCycleDiscount, 2);
+    $discountAmount = round($cycleDiscountAmount + $packageDiscountAmount + $promoDiscountAmount, 2);
+    $subtotal = max(0, round($prePromoSubtotal - $promoDiscountAmount, 2));
     $taxRate = (float)($cfg['taxRate'] ?? 0);
     $taxAmount = round($subtotal * ($taxRate / 100), 2);
     $total = round($subtotal + $taxAmount, 2);
+    $formula = 'Total = Base for billing period + additional branch charges after cycle/package discounts + optional add-ons − promo code + applicable taxes';
     return [
         'success' => true,
         'quote' => [
@@ -3271,9 +3445,23 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
             'planName' => $planName,
             'includedBranches' => $included,
             'additionalBranches' => $additional,
-            'baseSubscription' => $base,
-            'branchAddOnRate' => $rate,
-            'branchAddOns' => $branchAddOns,
+            'baseSubscription' => $baseCharge,
+            'baseSubscriptionMonthly' => $base,
+            'baseListPrice' => $baseListPrice,
+            'baseCycleSavings' => $baseCycleSavings,
+            'fixedCyclePrice' => $fixedPrice,
+            'branchAddOnRate' => $rate ?? 0.0,
+            'branchAddOns' => $branchGross,
+            'branchCycleDiscountAmount' => $branchCycleDiscount,
+            'branchAddOnsAfterCycle' => $branchAfterCycle,
+            'packageId' => $selectedPackage['id'] ?? null,
+            'packageLabel' => $selectedPackage['label'] ?? null,
+            'packageMinBranches' => isset($selectedPackage['minBranches']) ? (int)$selectedPackage['minBranches'] : null,
+            'packageMaxBranches' => isset($selectedPackage['maxBranches']) ? (int)$selectedPackage['maxBranches'] : null,
+            'packageDiscountPct' => $packageDiscountPct,
+            'packageDiscountAmount' => $packageDiscountAmount,
+            'packageEnterprise' => $enterpriseEnquiry,
+            'enterpriseEnquiry' => $enterpriseEnquiry,
             'addonLines' => $addonLines,
             'addonTotal' => $addonTotal,
             'trialDays' => $trialDays,
@@ -3290,10 +3478,24 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
             'taxLabel' => $cfg['taxLabel'],
             'taxAmount' => $taxAmount,
             'total' => $total,
-            'formula' => 'Total = Base Subscription + (Additional Branches × Branch Add-on Rate) + Applicable Taxes',
+            'formula' => $formula,
             'calculateAt' => date('c'),
         ],
     ];
+}
+
+/**
+ * Returns true for ROOT, tenant Administrator and explicitly authorised pricing-manager usernames.
+ */
+function oxyfitCanManagePlatformPricing(array $user, ?array $cfg = null): bool {
+    if (isRootUser($user)) return true;
+    $role = normalizeRoleKey($user['role'] ?? '');
+    if ($role === 'admin') return true;
+    $cfg = $cfg ?? oxyfitGetPricingConfig();
+    $username = strtolower(trim((string)($user['username'] ?? '')));
+    if ($username === '') return false;
+    $managers = array_map(static fn($m) => strtolower(trim((string)$m)), (array)($cfg['pricingManagers'] ?? []));
+    return in_array($username, $managers, true);
 }
 
 function oxyfitSavePricingConfig(PDO $db, array $cfg, ?array $actor = null) {

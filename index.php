@@ -520,7 +520,7 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">sell</span>
               <span class="truncate">Plans &amp; Fees</span>
             </a>
-            <a href="#" data-tab="admin-settings" data-admin-sec="pricing" id="nav-admin-pricing-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+            <a href="#" data-tab="admin-settings" data-admin-sec="pricing" id="nav-admin-pricing-link" data-pricing-nav="1" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">request_quote</span>
               <span class="truncate">Platform Pricing</span>
             </a>
@@ -4103,7 +4103,7 @@ if ($isDemoHost) {
           </div>
 
           <!-- Area 8: ROOT DANGER ZONE (3-STEP DEEP CLEAN WIPE WIZARD) -->
-          <div id="admin-sec-pricing" class="admin-tab-area root-only-nav hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
+          <div id="admin-sec-pricing" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
             <div class="border-b border-slate-100 pb-3">
               <h3 class="text-base font-semibold text-slate-900">Platform Subscription Pricing</h3>
               <p class="text-xs text-slate-500">Controls the public pricing shown on www.oxyfit.org. One branch is always included in the base subscription; additional branches are paid add-ons. Checkout remains disabled until rates are configured and enabled. Existing tenant billing is unaffected.</p>
@@ -4114,24 +4114,28 @@ if ($isDemoHost) {
                 <div><label class="block font-bold text-slate-700 mb-1">Plan name</label><input id="pp-plan-name" type="text" class="w-full" /></div>
                 <div><label class="block font-bold text-slate-700 mb-1">Currency (ISO)</label><input id="pp-currency" type="text" maxlength="3" class="w-full uppercase font-mono" placeholder="INR" /></div>
                 <div><label class="block font-bold text-slate-700 mb-1">Currency symbol</label><input id="pp-currency-symbol" type="text" maxlength="6" class="w-full" placeholder="₹" /></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Base subscription (per cycle) *</label><input id="pp-base" type="number" step="0.01" min="0" class="w-full" placeholder="Not configured" /></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Branch add-on rate (per additional branch) *</label><input id="pp-addon" type="number" step="0.01" min="0" class="w-full" placeholder="Not configured" /></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Base subscription (monthly) *</label><input id="pp-base" type="number" step="0.01" min="0" class="w-full" placeholder="Not configured" /></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Branch add-on rate (per additional branch / month) *</label><input id="pp-addon" type="number" step="0.01" min="0" class="w-full" placeholder="Not configured" /></div>
                 <div><label class="block font-bold text-slate-700 mb-1">Tax rate (%)</label><input id="pp-tax-rate" type="number" step="0.0001" min="0" max="100" class="w-full" value="0" /></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Tax label</label><input id="pp-tax-label" type="text" class="w-full" placeholder="Applicable taxes" /></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Tax label</label><input id="pp-tax-label" type="text" class="w-full" placeholder="GST" /></div>
                 <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Plan summary</label><input id="pp-summary" type="text" class="w-full" /></div>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2"><div class="font-bold text-slate-700">Monthly cycle</div><input id="pp-cycle-monthly-label" type="text" value="Monthly" class="w-full" placeholder="Label" /><input id="pp-cycle-monthly-months" type="number" min="1" max="36" value="1" class="w-full" placeholder="Months" /><input id="pp-cycle-monthly-discount" type="number" min="0" max="90" step="0.01" value="0" class="w-full" placeholder="Discount %" /></div>
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2"><div class="font-bold text-slate-700">Quarterly cycle</div><input id="pp-cycle-quarterly-label" type="text" value="Quarterly" class="w-full" /><input id="pp-cycle-quarterly-months" type="number" min="1" max="36" value="3" class="w-full" /><input id="pp-cycle-quarterly-discount" type="number" min="0" max="90" step="0.01" value="0" class="w-full" /></div>
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2"><div class="font-bold text-slate-700">Annual cycle</div><input id="pp-cycle-annual-label" type="text" value="Annual" class="w-full" /><input id="pp-cycle-annual-months" type="number" min="1" max="36" value="12" class="w-full" /><input id="pp-cycle-annual-discount" type="number" min="0" max="90" step="0.01" value="0" class="w-full" /></div>
-              </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div><label class="block font-bold text-slate-700 mb-1">Default billing cycle</label><select id="pp-default-cycle" class="w-full"><option value="monthly">monthly</option><option value="quarterly">quarterly</option><option value="annual">annual</option></select></div>
-                <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Inclusions (one per line)</label><textarea id="pp-inclusions" rows="3" class="w-full" placeholder="One inclusion per line"></textarea></div>
+                <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Tax note</label><input id="pp-tax-note" type="text" class="w-full" placeholder="Prices exclude GST. GST is added to the invoice where applicable." /></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Default billing cycle</label><select id="pp-default-cycle" class="w-full"><option value="monthly">monthly</option><option value="quarterly">quarterly</option><option value="half_yearly">half_yearly</option><option value="yearly">yearly</option><option value="annual">annual</option></select></div>
+              </div>
+              <div><label class="block font-bold text-slate-700 mb-1">Billing note</label><input id="pp-billing-note" type="text" class="w-full" /></div>
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-800">Billing cycles</div><div class="text-[11px] text-slate-500">Fixed cycle price overrides percentage arithmetic when set. Leave price blank to calculate from the monthly base and discount percentage.</div></div></div>
+                <div id="pp-cycles-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div><label class="block font-bold text-slate-700 mb-1">Inclusions (one per line)</label><textarea id="pp-inclusions" rows="3" class="w-full" placeholder="One inclusion per line"></textarea></div>
                 <div><label class="block font-bold text-slate-700 mb-1">Add-ons (one per line)</label><textarea id="pp-addons" rows="3" class="w-full" placeholder="One add-on per line"></textarea></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Public notes</label><textarea id="pp-notes" rows="3" class="w-full"></textarea></div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div><label class="block font-bold text-slate-700 mb-1">Public notes</label><textarea id="pp-notes" rows="2" class="w-full"></textarea></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Authorised pricing managers (usernames, one per line or comma separated)</label><textarea id="pp-pricing-managers" rows="2" class="w-full" placeholder="Administrator and platform operator accounts always have access"></textarea></div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div><label class="block font-bold text-slate-700 mb-1">Configuration effective from</label><input id="pp-effective-from" type="date" class="w-full" /></div>
@@ -4139,7 +4143,11 @@ if ($isDemoHost) {
                 <label class="flex items-center gap-2 font-bold text-slate-700 pt-5"><input type="checkbox" id="pp-active" class="accent-red-600" checked /> Pricing configuration active</label>
               </div>
               <div class="rounded-xl border border-slate-200 p-4 space-y-3">
-                <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-800">Plan catalogue</div><div class="text-[11px] text-slate-500">Each plan defines its own base price, included branches, additional branch price, trial and effective date. Only active, effective plans appear publicly.</div></div><button type="button" onclick="addPricingPlanRow()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Add plan</button></div>
+                <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-800">Multi-branch packages &amp; discounts</div><div class="text-[11px] text-slate-500">Tiers are evaluated by total branch count (including the 1 included branch). Discounts apply to eligible additional-branch charges. Enterprise tiers route to an enquiry instead of instant pricing.</div></div><button type="button" onclick="addPricingPackageRow()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Add package</button></div>
+                <div id="pp-packages-list" class="space-y-2"></div>
+              </div>
+              <div class="rounded-xl border border-slate-200 p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2 flex-wrap"><div><div class="font-bold text-slate-800">Plan catalogue</div><div class="text-[11px] text-slate-500">Optional advanced multi-plan catalogue. Each plan defines its own base price, included branches, additional branch price, trial and effective date. Only active, effective plans appear publicly.</div></div><button type="button" onclick="addPricingPlanRow()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Add plan</button></div>
                 <div id="pp-plans-list" class="space-y-3"></div>
               </div>
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -4153,6 +4161,7 @@ if ($isDemoHost) {
                 </div>
               </div>
               <label class="flex items-center gap-2 font-bold text-slate-700"><input type="checkbox" id="pp-checkout-enabled" class="accent-red-600" /> Enable checkout enquiry on the public pricing page (requires configured base and add-on rates)</label>
+              <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">Saving a new version never alters existing subscriptions or issued invoices: each subscription stores an immutable price snapshot.</div>
               <div class="flex justify-end gap-2"><button type="submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl">Save Pricing Configuration</button></div>
             </form>
             <div class="rounded-xl border border-slate-200 overflow-hidden">
