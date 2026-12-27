@@ -22,16 +22,19 @@ Database connection settings are managed in `config/database.php` and support en
 Additional optional environment variables are documented in `.env.example` (`OXYFIT_ENV`,
 `OXYFIT_DEBUG`, `OXYFIT_APP_KEY`, `OXYFIT_CRON_SECRET`, `OXYFIT_SITE_URL`, `APP_URL`,
 `OXYFIT_ALLOWED_HOSTS`, `OXYFIT_ALLOWED_ORIGINS`, `OXYFIT_TRUSTED_PROXIES`,
-`OXYFIT_PRODUCT_SITE_ORIGINS`, `OXYFIT_PUBLIC_SITE_URL`, `OXYFIT_DOCS_URL`, `OXYFIT_SAAS_URL`,
-`OXYFIT_LOGIN_URL`, `OXYFIT_API_URL`, `OXYFIT_DEMO_URL`, `OXYFIT_MOBILE_CONFIG_URL`,
-`OXYFIT_APEX_REDIRECT_TO_PUBLIC`, `OXYFIT_PUBLIC_EMAIL`, `OXYFIT_PUBLIC_PHONE`,
-`OXYFIT_DOCS_BASE_PATH`, `OXYFIT_DOCS_CANONICAL_BASE`, `OXYFIT_ROOT_PASSWORD`,
-`OXYFIT_ADMIN_PASSWORD`, `OXYFIT_DEMO_LOGIN_HINT`, `OXYFIT_DEMO_ADMIN_PASSWORD`,
-`OXYFIT_DEMO_MANAGER_PASSWORD`, `OXYFIT_DEMO_TRAINER_PASSWORD`,
-`OXYFIT_DEMO_MEMBER_PASSWORD`, `WA_BRIDGE_URL`, `WA_BRIDGE_TOKEN`). All canonical defaults are
+`OXYFIT_PRODUCT_SITE_ORIGINS`, `OXYFIT_PUBLIC_SITE_URL`, `OXYFIT_DOCS_URL`, `OXYFIT_LEGAL_URL`,
+`OXYFIT_SAAS_URL`, `OXYFIT_LOGIN_URL`, `OXYFIT_API_URL`, `OXYFIT_DEMO_URL`,
+`OXYFIT_MOBILE_CONFIG_URL`, `OXYFIT_APEX_REDIRECT_TO_PUBLIC`, `OXYFIT_PUBLIC_EMAIL`,
+`OXYFIT_PUBLIC_PHONE`, `OXYFIT_DOCS_BASE_PATH`, `OXYFIT_DOCS_CANONICAL_BASE`,
+`OXYFIT_LEGAL_BASE_PATH`, `OXYFIT_ROOT_PASSWORD`, `OXYFIT_ADMIN_PASSWORD`,
+`OXYFIT_DEMO_LOGIN_HINT`, `OXYFIT_DEMO_ADMIN_PASSWORD`, `OXYFIT_DEMO_MANAGER_PASSWORD`,
+`OXYFIT_DEMO_BRANCH_MANAGER_PASSWORD`, `OXYFIT_DEMO_TRAINER_PASSWORD`,
+`OXYFIT_DEMO_FRONTDESK_PASSWORD`, `OXYFIT_DEMO_MEMBER_PASSWORD`, `OXYFIT_ANDROID_APP_URL`,
+`OXYFIT_IOS_APP_URL`, `WA_BRIDGE_URL`, `WA_BRIDGE_TOKEN`). All canonical defaults are
 single-sourced in `public/_domains.php` (public `https://www.oxyfit.org`, docs
-`https://docs.oxyfit.org`, SaaS `https://oxyfit.app`, tenant pattern
-`https://{tenant}.oxyfit.app`, demo `https://demo.oxyfit.app`, API `https://oxyfit.app/api`).
+`https://docs.oxyfit.org`, legal `https://legal.oxyfit.org`, SaaS `https://oxyfit.app`,
+tenant pattern `https://{tenant}.oxyfit.app`, demo `https://demo.oxyfit.app`, API
+`https://oxyfit.app/api`).
 
 ### Initial Setup & Schema Migration
 1. For MySQL production environments, set `DB_DRIVER=mysql` and credentials in your environment or `config/database.php`.
@@ -89,7 +92,7 @@ Only two integration options are supported:
 - Cron (`api/cron.php`) handles outbound queues without requiring Redis, Supervisor, or Docker.
 
 ## 6. Backups & Verification
-- **Database Backups**: Super Administrators can export database backups from **System & Admin → Settings / Database Health** (ROOT only; secret/password/token columns and secret `config` keys are redacted as `[REDACTED]`). All backup/restore/retention actions require ROOT, tenant admin or `audit_logs:manage`.
+- **Database Backups**: Authorised platform or organisation administrators can export database backups from **System & Admin → Settings / Database Health** (platform operator or `audit_logs:manage`; secret/password/token columns and secret `config` keys are redacted as `[REDACTED]`).
 - **Full DR snapshot**: For complete disaster recovery use `mysqldump --single-transaction` (MySQL/MariaDB) or a consistent copy of the SQLite file (stop writes or use `.backup`). The built-in export covers core operational tables and intentionally omits some newer tables (`custom_roles`, `payment_orders`, `partial_payment_requests`, enquiry/CRM and queue/rate-limit tables).
 - **Automated Test Suites**: Run the HTTP integration and regression suites (each uses an isolated temporary SQLite database and leaves workspace data untouched):
 ```bash
@@ -105,22 +108,23 @@ node --check app.js && node --check public/assets/site.js
 ```
 
 ## 7. Security Hardening Summary (this release)
-- **RBAC ceiling**: non-ROOT callers cannot edit their own permissions, cannot modify `admin`/`global_manager` targets, and cannot grant permissions they do not themselves hold. Role matrix saves are clamped; only ROOT/admin manages global managers, only management creates branch managers, and the `admin` role is reserved. Custom roles support create/copy/clear/archive.
+- **RBAC ceiling**: non-platform callers cannot edit their own permissions, cannot modify `admin`/`global_manager` targets, and cannot grant permissions they do not themselves hold. Role matrix saves are clamped; only platform operator/Administrator manages global managers, only management creates branch managers, and the `admin` role is reserved. The six canonical roles are Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member; custom roles are retired and legacy aliases normalise to canonical roles.
 - **Tenant & branch isolation**: API routes enforce institution/branch ownership; `/api/db` returns redacted/role-projected payloads (no staff email/phone/salary/permissions without `users:view`, no bank/UPI/tax/payment secrets or hidden branches for unprivileged roles, masked secrets, stripped `local_dev_*` keys).
-- **Installer**: `/setup` privileged actions require an installed ROOT/SUPER_ADMIN session; `fix_perms` is POST-only with setup-session CSRF; DB password whitespace is preserved; bootstrap credential write failures fail loudly; dynamic installer output is escaped.
-- **OIDC / Google sign-in**: fail-closed ID token validation (RS256 only, HTTPS JWKS only, issuer/audience/expiry/nonce/`email_verified` required). Accounts bind by `(oauthIssuer, oauthSubject)`; verified-email linking applies only to non-ROOT accounts; ROOT can never be linked or signed in via OIDC; new OIDC users are provisioned as pending members.
+- **Installer**: `/setup` privileged actions require an installed platform-operator session; `fix_perms` is POST-only with setup-session CSRF; DB password whitespace is preserved; bootstrap credential write failures fail loudly; dynamic installer output is escaped.
+- **OIDC / Google sign-in**: fail-closed ID token validation (RS256 only, HTTPS JWKS only, issuer/audience/expiry/nonce/`email_verified` required). Accounts bind by `(oauthIssuer, oauthSubject)`; verified-email linking applies only to non-platform-operator accounts; the platform operator account can never be linked or signed in via OIDC; new OIDC users are provisioned as pending members.
 - **Member & payments**: member routes are member-role only; payer identity comes solely from explicit `users.linkedStudentId` within the same institution (unlinked accounts get 403 on payment initiation). Gateway completion verifies provider order ID, authoritative amount/currency and idempotency; redirect signatures or API failures never mark an order paid. Partial-payment approvals expire.
 - **Communications & uploads**: HTML email bodies are sanitized and previewed in a sandboxed iframe; WhatsApp secrets are masked; uploaded documents are normalized/validated (extension/MIME/size) with safe client-side previews.
-- **Request security**: CSRF double-submit cookie + header requires exact scheme/host/effective-port origin matching; CORS allowlist honors `OXYFIT_ALLOWED_ORIGINS`; captcha is rate-limited and pruned; login/password-reset ambiguities return generic responses; CSP and security headers are set on app and public site.
+- **Request security**: CSRF double-submit cookie + header requires exact scheme/host/effective-port origin matching; CORS allowlist honors `OXYFIT_ALLOWED_ORIGINS`; invisible form tokens are signed, expiring and rate-limited; login/password-reset ambiguities return generic responses; CSP and security headers are set on app and public site.
 - **Transactional & privacy guards**: attendance/notification/ID-card endpoints restrict recipients by tenant/role; admission and belt-exam approvals validate institution levels/ranks; workflow updates preserve tenant ownership; backup exports redact secrets.
 - **Frontend UX/accessibility**: shared modal/lightbox stack (focus trap, focus restore, Escape/backdrop close, topmost-only), standard row action menus, permission/module-based visibility, safe HTML/JS escaping, responsive mobile navigation using the same `admin-profile-dropdown`/modal components.
 
 ## 8. Known Limitations
-- The built-in ROOT database export does not include every newer table (see §6); schedule full `mysqldump`/SQLite snapshots for DR.
-- Custom-role archive requires affected users to be reassigned first; role changes take effect on the next session refresh/bootstrap.
+- The built-in platform-operator database export does not include every newer table (see §6); schedule full `mysqldump`/SQLite snapshots for DR.
+- Legacy custom roles are retired by migration and fold into the closest canonical role; review any migrated assignments before go-live. Role changes take effect on the next session refresh/bootstrap.
 - OIDC requires an HTTPS callback URL reachable by the browser and provider; local HTTP testing must use a provider configured for localhost.
 - SQLite is suitable for single-node/small deployments; use MySQL/MariaDB for concurrent multi-branch production traffic.
-- Product website (`/public`), documentation (`public/docs`) and SaaS redirects/emails use the central configuration in `public/_domains.php`. Deploy `oxyfit-public-<version>.zip` to `www.oxyfit.org`, `oxyfit-docs-<version>.zip` to `docs.oxyfit.org`, and `oxyfit-core-<version>.zip` to `oxyfit.app`/tenant hosts. Legacy `www.oxyfit.app`/`docs.oxyfit.app`/HTTP/apex redirects are enforced by the bundled `.htaccess` and host policy; if you override domains through `OXYFIT_PUBLIC_SITE_URL`, `OXYFIT_DOCS_URL`, `OXYFIT_SAAS_URL`, `OXYFIT_LOGIN_URL`, `OXYFIT_API_URL`, `OXYFIT_DEMO_URL`, `OXYFIT_MOBILE_CONFIG_URL`, `OXYFIT_NOTIFY_EMAIL`, `OXYFIT_ENQUIRY_EMAIL`, `OXYFIT_SUPPORT_EMAIL`, `OXYFIT_NOREPLY_EMAIL`, `OXYFIT_PUBLIC_EMAIL`, `OXYFIT_PUBLIC_PHONE`, `OXYFIT_ANDROID_APP_URL` or `OXYFIT_IOS_APP_URL`, update DNS/TLS and server redirects to match. Mobile apps must use the central API/mobile-config URL and resolve tenants by host, never a hardcoded tenant or the public website.
+- Product website (`/public`), documentation (`public/docs`), legal policies (`legal/`) and SaaS redirects/emails use the central configuration in `public/_domains.php`. Deploy `oxyfit-public-<version>.zip` to `www.oxyfit.org`, `oxyfit-docs-<version>.zip` to `docs.oxyfit.org`, `oxyfit-legal-<version>.zip` to `legal.oxyfit.org`, and `oxyfit-core-<version>.zip` to `oxyfit.app`/tenant hosts. Legacy `www.oxyfit.app`/`docs.oxyfit.app`/HTTP/apex redirects are enforced by the bundled `.htaccess` and host policy; if you override domains through `OXYFIT_PUBLIC_SITE_URL`, `OXYFIT_DOCS_URL`, `OXYFIT_LEGAL_URL`, `OXYFIT_SAAS_URL`, `OXYFIT_LOGIN_URL`, `OXYFIT_API_URL`, `OXYFIT_DEMO_URL`, `OXYFIT_MOBILE_CONFIG_URL`, `OXYFIT_NOTIFY_EMAIL`, `OXYFIT_ENQUIRY_EMAIL`, `OXYFIT_SUPPORT_EMAIL`, `OXYFIT_NOREPLY_EMAIL`, `OXYFIT_PUBLIC_EMAIL`, `OXYFIT_PUBLIC_PHONE`, `OXYFIT_ANDROID_APP_URL` or `OXYFIT_IOS_APP_URL`, update DNS/TLS and server redirects to match. App store URLs remain blank until the official Google Play and Apple App Store listings are verified; when blank, the public site renders the supplied badge artwork as unlinked status artwork. Mobile apps must use the central API/mobile-config URL and resolve tenants by host, never a hardcoded tenant or the public website.
+- Legal policy pages in `legal/` are OxyFit-specific drafts that require qualified legal review before final publication. The review banner and draft status are intentional and must stay until approval; update `legal/manifest.php` version/effective dates and revision history when approved.
 - Public `.htaccess` rewrite rules are validated against the local PHP router and reviewed for Apache/LiteSpeed; live production rewrite behavior should be confirmed on the target host after upload (hidden `.htaccess` files must be included).
 
 ## 9. Upgrade, Rollback & Recovery
@@ -133,7 +137,7 @@ node --check app.js && node --check public/assets/site.js
 ### Rollback
 1. Put the site in maintenance mode or stop cron workers.
 2. Restore the previous application release files (keep the current `config/` and `uploads/` unless restoring a full snapshot). Keep the pre-domain-migration backup archive/database snapshot and public/docs release archives available.
-3. The schema changes in this release are additive (nullable OIDC columns, `public_bug_reports`, platform module tables/columns, email identities and config-only pricing), with no destructive rewrite of member, staff, payment, CRM, admission, attendance, exam, audit, tenant, branch or historical data. The previous release can read the same database; if a full snapshot is preferred, restore the pre-upgrade database dump/SQLite copy. Root-managed legacy branding defaults are normalised at render time and do not require changing stored tenant values, so rollback is safe without a data migration reversal.
+3. The schema changes in this release are additive (nullable OIDC columns, `public_bug_reports`, platform module tables/columns, email identities and config-only pricing), with no destructive rewrite of member, staff, payment, CRM, admission, attendance, exam, audit, tenant, branch or historical data. The previous release can read the same database; if a full snapshot is preferred, restore the pre-upgrade database dump/SQLite copy. Platform-operator-managed legacy branding defaults are normalised at render time and do not require changing stored tenant values, so rollback is safe without a data migration reversal.
 4. Clear any PHP OPcache/session cache on the host, reload the app, and re-run the test suites against a temporary database to confirm integrity.
 
 ### Data recovery

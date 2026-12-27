@@ -7,21 +7,21 @@ Works on **cPanel**, **Hostinger**, **Apache**, **LiteSpeed / OpenLiteSpeed**, a
 - Extensions: `pdo`, `pdo_mysql` and/or `pdo_sqlite`, `json`, `mbstring`, `openssl`, `curl` (GD recommended for images)
 - MySQL 5.7+ / MariaDB 10.2+ (production) **or** SQLite (small / single-site)
 - `mod_rewrite` (Apache) or equivalent rewrite support (LiteSpeed)
-- DNS/TLS for `oxyfit.org`, `www.oxyfit.org`, `docs.oxyfit.org`, `oxyfit.app` and tenant subdomains (`*.oxyfit.app`); the core app resolves tenants strictly from validated hostnames. See `HOSTING.md` for the DNS/SSL/cPanel/LiteSpeed checklist.
+- DNS/TLS for `oxyfit.org`, `www.oxyfit.org`, `docs.oxyfit.org`, `legal.oxyfit.org`, `oxyfit.app` and tenant subdomains (`*.oxyfit.app`); the core app resolves tenants strictly from validated hostnames. See `HOSTING.md` for the DNS/SSL/cPanel/LiteSpeed checklist.
 
 No Docker, Redis, Node.js, or Supervisor is required for core operation.  
 (Optional Node bridge is only for WhatsApp Web QR — Meta Cloud API needs none.)
 
 ## Install steps
 
-1. **Upload** the deployment packages: `oxyfit-core-<version>.zip` to the SaaS host (`oxyfit.app` and tenant subdomains), `oxyfit-public-<version>.zip` to the public website host (`www.oxyfit.org`), and `oxyfit-docs-<version>.zip` to the documentation host (`docs.oxyfit.org`). Do not upload the public website into the core SaaS document root in production.
+1. **Upload** the deployment packages: `oxyfit-core-<version>.zip` to the SaaS host (`oxyfit.app` and tenant subdomains), `oxyfit-public-<version>.zip` to the public website host (`www.oxyfit.org`), `oxyfit-docs-<version>.zip` to the documentation host (`docs.oxyfit.org`), and `oxyfit-legal-<version>.zip` to the legal policy host (`legal.oxyfit.org`). Do not upload the public website into the core SaaS document root in production.
 2. Ensure these directories are writable by PHP: `config/`, `uploads/`, `backups/`.
 3. Create a MySQL database and user in cPanel (recommended for production).
 4. Open `https://your-domain.com/setup` (or `/setup.php`).
 5. Complete the wizard:
    - Requirements check  
    - Database connection (MySQL or SQLite)  
-   - ROOT + Admin accounts  
+   - Platform operator + Administrator accounts  
    - **Organisation name** and **Business category** (Gym, Yoga, Martial Arts, Cricket, etc.)  
    - Optional branding (logo / icon / login background)
 6. Save the credentials shown on the final step, then open the portal and sign in.
@@ -32,11 +32,11 @@ On every request after install, schema migrations run **incrementally and non-de
 - `config/database.php.example` → copy to `config/database.php` (or let the wizard create it)
 - `.env.example` → optional environment overrides (`DB_*`, `OXYFIT_ENV`, `OXYFIT_APP_KEY`, `OXYFIT_CRON_SECRET`, `OXYFIT_SITE_URL`, `OXYFIT_ALLOWED_HOSTS`, `OXYFIT_ALLOWED_ORIGINS`, `OXYFIT_TRUSTED_PROXIES`, public-site URLs, purpose email identities, mobile app URLs)
 
-Never commit real `config/database.php`, `config/app_key.php`, `config/.bootstrap_credentials.json`, or `config/installed.lock`. Domain separation defaults are centralised in `public/_domains.php` (packaged as `_domains.php` with the public/docs archives and `config/_domains.php` with the core archive).
+Never commit real `config/database.php`, `config/app_key.php`, `config/.bootstrap_credentials.json`, or `config/installed.lock`. Domain separation defaults are centralised in `public/_domains.php` (packaged as `_domains.php` with the public/docs/legal archives and `config/_domains.php` with the core archive).
 
 ## Security notes
 - Set `OXYFIT_ENV=production` on live hosts and serve over HTTPS.
-- The setup wizard's privileged actions require a valid setup session CSRF token; post-install privileged setup actions require an installed ROOT session.
+- The setup wizard's privileged actions require a valid setup session CSRF token; post-install privileged setup actions require an installed platform-operator session.
 - Migrations are additive/non-destructive. This release adds nullable `users.oauthIssuer` and `users.oauthSubject` columns for OIDC account binding, `public_bug_reports`, platform modules (dynamic forms, helpdesk comments/attachments, Personal Training, monthly BMI analytics), `email_identities`, new support ticket tracking columns and new RBAC permissions; existing member, staff, payment, CRM, admission, attendance, exam, audit, tenant, branch and historical data is untouched. Take a database backup before upgrading; rollback instructions are in `DEPLOYMENT.md` §9.
 - First boot after upgrade applies migrations automatically; keep `config/`, `uploads/`, and `backups/` writable by PHP, and block direct web access to `config/`, `includes/`, `tests/`, and database files (root `.htaccess` does this for Apache/LiteSpeed).
 

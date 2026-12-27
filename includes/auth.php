@@ -8,105 +8,97 @@ require_once __DIR__ . '/services/identifiers.php';
 require_once __DIR__ . '/security_policy.php';
 require_once __DIR__ . '/localhost_dev.php';
 
-// Canonical OxyFit role model: 8 system roles + optional tenant custom_* roles (dynamic RBAC).
-const OXYFIT_ROLES = ['root', 'admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
-const OXYFIT_ASSIGNABLE_ROLES = ['admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
+// Canonical OxyFit application role model: six supported tenant roles.
+//   Administrator, Global Manager, Branch Manager, Staff, Front Desk, Member
+// The internal platform operator account ('root') is NOT an application/tenant role:
+// it is never assignable, never shown in tenant role pickers and never exposed with a
+// customer-facing ROOT label.
+const OXYFIT_ROLES = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
+const OXYFIT_ASSIGNABLE_ROLES = OXYFIT_ROLES;
+const OXYFIT_PLATFORM_ROLE = 'root';
 const OXYFIT_CUSTOM_ROLE_PATTERN = '/^custom_[a-z0-9_]{2,40}$/';
 
-// Map legacy/removed role keys onto the canonical 8-role model so older rows keep working.
+// Map legacy/removed role keys onto the canonical six-role model so existing rows keep
+// working during migration. Custom roles are folded into Staff and retired explicitly
+// by the database migration (no parallel/hidden role hierarchy remains).
 function normalizeRoleKey($role) {
     $r = strtolower(trim((string)$role));
+    if ($r === '') return '';
+    if (strpos($r, 'custom_') === 0) return 'staff';
     $map = [
         'super_admin' => 'root',
+        'root_user' => 'root',
+        'platform_admin' => 'root',
         'tenant_admin' => 'admin',
+        'administrator' => 'admin',
         'manager' => 'global_manager',
-        'staff' => 'instructor',
-        'instructur' => 'instructor',
+        'general_manager' => 'global_manager',
         'branch_admin' => 'branch_manager',
+        'staff' => 'staff',
+        'instructor' => 'staff',
+        'instructur' => 'staff',
+        'trainer' => 'staff',
+        'coach' => 'staff',
+        'viewer' => 'staff',
+        'front_desk' => 'front_desk',
+        'frontdesk' => 'front_desk',
+        'receptionist' => 'front_desk',
+        'reception' => 'front_desk',
         'student' => 'member',
         'candidate' => 'member',
+        'client' => 'member',
     ];
     return $map[$r] ?? $r;
 }
 
 function isCustomRoleKey($role) {
-    return (bool)preg_match(OXYFIT_CUSTOM_ROLE_PATTERN, strtolower(trim((string)$role)));
+    // Custom roles are retired; never treat them as an active assignable role.
+    return false;
+}
+
+function isPlatformRoleKey($role) {
+    return normalizeRoleKey($role) === OXYFIT_PLATFORM_ROLE;
 }
 
 function isValidRoleKey($role) {
-    $r = strtolower(trim((string)$role));
+    $r = normalizeRoleKey($role);
     if (in_array($r, OXYFIT_ROLES, true)) return true;
-    return isCustomRoleKey($r);
+    return $r === OXYFIT_PLATFORM_ROLE;
 }
 
 function isAssignableRoleKey($role) {
-    $r = strtolower(trim((string)$role));
-    if (in_array($r, OXYFIT_ASSIGNABLE_ROLES, true)) return true;
-    return isCustomRoleKey($r);
+    $raw = strtolower(trim((string)$role));
+    // Only the six canonical application roles can be assigned to tenant users.
+    return in_array($raw, OXYFIT_ASSIGNABLE_ROLES, true);
 }
 
 function roleDisplayLabel($role) {
     $r = normalizeRoleKey($role);
     $labels = [
-        'root' => 'ROOT',
-        'admin' => 'ADMIN',
-        'global_manager' => 'GLOBAL MANAGER',
-        'branch_manager' => 'BRANCH MANAGER',
-        'receptionist' => 'RECEPTIONIST',
-        'instructor' => 'INSTRUCTOR',
-        'viewer' => 'VIEWER',
-        'member' => 'MEMBER',
+        'root' => 'Platform Operator',
+        'admin' => 'Administrator',
+        'global_manager' => 'Global Manager',
+        'branch_manager' => 'Branch Manager',
+        'staff' => 'Staff',
+        'front_desk' => 'Front Desk',
+        'member' => 'Member',
     ];
-    if (isset($labels[$r])) return $labels[$r];
-    if (isCustomRoleKey($r)) {
-        $cached = $GLOBALS['_oxyfit_custom_role_labels'][$r] ?? null;
-        if (is_string($cached) && $cached !== '') return strtoupper($cached);
-        return strtoupper(str_replace('_', ' ', preg_replace('/^custom_/', '', $r)));
-    }
-    return strtoupper($r);
+    return $labels[$r] ?? ($r !== '' ? ucwords(str_replace('_', ' ', $r)) : 'Staff');
 }
 
 /**
- * Load active custom roles for an institution (and optional global scope).
+ * Retired custom roles are preserved in storage for audit only and are no longer loaded
+ * as assignable roles. Existing assignments are migrated to the closest canonical role.
  * @return array<int, array{roleKey:string,label:string,baseRole:string,institutionId:string}>
  */
 function getCustomRoles(PDO $db, $institutionId = 'inst_default') {
-    $instId = trim((string)$institutionId) ?: 'inst_default';
-    try {
-        $stmt = $db->prepare("SELECT roleKey, label, baseRole, institutionId, status FROM custom_roles WHERE status = 'active' AND (institutionId = ? OR institutionId = 'global') ORDER BY label ASC");
-        $stmt->execute([$instId]);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-    } catch (Throwable $e) {
-        return [];
-    }
-    $out = [];
-    $labels = [];
-    foreach ($rows as $row) {
-        $key = strtolower(trim((string)($row['roleKey'] ?? '')));
-        if (!isCustomRoleKey($key)) continue;
-        $label = trim((string)($row['label'] ?? '')) ?: $key;
-        $base = normalizeRoleKey($row['baseRole'] ?? 'viewer');
-        if (!in_array($base, OXYFIT_ASSIGNABLE_ROLES, true) || $base === 'admin') $base = 'viewer';
-        $out[] = [
-            'roleKey' => $key,
-            'label' => $label,
-            'baseRole' => $base,
-            'institutionId' => (string)($row['institutionId'] ?? $instId),
-        ];
-        $labels[$key] = $label;
-    }
-    $GLOBALS['_oxyfit_custom_role_labels'] = array_merge($GLOBALS['_oxyfit_custom_role_labels'] ?? [], $labels);
-    return $out;
+    return [];
 }
 
 function getEditableRbacRoleKeys(PDO $db, $institutionId = 'inst_default', $includeAdmin = true) {
-    $keys = $includeAdmin
-        ? ['admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member']
-        : ['global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
-    foreach (getCustomRoles($db, $institutionId) as $cr) {
-        if (!in_array($cr['roleKey'], $keys, true)) $keys[] = $cr['roleKey'];
-    }
-    return $keys;
+    return $includeAdmin
+        ? ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member']
+        : ['global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
 }
 
 function isRootUser($roleOrUser) {
@@ -132,11 +124,11 @@ function isMemberPortalRole($role) {
 }
 
 /**
- * CRM / enquiries access is limited to tenant managers and internal platform administration.
- * Every CRM route, query and UI surface enforces this server-side; other roles are denied
- * even if a stale or custom permission entry exists.
+ * CRM / enquiries access is limited to tenant managers, Front Desk and platform operations.
+ * Front Desk is limited to day-to-day enquiry intake by its default permission grants;
+ * Staff and Member roles are denied even if a stale permission entry exists.
  */
-const OXYFIT_CRM_ROLES = ['admin', 'global_manager', 'branch_manager'];
+const OXYFIT_CRM_ROLES = ['admin', 'global_manager', 'branch_manager', 'front_desk'];
 function oxyfitCanUseCrmRole($roleOrUser): bool {
     if (isRootUser($roleOrUser)) return true;
     $role = is_array($roleOrUser) ? ($roleOrUser['role'] ?? '') : $roleOrUser;
@@ -154,13 +146,13 @@ function oxyfitStripCrmPermissionsFromMap($map): array {
 
 // Modules a member (student/candidate/end-user) may ever hold. Members are never
 // granted staff/management permissions, even via legacy or per-user overrides.
-const OXYFIT_MEMBER_MODULES = ['membership', 'idcards', 'payments', 'support'];
+const OXYFIT_MEMBER_MODULES = ['membership', 'idcards', 'payments', 'support', 'profile', 'attendance', 'schedules', 'pt', 'bmi', 'plans', 'forms', 'notifications', 'training', 'fitness'];
 
 function oxyfitIsMemberAllowedModule($module) {
     return in_array(strtolower(trim((string)$module)), OXYFIT_MEMBER_MODULES, true);
 }
 
-// True when the account is a member awaiting Manager/Receptionist approval.
+// True when the account is a member awaiting Manager / Front Desk / Administrator approval.
 function oxyfitIsPendingMember($userOrRow) {
     if (!is_array($userOrRow)) return false;
     $role = normalizeRoleKey($userOrRow['role'] ?? '');
@@ -200,7 +192,7 @@ function nonRootUsersWhere($user, $alias = '') {
         return '';
     }
     $p = $alias ? "{$alias}." : '';
-    return " AND LOWER({$p}username) != 'root' AND LOWER({$p}role) NOT IN ('root', 'super_admin')";
+    return " AND LOWER({$p}username) != 'root' AND LOWER({$p}role) NOT IN ('root', 'super_admin', 'platform_admin')";
 }
 
 // True for the single protected Root account or an account carrying the Admin role.
@@ -345,7 +337,7 @@ function oxyfitBranchAliasesForUser(PDO $db, array $user) {
 }
 
 function getUserBranchIds(PDO $db, array $userRow) {
-    $role = normalizeRoleKey($userRow['role'] ?? 'receptionist');
+    $role = normalizeRoleKey($userRow['role'] ?? 'front_desk');
     $instId = $userRow['institutionId'] ?? 'inst_default';
 
     // Root Users and Tenant Administrators can access all branches within their tenant scope
@@ -511,14 +503,6 @@ function getGranularRbacMatrix(PDO $db, $institutionId = 'global') {
         return $global;
     }
     $effective = $global;
-    // Ensure custom roles appear in the effective matrix even before first toggle.
-    foreach (getCustomRoles($db, $institutionId) as $cr) {
-        $key = $cr['roleKey'];
-        if (!isset($effective[$key])) {
-            $base = $cr['baseRole'] ?? 'viewer';
-            $effective[$key] = $global[$base] ?? [];
-        }
-    }
     try {
         $stmt = $db->prepare("SELECT role, permissionsJson FROM rbac_policies WHERE institutionId = ?");
         $stmt->execute([$institutionId]);
@@ -527,15 +511,9 @@ function getGranularRbacMatrix(PDO $db, $institutionId = 'global') {
             if (!isValidRoleKey($roleKey)) continue;
             $decoded = json_decode($r['permissionsJson'] ?? '{}', true);
             if (is_array($decoded)) {
-                // Custom roles inherit ceiling from their base system role; system roles use self ceiling.
+                // System roles use their own platform-granted ceiling; obsolete/custom role
+                // rows are ignored (migrated to canonical roles).
                 $ceiling = $global[$roleKey] ?? [];
-                if (isCustomRoleKey($roleKey)) {
-                    $base = 'viewer';
-                    foreach (getCustomRoles($db, $institutionId) as $cr) {
-                        if ($cr['roleKey'] === $roleKey) { $base = $cr['baseRole']; break; }
-                    }
-                    $ceiling = $global[$base] ?? $global['admin'] ?? [];
-                }
                 $effective[$roleKey] = clampTenantRolePermissions($decoded, $ceiling);
             }
         }
@@ -544,8 +522,8 @@ function getGranularRbacMatrix(PDO $db, $institutionId = 'global') {
 }
 
 function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null, $activeInstitutionId = null) {
-    $role = normalizeRoleKey($userRow['role'] ?? 'receptionist');
-    if (!isValidRoleKey($role)) $role = 'viewer';
+    $role = normalizeRoleKey($userRow['role'] ?? 'front_desk');
+    if (!isValidRoleKey($role)) $role = 'staff';
     $instId = $userRow['institutionId'] ?? 'inst_default';
     if (isSuperAdminRole($role) && $activeInstitutionId) {
         $instId = $activeInstitutionId;
@@ -1213,7 +1191,7 @@ function hasPermission(array $user, $module, $action = 'view') {
     if (isRootUser($user)) {
         return true;
     }
-    $role = normalizeRoleKey($user['role'] ?? 'viewer');
+    $role = normalizeRoleKey($user['role'] ?? 'staff');
     $module = strtolower(trim((string)$module));
     $action = strtolower(trim((string)$action));
     if ($module === '' || $action === '' || $action === '*' || $module === '*') {
@@ -1311,7 +1289,7 @@ function requirePermission($module, $action = 'view') {
 }
 
 function getScopedBranchIds(array $user, ?PDO $db = null) {
-    $role = normalizeRoleKey($user['role'] ?? 'viewer');
+    $role = normalizeRoleKey($user['role'] ?? 'staff');
     if (isRootUser($role) || isTenantAdmin($role)) {
         return null; // Unrestricted across branches within active institution
     }
@@ -1456,7 +1434,7 @@ function supportTicketTierForRole($role) {
 }
 
 function supportTicketTierLabel($level) {
-    $map = [0 => 'Branch Manager', 1 => 'Global Manager', 2 => 'Admin', 3 => 'Root'];
+    $map = [0 => 'Branch Manager', 1 => 'Global Manager', 2 => 'Administrator', 3 => 'Platform Operations'];
     $lvl = (int)$level;
     return isset($map[$lvl]) ? $map[$lvl] : 'Branch Manager';
 }

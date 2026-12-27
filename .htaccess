@@ -87,6 +87,16 @@ DirectoryIndex index.php
     RewriteRule ^public/docs/?$ public/docs/index.php [L,QSA]
     RewriteRule ^public/docs/(.*)$ public/docs/index.php [L,QSA]
 
+    # ---- LEGAL /legal front controller (explicit before physical pass-through) ----
+    RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
+    RewriteCond %{THE_REQUEST} \s[^\s?]*/legal/index\.php[\s?]
+    RewriteCond %{REQUEST_URI} ^(.*/)legal/index\.php$
+    RewriteRule ^legal/index\.php$ %1legal [R=301,L]
+    RewriteRule ^legal/(content|manifest\.php)(/|$) - [F,L]
+    RewriteRule ^legal/.*\.(md|json)$ - [F,L]
+    RewriteRule ^legal/?$ legal/index.php [L,QSA]
+    RewriteRule ^legal/(.*)$ legal/index.php [L,QSA]
+
     # Clean URL for the standalone published form page
     RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
     RewriteCond %{THE_REQUEST} \s[^\s?]*/form\.php[\s?]

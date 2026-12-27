@@ -389,7 +389,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         </div>
 
         <!-- ========================================== -->
-        <!-- WIZARD STEP 4: SECURITY CAPTCHA & DECLARATION -->
+        <!-- WIZARD STEP 4: INVISIBLE FORM PROTECTION & DECLARATION -->
         <!-- ========================================== -->
         <div id="wizard-step-4" class="wizard-step-container hidden space-y-4">
           <div class="flex items-center gap-2 pb-2 border-b border-slate-100">
@@ -397,19 +397,8 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
             <h3 class="font-extrabold text-sm text-slate-900 uppercase tracking-wider">Step 4: Security Verification & Declaration</h3>
           </div>
 
-          <div class="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-            <div
-              class="flex items-center gap-2 font-mono font-extrabold text-sm text-slate-900 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shrink-0 shadow-sm">
-              <span id="captcha-question">Loading CAPTCHA...</span>
-              <button type="button" id="btn-refresh-captcha" class="text-slate-400 hover:text-red-600 transition"
-                title="Reload CAPTCHA">
-                <span class="material-symbols-outlined text-base">refresh</span>
-              </button>
-            </div>
-            <input type="hidden" id="captcha-token" />
-            <input type="number" id="captcha-answer" required placeholder="Enter answer"
-              class="w-full sm:w-48 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-slate-900 font-bold focus:ring-2 focus:ring-red-600 focus:outline-none" />
-          </div>
+          <input type="hidden" id="form-token" />
+          <div class="hidden" aria-hidden="true"><input type="text" id="adm-hp" name="website" tabindex="-1" autocomplete="off" /></div>
 
           <div class="p-4 bg-amber-50 rounded-2xl border border-amber-200 space-y-2">
             <span class="text-xs font-extrabold text-amber-900 block">Review Summary & Terms</span>
@@ -727,23 +716,17 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
       } catch (e) {}
     }
 
-    // Fetch CAPTCHA Challenge from Server
-    async function loadCaptcha() {
+    // Fetch invisible signed form token (no visible puzzle)
+    async function loadFormToken() {
       try {
-        const res = await fetch('api/public/captcha');
+        const res = await fetch('api/public/form-token?scope=admission', { credentials: 'same-origin', cache: 'no-store' });
         const data = await res.json();
-        const tok = data.captchaToken || data.token;
-        if (tok && data.question) {
-          document.getElementById('captcha-question').textContent = `${data.question} = ?`;
-          document.getElementById('captcha-token').value = tok;
-          document.getElementById('captcha-answer').value = '';
-        }
+        const tok = data.formToken || '';
+        if (tok) document.getElementById('form-token').value = tok;
       } catch (e) {
-        document.getElementById('captcha-question').textContent = 'CAPTCHA unavailable (click refresh)';
+        document.getElementById('form-token').value = '';
       }
     }
-
-    document.getElementById('btn-refresh-captcha')?.addEventListener('click', loadCaptcha);
 
     function showAdmissionAlert(msg) {
       const errBox = document.getElementById('form-error-box');
@@ -841,11 +824,13 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         return;
       }
 
-      const captchaAnswer = document.getElementById('captcha-answer').value.trim();
+      const formToken = document.getElementById('form-token').value;
+      const honeypot = document.getElementById('adm-hp')?.value || '';
       const declaration = document.getElementById('adm-declaration').checked;
 
-      if (!captchaAnswer) {
-        showWizardError('Please answer the security CAPTCHA question.');
+      if (!formToken) {
+        await loadFormToken();
+        showWizardError('Your session expired. Please try submitting again.');
         return;
       }
       if (!declaration) {
@@ -880,8 +865,8 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         govIdNumber: document.getElementById('adm-govid-num').value.trim(),
         avatar: currentPhotoBase64,
         documents: attachedDocuments,
-        captchaToken: document.getElementById('captcha-token').value,
-        captchaAnswer
+        formToken,
+        website: honeypot
       };
 
       submitBtn.disabled = true;
@@ -902,21 +887,21 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         } else {
           errText.textContent = data.error || 'Failed to submit admission application.';
           errBox.classList.remove('hidden');
-          loadCaptcha();
+          loadFormToken();
         }
       } catch (err) {
         errText.textContent = 'Server network connection error. Please try again.';
         errBox.classList.remove('hidden');
-        loadCaptcha();
+        loadFormToken();
       } finally {
         submitBtn.disabled = false;
         submitBtn.innerHTML = '<span class="material-symbols-outlined text-base">send</span><span>Submit Admission Application</span>';
       }
     });
 
-    // Initialize Form Config, CAPTCHA and Wizard UI on page load
+    // Initialize Form Config, form token and Wizard UI on page load
     loadFormConfig();
-    loadCaptcha();
+    loadFormToken();
     updateWizardUI();
   </script>
 </body>

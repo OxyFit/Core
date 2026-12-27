@@ -26,9 +26,9 @@ function runDatabaseMigrations(PDO $pdo) {
         // SQLite compatible DDL
         $sqliteTables = [
             "CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)",
-            "CREATE TABLE IF NOT EXISTS institutions (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE, email TEXT, phone TEXT, address TEXT, city TEXT, state TEXT, logoUrl TEXT, primaryColor TEXT DEFAULT '#DA092D', plan TEXT DEFAULT 'enterprise', maxBranches INTEGER DEFAULT 50, maxStudents INTEGER DEFAULT 10000, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT, appTitle TEXT, appSubtitle TEXT, receiptHeader TEXT, receiptFooter TEXT, whatsappSignature TEXT, beltExamEnabled INTEGER DEFAULT 0, notificationPrefsJson TEXT, bankName TEXT, bankAccountName TEXT, bankAccountNumber TEXT, bankIfsc TEXT, upiId TEXT, paymentInstructions TEXT, upiPayeeName TEXT, upiBrandName TEXT, upiLogoUrl TEXT, upiBranchLabel TEXT, upiEnabled INTEGER DEFAULT 1, bankTransferEnabled INTEGER DEFAULT 1, netBankingEnabled INTEGER DEFAULT 1, businessCategory TEXT DEFAULT 'martial_arts', terminologyJson TEXT, enabledModulesJson TEXT, currency TEXT DEFAULT 'INR', timezone TEXT DEFAULT 'Asia/Kolkata', locale TEXT DEFAULT 'en-IN', loginBackgroundUrl TEXT, domain TEXT)",
+            "CREATE TABLE IF NOT EXISTS institutions (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE, email TEXT, phone TEXT, address TEXT, city TEXT, state TEXT, logoUrl TEXT, primaryColor TEXT DEFAULT '#DA092D', plan TEXT DEFAULT 'enterprise', maxBranches INTEGER DEFAULT 50, maxStudents INTEGER DEFAULT 10000, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT, appTitle TEXT, appSubtitle TEXT, receiptHeader TEXT, receiptFooter TEXT, whatsappSignature TEXT, beltExamEnabled INTEGER DEFAULT 0, notificationPrefsJson TEXT, bankName TEXT, bankAccountName TEXT, bankAccountNumber TEXT, bankIfsc TEXT, upiId TEXT, paymentInstructions TEXT, upiPayeeName TEXT, upiBrandName TEXT, upiLogoUrl TEXT, upiBranchLabel TEXT, upiEnabled INTEGER DEFAULT 1, bankTransferEnabled INTEGER DEFAULT 1, netBankingEnabled INTEGER DEFAULT 1, businessCategory TEXT DEFAULT 'martial_arts', terminologyJson TEXT, enabledModulesJson TEXT, currency TEXT DEFAULT 'INR', timezone TEXT DEFAULT 'Asia/Kolkata', locale TEXT DEFAULT 'en-IN', loginBackgroundUrl TEXT, domain TEXT, faviconUrl TEXT, appIcon TEXT, brandingConfigJson TEXT)",
             "CREATE TABLE IF NOT EXISTS branches (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', name TEXT NOT NULL, code TEXT NOT NULL, city TEXT, state TEXT, address TEXT, phone TEXT, email TEXT, logoUrl TEXT, accentColor TEXT DEFAULT '#DA092D', serialCode TEXT, isDefault INTEGER DEFAULT 0, sortOrder INTEGER DEFAULT 1, managerUserId TEXT, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT)",
-            "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, name TEXT NOT NULL, email TEXT, phone TEXT, role TEXT NOT NULL DEFAULT 'receptionist', branchId TEXT DEFAULT 'HQ', branchIdsJson TEXT, designation TEXT, department TEXT, joiningDate TEXT, avatar TEXT, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT, lastLoginAt TEXT, permissions TEXT, userPermissionsJson TEXT, isSystemReserved INTEGER DEFAULT 0, mustChangePassword INTEGER DEFAULT 0, passwordChangedAt TEXT, monthlySalary REAL DEFAULT 0, staffId TEXT)",
+            "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, name TEXT NOT NULL, email TEXT, phone TEXT, role TEXT NOT NULL DEFAULT 'front_desk', branchId TEXT DEFAULT 'HQ', branchIdsJson TEXT, designation TEXT, department TEXT, joiningDate TEXT, avatar TEXT, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT, lastLoginAt TEXT, permissions TEXT, userPermissionsJson TEXT, isSystemReserved INTEGER DEFAULT 0, mustChangePassword INTEGER DEFAULT 0, passwordChangedAt TEXT, monthlySalary REAL DEFAULT 0, staffId TEXT)",
             "CREATE TABLE IF NOT EXISTS user_branches (id TEXT PRIMARY KEY, userId TEXT NOT NULL, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT NOT NULL, createdAt TEXT)",
             "CREATE TABLE IF NOT EXISTS students (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', studentId TEXT UNIQUE NOT NULL, name TEXT NOT NULL, firstName TEXT, middleName TEXT, lastName TEXT, gender TEXT DEFAULT 'Male', dob TEXT, bloodGroup TEXT, belt TEXT DEFAULT 'White Belt', parentName TEXT, phone TEXT, email TEXT, emergName TEXT, emergPhone TEXT, emergRelation TEXT DEFAULT 'Parent / Guardian', address TEXT, city TEXT DEFAULT 'Jaipur', state TEXT DEFAULT 'Rajasthan', pincode TEXT, govIdType TEXT DEFAULT 'Aadhaar Card', govIdNumber TEXT, avatar TEXT, documentsJson TEXT, accountStatus TEXT DEFAULT 'active', branchId TEXT DEFAULT 'HQ', joinDate TEXT, matHours INTEGER DEFAULT 0, monthlyFee REAL DEFAULT 2500, dueAmount REAL DEFAULT 0, feeStatus TEXT DEFAULT 'current', lastPaymentDate TEXT, status TEXT DEFAULT 'present', createdAt TEXT, updatedAt TEXT, medicalNotes TEXT, notes TEXT, membershipPlan TEXT DEFAULT 'Monthly', admissionRef TEXT)",
             "CREATE TABLE IF NOT EXISTS attendance (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', date TEXT NOT NULL, studentId TEXT NOT NULL, studentName TEXT, branchId TEXT DEFAULT 'HQ', time TEXT, status TEXT DEFAULT 'present', checkInBy TEXT, checkInAt TEXT, correctedBy TEXT, correctionReason TEXT, notes TEXT, createdAt TEXT, updatedAt TEXT)",
@@ -90,7 +90,7 @@ function runDatabaseMigrations(PDO $pdo) {
             "CREATE TABLE IF NOT EXISTS equipment_assets (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT DEFAULT 'HQ', name TEXT NOT NULL, category TEXT DEFAULT 'General', assetCode TEXT, quantity INTEGER DEFAULT 1, conditionStatus TEXT DEFAULT 'good', notes TEXT, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT)",
             "CREATE TABLE IF NOT EXISTS facilities (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT DEFAULT 'HQ', name TEXT NOT NULL, facilityType TEXT DEFAULT 'General', capacity INTEGER DEFAULT 0, notes TEXT, status TEXT DEFAULT 'active', createdAt TEXT, updatedAt TEXT)",
             "CREATE TABLE IF NOT EXISTS rbac_policy_history (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'global', role TEXT NOT NULL, permissionsJson TEXT NOT NULL, changedBy TEXT, changeSummary TEXT, createdAt TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS custom_roles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', roleKey TEXT NOT NULL, label TEXT NOT NULL, baseRole TEXT NOT NULL DEFAULT 'viewer', status TEXT NOT NULL DEFAULT 'active', createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
+            "CREATE TABLE IF NOT EXISTS custom_roles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', roleKey TEXT NOT NULL, label TEXT NOT NULL, baseRole TEXT NOT NULL DEFAULT 'staff', status TEXT NOT NULL DEFAULT 'active', createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
             "CREATE UNIQUE INDEX IF NOT EXISTS uniq_custom_roles_inst_key ON custom_roles (institutionId, roleKey)",
             "CREATE TABLE IF NOT EXISTS password_history (id TEXT PRIMARY KEY, userId TEXT NOT NULL, passwordHash TEXT NOT NULL, createdAt TEXT NOT NULL)",
             "CREATE INDEX IF NOT EXISTS idx_password_history_user ON password_history (userId, createdAt)",
@@ -195,6 +195,7 @@ function runDatabaseMigrations(PDO $pdo) {
         ['institutions', 'domain', 'VARCHAR(255) NULL'],
         ['institutions', 'faviconUrl', 'TEXT NULL'],
         ['institutions', 'appIcon', 'TEXT NULL'],
+        ['institutions', 'brandingConfigJson', 'TEXT NULL'],
 
         ['branches', 'institutionId', 'VARCHAR(50) DEFAULT \'inst_default\''],
         ['branches', 'state', 'VARCHAR(100) NULL'],
@@ -482,7 +483,7 @@ function runDatabaseMigrations(PDO $pdo) {
             `institutionId` VARCHAR(80) NOT NULL DEFAULT 'inst_default',
             `roleKey` VARCHAR(64) NOT NULL,
             `label` VARCHAR(120) NOT NULL,
-            `baseRole` VARCHAR(40) NOT NULL DEFAULT 'viewer',
+            `baseRole` VARCHAR(40) NOT NULL DEFAULT 'staff',
             `status` VARCHAR(20) NOT NULL DEFAULT 'active',
             `createdBy` VARCHAR(100) NULL,
             `createdAt` VARCHAR(100) NOT NULL,
@@ -582,7 +583,7 @@ function runDatabaseMigrations(PDO $pdo) {
             INDEX `idx_bmi_goals_member` (`institutionId`, `studentId`, `status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     ] : [
-        "CREATE TABLE IF NOT EXISTS custom_roles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', roleKey TEXT NOT NULL, label TEXT NOT NULL, baseRole TEXT NOT NULL DEFAULT 'viewer', status TEXT NOT NULL DEFAULT 'active', createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
+        "CREATE TABLE IF NOT EXISTS custom_roles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', roleKey TEXT NOT NULL, label TEXT NOT NULL, baseRole TEXT NOT NULL DEFAULT 'staff', status TEXT NOT NULL DEFAULT 'active', createdBy TEXT, createdAt TEXT NOT NULL, updatedAt TEXT)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uniq_custom_roles_inst_key ON custom_roles (institutionId, roleKey)",
         "CREATE TABLE IF NOT EXISTS pt_trainer_profiles (id TEXT PRIMARY KEY, institutionId TEXT NOT NULL DEFAULT 'inst_default', branchId TEXT, trainerId TEXT NOT NULL, designation TEXT, qualifications TEXT, specialties TEXT, bio TEXT, experienceYears REAL, updatedBy TEXT, createdAt TEXT, updatedAt TEXT)",
         "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pt_trainer_profile ON pt_trainer_profiles (institutionId, trainerId)",
@@ -936,24 +937,50 @@ function seedDefaultSystemData(PDO $pdo) {
     // 2b. Ensure single Root Core Admin ('root') & single Reserved Default Admin ('admin') cleanly without hardcoded passwords
     ensureReservedAccounts($pdo);
 
-    // Normalize only known legacy role keys onto the canonical 8-role model.
-    // Unknown roles are never silently rewritten or deleted (that would destroy
-    // custom data); they are logged and left untouched for manual review.
+    // Normalize legacy/removed role keys and retired custom roles onto the canonical
+    // six-role application model (Administrator, Global Manager, Branch Manager, Staff,
+    // Front Desk, Member). Existing accounts are migrated, never deleted.
     try {
         $legacyUserRoleMap = [
             'super_admin' => 'root',
+            'root_user' => 'root',
+            'platform_admin' => 'root',
             'tenant_admin' => 'admin',
+            'administrator' => 'admin',
             'manager' => 'global_manager',
+            'general_manager' => 'global_manager',
             'branch_admin' => 'branch_manager',
-            'staff' => 'instructor',
-            'instructur' => 'instructor',
+            'instructor' => 'staff',
+            'instructur' => 'staff',
+            'trainer' => 'staff',
+            'coach' => 'staff',
+            'viewer' => 'staff',
+            'receptionist' => 'front_desk',
+            'reception' => 'front_desk',
+            'frontdesk' => 'front_desk',
             'student' => 'member',
             'candidate' => 'member',
+            'client' => 'member',
         ];
         $updUserRole = $pdo->prepare("UPDATE users SET role = ? WHERE LOWER(TRIM(role)) = ?");
         foreach ($legacyUserRoleMap as $legacy => $canonical) {
             $updUserRole->execute([$canonical, $legacy]);
         }
+        // Fold any retired custom_* role assignments into their configured base role.
+        try {
+            $customRoleRows = $pdo->query("SELECT roleKey, baseRole FROM custom_roles")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $allowedBases = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
+            foreach ($customRoleRows as $crRow) {
+                $crKey = strtolower(trim((string)($crRow['roleKey'] ?? '')));
+                if ($crKey === '' || strpos($crKey, 'custom_') !== 0) continue;
+                $base = strtolower(trim((string)($crRow['baseRole'] ?? 'staff')));
+                $baseMap = ['instructor'=>'staff','trainer'=>'staff','viewer'=>'staff','receptionist'=>'front_desk','manager'=>'global_manager','branch_admin'=>'branch_manager','tenant_admin'=>'admin','student'=>'member','candidate'=>'member'];
+                $base = $baseMap[$base] ?? $base;
+                if (!in_array($base, $allowedBases, true)) $base = 'staff';
+                $pdo->prepare("UPDATE users SET role = ? WHERE LOWER(TRIM(role)) = ?")->execute([$base, $crKey]);
+            }
+            $pdo->exec("UPDATE custom_roles SET status = 'retired', updatedAt = '" . date('c') . "' WHERE status <> 'retired'");
+        } catch (Throwable $ce) {}
         // Backfill approvalStatus for pre-existing accounts: any account that existed
         // before the approval workflow was introduced is treated as already approved.
         try {
@@ -967,10 +994,17 @@ function seedDefaultSystemData(PDO $pdo) {
             $pdo->exec("UPDATE users SET signupSource = 'staff' WHERE signupSource IS NULL");
         } catch (Throwable $e3) {}
         $unknownRoles = $pdo->query(
-            "SELECT DISTINCT role FROM users WHERE LOWER(TRIM(COALESCE(role, ''))) NOT IN ('root', 'admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member')"
+            "SELECT DISTINCT role FROM users WHERE LOWER(TRIM(COALESCE(role, ''))) NOT IN ('root', 'admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member')"
         )->fetchAll(PDO::FETCH_COLUMN);
         if (!empty($unknownRoles)) {
-            error_log('[Migration Role Warning] Unrecognised user role keys preserved for review: ' . implode(', ', array_map('strval', $unknownRoles)));
+            // Unknown role keys are retired to Staff (least-privilege operational role) and logged.
+            $updUnknown = $pdo->prepare("UPDATE users SET role = 'staff' WHERE LOWER(TRIM(COALESCE(role, ''))) = ?");
+            foreach ($unknownRoles as $unknownRole) {
+                $ur = strtolower(trim((string)$unknownRole));
+                if ($ur === '') continue;
+                $updUnknown->execute([$ur]);
+                error_log('[Migration Role] Retired unknown role key to staff: ' . $ur);
+            }
         }
     } catch (Throwable $e) {
         error_log('[Migration Role Error] ' . $e->getMessage());
@@ -1074,6 +1108,7 @@ function seedDefaultSystemData(PDO $pdo) {
         'settings' => ['view', 'configure']
     ];
     $defaultGranularMatrix = [
+        // Internal platform operator only; never exposed as a tenant application role.
         'root' => ['*'],
         'admin' => $tenantFullPerms,
         'global_manager' => [
@@ -1120,22 +1155,13 @@ function seedDefaultSystemData(PDO $pdo) {
             'ledger' => ['view', 'export'],
             'communications' => ['view', 'create'],
             'support' => ['view', 'create', 'edit', 'manage'],
-            'reports' => ['view', 'export']
+            'forms' => ['view'],
+            'pt' => ['view', 'create', 'edit', 'assign'],
+            'bmi' => ['view', 'create', 'edit', 'export'],
+            'reports' => ['view', 'export'],
+            'settings' => ['view']
         ],
-        'receptionist' => [
-            'dashboard' => ['view'],
-            'students' => ['view', 'create', 'edit'],
-            'members' => ['view', 'create', 'edit'],
-            'attendance' => ['view', 'create'],
-            'schedules' => ['view'],
-            'idcards' => ['view'],
-            'applications' => ['view', 'create'],
-            'exams' => ['view'],
-            'financials' => ['view', 'create'],
-            'support' => ['view', 'create'],
-            'communications' => ['view', 'create']
-        ],
-        'instructor' => [
+        'staff' => [
             'dashboard' => ['view'],
             'students' => ['view'],
             'members' => ['view'],
@@ -1144,28 +1170,40 @@ function seedDefaultSystemData(PDO $pdo) {
             'batches' => ['view'],
             'idcards' => ['view'],
             'applications' => ['view'],
-            'exams' => ['view'],
+            'exams' => ['view', 'create'],
             'support' => ['view', 'create'],
             'pt' => ['view', 'create', 'edit'],
-            'bmi' => ['view', 'create', 'edit']
+            'bmi' => ['view', 'create', 'edit'],
+            'forms' => ['view']
         ],
-        'viewer' => [
+        'front_desk' => [
             'dashboard' => ['view'],
-            'students' => ['view'],
-            'members' => ['view'],
-            'attendance' => ['view'],
+            'students' => ['view', 'create', 'edit'],
+            'members' => ['view', 'create', 'edit'],
+            'attendance' => ['view', 'create'],
+            'kiosk' => ['view'],
             'schedules' => ['view'],
             'idcards' => ['view'],
-            'applications' => ['view'],
+            'applications' => ['view', 'create'],
+            'enquiries' => ['view', 'create', 'edit'],
             'exams' => ['view'],
-            'reports' => ['view'],
-            'support' => ['view', 'create']
+            'financials' => ['view', 'create'],
+            'support' => ['view', 'create'],
+            'communications' => ['view', 'create']
         ],
         'member' => [
             'membership' => ['view'],
             'idcards' => ['view'],
             'payments' => ['create'],
-            'support' => ['view', 'create']
+            'support' => ['view', 'create'],
+            'profile' => ['view', 'edit'],
+            'attendance' => ['view'],
+            'schedules' => ['view'],
+            'pt' => ['view'],
+            'bmi' => ['view'],
+            'plans' => ['view'],
+            'forms' => ['view'],
+            'notifications' => ['view']
         ]
     ];
 
@@ -1186,7 +1224,6 @@ function seedDefaultSystemData(PDO $pdo) {
         'receiptFooter' => '',
         'contactPhone' => '',
         'contactEmail' => '',
-        'captcha_enabled' => '1',
         'paymentMethodBankTransferEnabled' => '1',
         'paymentMethodUpiEnabled' => '1',
         'paymentMethodNetBankingEnabled' => '1',
@@ -1195,12 +1232,12 @@ function seedDefaultSystemData(PDO $pdo) {
         'beltExamLimit' => '0',
         'beltExamExpiry' => '',
         'rbac_policies' => json_encode([
-            'admin' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'financials', 'expenses', 'staff', 'admissions', 'belt_exams', 'branches', 'settings', 'logs', 'whatsapp', 'reports'],
-            'global_manager' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'financials', 'expenses', 'staff', 'admissions', 'belt_exams', 'branches', 'schedules', 'support', 'reports'],
-            'branch_manager' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'financials', 'expenses', 'staff', 'admissions', 'belt_exams', 'schedules', 'support', 'reports'],
-            'receptionist' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'admissions', 'belt_exams', 'financials', 'schedules', 'support'],
-            'instructor' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'admissions', 'belt_exams', 'schedules', 'support'],
-            'viewer' => ['dashboard', 'directory', 'attendance', 'idcards', 'belt_exams', 'schedules', 'support']
+            'admin' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'financials', 'expenses', 'staff', 'admissions', 'belt_exams', 'branches', 'settings', 'logs', 'whatsapp', 'reports', 'enquiries', 'forms', 'pt', 'bmi', 'support'],
+            'global_manager' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'financials', 'expenses', 'staff', 'admissions', 'belt_exams', 'branches', 'schedules', 'support', 'reports', 'enquiries', 'forms', 'pt', 'bmi'],
+            'branch_manager' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'financials', 'expenses', 'staff', 'admissions', 'belt_exams', 'schedules', 'support', 'reports', 'enquiries', 'forms', 'pt', 'bmi'],
+            'staff' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'admissions', 'belt_exams', 'schedules', 'support', 'pt', 'bmi'],
+            'front_desk' => ['dashboard', 'directory', 'attendance', 'kiosk', 'idcards', 'admissions', 'belt_exams', 'financials', 'schedules', 'support', 'enquiries'],
+            'member' => ['membership', 'idcards', 'payments', 'support', 'profile', 'attendance', 'schedules', 'pt', 'bmi', 'plans', 'forms', 'notifications']
         ]),
         'rbac_granular_matrix' => json_encode($defaultGranularMatrix)
     ];
@@ -1247,47 +1284,78 @@ function seedDefaultSystemData(PDO $pdo) {
         ]);
     }
 
-    // 6b. Migrate legacy RBAC role rows/config keys to the canonical 8-role model.
-    // Non-destructive: only known legacy keys are renamed, unknown keys/rows are preserved.
+    // 6b. Migrate legacy RBAC role rows/config keys to the canonical six-role model.
+    // Non-destructive to user accounts and custom overrides: userPermissionsJson is preserved;
+    // obsolete role names are remapped or removed so only supported roles remain.
     try {
         $legacyRoleMap = [
             'super_admin' => 'root',
+            'root_user' => 'root',
+            'platform_admin' => 'root',
             'tenant_admin' => 'admin',
+            'administrator' => 'admin',
             'manager' => 'global_manager',
-            'staff' => 'instructor',
-            'instructur' => 'instructor',
+            'general_manager' => 'global_manager',
             'branch_admin' => 'branch_manager',
+            'instructor' => 'staff',
+            'instructur' => 'staff',
+            'trainer' => 'staff',
+            'coach' => 'staff',
+            'viewer' => 'staff',
+            'receptionist' => 'front_desk',
+            'reception' => 'front_desk',
+            'frontdesk' => 'front_desk',
             'student' => 'member',
-            'candidate' => 'member'
+            'candidate' => 'member',
+            'client' => 'member',
         ];
+        $customRoleMap = [];
+        try {
+            foreach ($pdo->query("SELECT roleKey, baseRole FROM custom_roles")->fetchAll(PDO::FETCH_ASSOC) ?: [] as $cr) {
+                $ck = strtolower(trim((string)($cr['roleKey'] ?? '')));
+                if ($ck === '') continue;
+                $cb = strtolower(trim((string)($cr['baseRole'] ?? 'staff')));
+                $cb = $legacyRoleMap[$cb] ?? $cb;
+                if (!in_array($cb, ['admin','global_manager','branch_manager','staff','front_desk','member'], true)) $cb = 'staff';
+                $customRoleMap[$ck] = $cb;
+            }
+        } catch (Throwable $e) {}
+        $canonicalRoles = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
+        $mapPolicyRole = static function ($role) use ($legacyRoleMap, $customRoleMap, $canonicalRoles) {
+            $raw = strtolower(trim((string)$role));
+            if (isset($customRoleMap[$raw])) return $customRoleMap[$raw];
+            if (strpos($raw, 'custom_') === 0) return '';
+            $mapped = $legacyRoleMap[$raw] ?? $raw;
+            if ($mapped === 'root') return '';
+            return in_array($mapped, $canonicalRoles, true) ? $mapped : '';
+        };
         $rows = $pdo->query("SELECT id, institutionId, role, permissionsJson FROM rbac_policies")->fetchAll(PDO::FETCH_ASSOC);
-        $existsStmt = $pdo->prepare("SELECT COUNT(*) FROM rbac_policies WHERE institutionId = ? AND role = ?");
+        $existsStmt = $pdo->prepare("SELECT id FROM rbac_policies WHERE institutionId = ? AND role = ? LIMIT 1");
         $renameStmt = $pdo->prepare("UPDATE rbac_policies SET role = ? WHERE id = ?");
+        $deleteStmt = $pdo->prepare("DELETE FROM rbac_policies WHERE id = ?");
         foreach ($rows as $row) {
             $rawRole = strtolower(trim((string)($row['role'] ?? '')));
-            if (!isset($legacyRoleMap[$rawRole])) continue;
-            $mapped = $legacyRoleMap[$rawRole];
-            if ($mapped === 'root') {
-                // Root permissions are implicit; drop the retired legacy row only.
-                $pdo->prepare("DELETE FROM rbac_policies WHERE id = ?")->execute([$row['id']]);
+            $mapped = $mapPolicyRole($rawRole);
+            if ($mapped === '' || !in_array($mapped, $canonicalRoles, true)) {
+                if ($mapped === '') $deleteStmt->execute([$row['id']]);
                 continue;
             }
+            if ($rawRole === $mapped) continue;
             $existsStmt->execute([$row['institutionId'], $mapped]);
-            if ((int)$existsStmt->fetchColumn() === 0) {
-                // Rename in place so the row id and customised permissions are retained.
+            if (!$existsStmt->fetchColumn()) {
                 $renameStmt->execute([$mapped, $row['id']]);
             } else {
-                error_log("[Migration RBAC] Legacy role row '{$rawRole}' kept because canonical '{$mapped}' already exists for institution '{$row['institutionId']}'");
+                // Canonical role already exists; drop the obsolete duplicate row only.
+                $deleteStmt->execute([$row['id']]);
             }
         }
-        // Rename legacy top-level role keys in config JSON blobs additively:
-        // canonical/unknown keys are preserved, legacy keys are copied to their canonical name.
-        $renameRoleKeys = static function ($data, $map) {
+        $mapMatrixKeys = static function ($data) use ($mapPolicyRole, $canonicalRoles) {
             if (!is_array($data)) return $data;
             $out = [];
             foreach ($data as $k => $v) {
                 $rawKey = strtolower(trim((string)$k));
-                $nk = $map[$rawKey] ?? $rawKey;
+                $nk = $mapPolicyRole($rawKey);
+                if ($nk === '' || !in_array($nk, $canonicalRoles, true)) continue;
                 if (isset($out[$nk])) continue; // existing canonical entry wins
                 $out[$nk] = $v;
             }
@@ -1300,16 +1368,24 @@ function seedDefaultSystemData(PDO $pdo) {
             if ($rawVal === false || $rawVal === null || $rawVal === '') continue;
             $decoded = json_decode((string)$rawVal, true);
             if (!is_array($decoded)) continue;
-            $cleaned = $renameRoleKeys($decoded, $legacyRoleMap);
+            $cleaned = $mapMatrixKeys($decoded);
             if ($cfgKey === 'rbac_granular_matrix') {
-                // Guarantee every canonical non-root role exists in the matrix (additive only)
                 foreach ($defaultGranularMatrix as $rName => $rPerms) {
                     if ($rName === 'root') continue;
+                    if (!isset($cleaned[$rName])) $cleaned[$rName] = $rPerms;
+                }
+            } else {
+                $seedFlat = json_decode((string)$defaultConfigs['rbac_policies'], true) ?: [];
+                foreach ($seedFlat as $rName => $rPerms) {
                     if (!isset($cleaned[$rName])) $cleaned[$rName] = $rPerms;
                 }
             }
             $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = ?")->execute([json_encode($cleaned), $cfgKey]);
         }
+        // Remove obsolete arithmetic challenge configuration rows and flag.
+        try {
+            $pdo->exec("DELETE FROM config WHERE `key` LIKE 'captcha_%'");
+        } catch (Throwable $e) {}
     } catch (Throwable $e) {
         error_log('[Migration RBAC Error] ' . $e->getMessage());
     }
@@ -1335,134 +1411,57 @@ function seedDefaultSystemData(PDO $pdo) {
         }
     }
 
-    // 7c. Additive RBAC upgrade: ensure existing Viewer role rows/config can file & view support
-    // tickets (the sidebar bug-report wizard is shown to every signed-in role). Existing
-    // customised support permissions are never overwritten - only a missing `support` entry is added.
+    // 7c. Enforce strict CRM access: Administrator, Global Manager, Branch Manager and
+    // Front Desk (day-to-day enquiry intake) may use CRM; Staff and Member may not.
+    // Existing enquiry records are preserved; stale grants on disallowed roles are removed.
     try {
-        $viewerSupport = ['view', 'create'];
-        $roleRows = $pdo->query("SELECT id, role, permissionsJson FROM rbac_policies")->fetchAll(PDO::FETCH_ASSOC);
+        $allowedCrmRoles = ['admin', 'global_manager', 'branch_manager', 'front_desk'];
+        // Migrations can run before auth.php is loaded (CLI provisioning/setup), so resolve
+        // legacy aliases locally without depending on the auth include order.
+        $normRoleForMigration = static function ($role) use ($legacyRoleMap) {
+            if (function_exists('normalizeRoleKey')) return normalizeRoleKey($role);
+            $raw = strtolower(trim((string)$role));
+            if ($raw === '') return '';
+            if (strpos($raw, 'custom_') === 0) return 'staff';
+            return $legacyRoleMap[$raw] ?? $raw;
+        };
+        $policyRows = $pdo->query("SELECT id, role, permissionsJson FROM rbac_policies")->fetchAll(PDO::FETCH_ASSOC);
         $updPolicy = $pdo->prepare("UPDATE rbac_policies SET permissionsJson = ?, updatedBy = 'system', updatedAt = ? WHERE id = ?");
-        foreach ($roleRows as $row) {
-            $roleKey = strtolower(trim((string)($row['role'] ?? '')));
-            if ($roleKey !== 'viewer') continue;
+        foreach ($policyRows as $row) {
+            $roleKey = $normRoleForMigration($row['role'] ?? '');
+            if (in_array($roleKey, $allowedCrmRoles, true) || $roleKey === 'root') continue;
             $perms = json_decode((string)($row['permissionsJson'] ?? ''), true);
-            if (!is_array($perms)) $perms = [];
-            if (isset($perms['support']) && is_array($perms['support'])) continue;
-            $perms['support'] = $viewerSupport;
-            $updPolicy->execute([json_encode($perms), $now, $row['id']]);
+            if (!is_array($perms)) continue;
+            $changed = false;
+            foreach (['enquiries', 'crm', 'leads'] as $k) {
+                if (array_key_exists($k, $perms)) { unset($perms[$k]); $changed = true; }
+            }
+            if ($changed) $updPolicy->execute([json_encode($perms), $now, $row['id']]);
         }
         foreach (['rbac_granular_matrix', 'rbac_policies'] as $cfgKey) {
             $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ?");
             $sel->execute([$cfgKey]);
-            $rawVal = $sel->fetchColumn();
-            if ($rawVal === false || $rawVal === null || $rawVal === '') continue;
-            $decoded = json_decode((string)$rawVal, true);
-            if (!is_array($decoded) || !isset($decoded['viewer'])) continue;
-            $viewerVal = $decoded['viewer'];
+            $decoded = json_decode((string)$sel->fetchColumn(), true);
+            if (!is_array($decoded)) continue;
             $changed = false;
-            if ($cfgKey === 'rbac_granular_matrix') {
-                if (is_array($viewerVal) && !isset($viewerVal['support'])) {
-                    $viewerVal['support'] = $viewerSupport;
-                    $changed = true;
-                }
-            } elseif (is_array($viewerVal) && !in_array('support', $viewerVal, true)) {
-                $viewerVal[] = 'support';
-                $changed = true;
-            }
-            if ($changed) {
-                $decoded['viewer'] = $viewerVal;
-                $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = ?")->execute([json_encode($decoded), $cfgKey]);
-            }
-        }
-    } catch (Throwable $e) {
-        error_log('[Migration RBAC 7c Error] ' . $e->getMessage());
-    }
-
-    // 7d. One-time additive CRM upgrade: installs created before the CRM module never had an
-    // `enquiries` entry for read-only roles. Grant the documented read-only default once; the
-    // marker prevents re-granting after ROOT deliberately removes it.
-    try {
-        $markerStmt = $pdo->prepare("SELECT COUNT(*) FROM config WHERE `key` = 'migration_crm_readonly_roles_v1'");
-        $markerStmt->execute();
-        if ((int)$markerStmt->fetchColumn() === 0) {
-            $crmReadOnlyRoles = ['viewer', 'instructor'];
-            $roleRows = $pdo->query("SELECT id, role, permissionsJson FROM rbac_policies")->fetchAll(PDO::FETCH_ASSOC);
-            $updPolicy = $pdo->prepare("UPDATE rbac_policies SET permissionsJson = ?, updatedBy = 'system', updatedAt = ? WHERE id = ?");
-            foreach ($roleRows as $row) {
-                $roleKey = strtolower(trim((string)($row['role'] ?? '')));
-                if (!in_array($roleKey, $crmReadOnlyRoles, true)) continue;
-                $perms = json_decode((string)($row['permissionsJson'] ?? ''), true);
-                if (!is_array($perms) || array_key_exists('enquiries', $perms)) continue;
-                $perms['enquiries'] = ['view'];
-                $updPolicy->execute([json_encode($perms), $now, $row['id']]);
-            }
-            $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = 'rbac_granular_matrix'");
-            $sel->execute();
-            $matrix = json_decode((string)$sel->fetchColumn(), true);
-            if (is_array($matrix)) {
-                $changed = false;
-                foreach ($crmReadOnlyRoles as $roleKey) {
-                    if (isset($matrix[$roleKey]) && is_array($matrix[$roleKey]) && !array_key_exists('enquiries', $matrix[$roleKey])) {
-                        $matrix[$roleKey]['enquiries'] = ['view'];
-                        $changed = true;
+            foreach ($decoded as $roleKey => $perms) {
+                $rk = $normRoleForMigration($roleKey);
+                if (in_array($rk, $allowedCrmRoles, true) || $rk === 'root' || !is_array($perms)) continue;
+                if ($cfgKey === 'rbac_granular_matrix') {
+                    foreach (['enquiries', 'crm', 'leads'] as $k) {
+                        if (array_key_exists($k, $perms)) { unset($perms[$k]); $changed = true; }
                     }
+                } else {
+                    $before = count($perms);
+                    $perms = array_values(array_filter($perms, static fn($p) => !in_array(strtolower((string)$p), ['enquiries', 'crm', 'leads'], true)));
+                    if (count($perms) !== $before) $changed = true;
                 }
-                if ($changed) {
-                    $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = 'rbac_granular_matrix'")->execute([json_encode($matrix)]);
-                }
+                $decoded[$roleKey] = $perms;
             }
-            $pdo->prepare("INSERT INTO config (`key`, `value`) VALUES ('migration_crm_readonly_roles_v1', ?)")->execute([$now]);
+            if ($changed) $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = ?")->execute([json_encode($decoded), $cfgKey]);
         }
     } catch (Throwable $e) {
-        error_log('[Migration RBAC 7d Error] ' . $e->getMessage());
-    }
-
-    // 7d-2. Enforce strict CRM access: only ADMIN, Global Manager and Branch Manager may use CRM.
-    // Existing enquiry records are preserved; only stale read-only grants on other roles are removed.
-    try {
-        $markerStmt = $pdo->prepare("SELECT COUNT(*) FROM config WHERE `key` = 'migration_crm_manager_only_v1'");
-        $markerStmt->execute();
-        if ((int)$markerStmt->fetchColumn() === 0) {
-            $allowedCrmRoles = ['admin', 'global_manager', 'branch_manager'];
-            $policyRows = $pdo->query("SELECT id, role, permissionsJson FROM rbac_policies")->fetchAll(PDO::FETCH_ASSOC);
-            $updPolicy = $pdo->prepare("UPDATE rbac_policies SET permissionsJson = ?, updatedBy = 'system', updatedAt = ? WHERE id = ?");
-            foreach ($policyRows as $row) {
-                $roleKey = normalizeRoleKey($row['role'] ?? '');
-                if (in_array($roleKey, $allowedCrmRoles, true) || $roleKey === 'root') continue;
-                $perms = json_decode((string)($row['permissionsJson'] ?? ''), true);
-                if (!is_array($perms)) continue;
-                $changed = false;
-                foreach (['enquiries', 'crm', 'leads'] as $k) {
-                    if (array_key_exists($k, $perms)) { unset($perms[$k]); $changed = true; }
-                }
-                if ($changed) $updPolicy->execute([json_encode($perms), $now, $row['id']]);
-            }
-            foreach (['rbac_granular_matrix', 'rbac_policies'] as $cfgKey) {
-                $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ?");
-                $sel->execute([$cfgKey]);
-                $decoded = json_decode((string)$sel->fetchColumn(), true);
-                if (!is_array($decoded)) continue;
-                $changed = false;
-                foreach ($decoded as $roleKey => $perms) {
-                    $rk = normalizeRoleKey($roleKey);
-                    if (in_array($rk, $allowedCrmRoles, true) || $rk === 'root' || !is_array($perms)) continue;
-                    if ($cfgKey === 'rbac_granular_matrix') {
-                        foreach (['enquiries', 'crm', 'leads'] as $k) {
-                            if (array_key_exists($k, $perms)) { unset($perms[$k]); $changed = true; }
-                        }
-                    } else {
-                        $before = count($perms);
-                        $perms = array_values(array_filter($perms, static fn($p) => !in_array(strtolower((string)$p), ['enquiries', 'crm', 'leads'], true)));
-                        if (count($perms) !== $before) $changed = true;
-                    }
-                    $decoded[$roleKey] = $perms;
-                }
-                if ($changed) $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = ?")->execute([json_encode($decoded), $cfgKey]);
-            }
-            $pdo->prepare("INSERT INTO config (`key`, `value`) VALUES ('migration_crm_manager_only_v1', ?)")->execute([$now]);
-        }
-    } catch (Throwable $e) {
-        error_log('[Migration RBAC 7d-2 Error] ' . $e->getMessage());
+        error_log('[Migration RBAC CRM Error] ' . $e->getMessage());
     }
 
     // 7e. Attendance status casing: counts match lowercase values; older syncs stored client casing.
@@ -1606,7 +1605,7 @@ function importLegacyJsonIntoSql(PDO $pdo, array $raw) {
                 $pass,
                 $u['name'] ?? 'User',
                 $u['email'] ?? '',
-                $u['role'] ?? 'receptionist',
+                $u['role'] ?? 'front_desk',
                 $branchId,
                 json_encode([$branchId]),
                 $u['status'] ?? 'active',

@@ -1,6 +1,6 @@
 # OxyFit — Hosting, Domains & Deployment
 
-This guide covers cPanel/Hostinger, Apache/LiteSpeed and Nginx deployments, the three release archives, the 10-step installation wizard, multi-domain/tenant routing, the documentation portal, demo-data cron jobs, HTTPS/canonical URLs and known limitations.
+This guide covers cPanel/Hostinger, Apache/LiteSpeed and Nginx deployments, the four release archives, the 10-step installation wizard, multi-domain/tenant routing, the documentation portal, the standalone legal policy site, demo-data cron jobs, HTTPS/canonical URLs and known limitations.
 
 ## What you are installing
 
@@ -8,18 +8,19 @@ This project folder is the complete OxyFit application. Create release archives 
 
 ### Release archives (same version for every package)
 
-Run `./scripts/package-release.sh` from the project folder to build three archives using the version in `version.txt`:
+Run `./scripts/package-release.sh` from the project folder to build four archives using the version in `version.txt`:
 
-- `oxyfit-core-<version>.zip` — core application for the app host (no `public/`, local database, secrets, install lock, tests or runtime uploads/backups content).
-- `oxyfit-public-<version>.zip` — contents of `public/` for the public website host `https://www.oxyfit.org/` (includes `_domains.php`, assets, data and the docs renderer; canonical docs links always point to `https://docs.oxyfit.org/`).
+- `oxyfit-core-<version>.zip` — core application for the app host (no `public/`, `legal/`, local database, secrets, install lock, tests or runtime uploads/backups content).
+- `oxyfit-public-<version>.zip` — contents of `public/` for the public website host `https://www.oxyfit.org/` (includes `_domains.php`, assets, data and the docs renderer; canonical docs links always point to `https://docs.oxyfit.org/` and legal links to `https://legal.oxyfit.org/`).
 - `oxyfit-docs-<version>.zip` — contents of `public/docs/` plus `_domains.php` for standalone documentation hosting at `https://docs.oxyfit.org/` (extract at that host's root; legacy `docs.oxyfit.app` redirects there).
+- `oxyfit-legal-<version>.zip` — contents of `legal/` plus `_domains.php` for standalone legal policy hosting at `https://legal.oxyfit.org/` (extract at that host's root).
 
-All three archives share the exact `version.txt` number. Keep hidden `.htaccess` files when uploading.
+All four archives share the exact `version.txt` number. Keep hidden `.htaccess` files when uploading. The legal content is an OxyFit-specific draft requiring legal review before publication.
 
 ## Requirements
 
 - PHP 7.4+ compatible, PHP 8.1+ recommended, with `pdo_sqlite` and/or `pdo_mysql`, `curl`, `mbstring`, `openssl`, `json` (GD recommended for images).
-- `config/`, `uploads/` and `backups/` must be **writable** by the web server. The wizard's **Create & Fix Permissions** action is POST + CSRF protected (and requires a ROOT session on an installed site); otherwise `chmod 755` as appropriate for your host.
+- `config/`, `uploads/` and `backups/` must be **writable** by the web server. The wizard's **Create & Fix Permissions** action is POST + CSRF protected (and requires a platform-operator session on an installed site); otherwise `chmod 755` as appropriate for your host.
 - Apache + `mod_rewrite` (or LiteSpeed equivalent) is recommended so the bundled `.htaccess` rules provide clean URLs, `/docs` routing, security headers and private-file blocking. cPanel/Hostinger enable this by default.
 - HTTPS in production. Set `OXYFIT_ENV=production`, `OXYFIT_SITE_URL`/`APP_URL` and, behind a CDN/proxy, `OXYFIT_TRUSTED_PROXIES`. Do not set `OXYFIT_LOCAL_DEV_PASSWORD` in production.
 - A cron facility (cPanel cron, system crontab or an external URL cron) for scheduled jobs and optional hourly demo-data restoration.
@@ -33,7 +34,7 @@ On a fresh deployment, opening `/` redirects to the clean `/setup` URL (never ex
 3. **Database Configuration** — choose MySQL/MariaDB or SQLite, enter credentials and run **Test Database Connection**. Existing databases can be synced (keep data, add missing tables/columns) or reset in fresh mode.
 4. **Application Configuration** — application title/subtitle, timezone, optional base URL and optional branding uploads/URLs.
 5. **Organisation / Tenant Setup** — organisation name/code and business category (sets default modules, terminology and fee presets).
-6. **ROOT / Administrator Account** — create the platform owner (`root`, fixed username) and the default organisation administrator (`admin`), with your own passwords. There are no universal passwords or auth bypasses.
+6. **Platform Operator / Administrator Account** — create the platform operator (`root`, fixed username) and the default organisation Administrator (`admin`), with your own passwords. There are no universal passwords or auth bypasses.
 7. **Module Selection** — choose optional modules such as New Admissions and Belt Exams. Core modules are always included; module access can be changed later without deleting data.
 8. **Optional Demo Data Import** — opt in to a clearly marked demo dataset (five records per applicable category with valid relationships). Skip for a clean production install.
 9. **Review & Apply** — confirm all values and install.
@@ -44,7 +45,7 @@ Progress and non-secret draft values are stored in the browser session so a refr
 ## cPanel / Hostinger steps
 
 1. Upload the release archive (or application files) in File Manager and extract into `public_html/` or the site's document root. Keep the app at a single document root; avoid leaving a nested wrapper folder in the URL path.
-2. For a separate public website or docs host, upload `oxyfit-public-<version>.zip` or `oxyfit-docs-<version>.zip` to that host's document root instead.
+2. For a separate public website, docs or legal host, upload `oxyfit-public-<version>.zip`, `oxyfit-docs-<version>.zip` or `oxyfit-legal-<version>.zip` to that host's document root instead.
 3. Keep hidden files such as `.htaccess` (enable "show hidden files" in the file manager/FTP client).
 4. Open the domain in a browser. The wizard appears on first access.
 5. Choose **MySQL/MariaDB** (create a DB + user in cPanel first) or **SQLite** (single local file, simplest for testing). Run the connection test.
@@ -57,9 +58,10 @@ OxyFit resolves the active organisation from the validated request hostname, nev
 
 | Host pattern | Purpose | Behaviour |
 | --- | --- | --- |
-| `www.oxyfit.org` | Public website | Marketing, product, solutions, company, legal, FAQ, contact, demo booking and public Bug Tracker |
+| `www.oxyfit.org` | Public website | Marketing, product, solutions, company, FAQ, contact, demo booking and public Bug Tracker |
 | `oxyfit.org` | Bare public domain | `301` redirect to `https://www.oxyfit.org/` |
 | `docs.oxyfit.org` | Documentation | Docs only; app/API/public paths return `421` |
+| `legal.oxyfit.org` | Legal policies | Standalone OxyFit legal site only; app/API/public paths return `421` |
 | `www.oxyfit.app` | Legacy public host | `301` redirect to `https://www.oxyfit.org/` |
 | `docs.oxyfit.app` | Legacy docs host | `301` redirect to `https://docs.oxyfit.org/` (strips `/docs`) |
 | `oxyfit.app` | SaaS base / API | App shell, APIs and mobile config; optional public redirect when `OXYFIT_APEX_REDIRECT_TO_PUBLIC=1` |
@@ -75,17 +77,18 @@ OxyFit resolves the active organisation from the validated request hostname, nev
 
 ### DNS and TLS checklist
 
-- Point `www.oxyfit.org` and the bare `oxyfit.org` (which redirects to `www`) to the public website server; `docs.oxyfit.org` to the documentation server; and `oxyfit.app`, `app.oxyfit.app`, `demo.oxyfit.app`, `cust1.oxyfit.app` and any used tenant labels to the SaaS/core server with A/AAAA or CNAME records. Optionally keep `www.oxyfit.app` and `docs.oxyfit.app` pointing at their servers so legacy URLs redirect to the canonical `.org` hosts.
+- Point `www.oxyfit.org` and the bare `oxyfit.org` (which redirects to `www`) to the public website server; `docs.oxyfit.org` to the documentation server; `legal.oxyfit.org` to the legal policy server; and `oxyfit.app`, `app.oxyfit.app`, `demo.oxyfit.app`, `cust1.oxyfit.app` and any used tenant labels to the SaaS/core server with A/AAAA or CNAME records. Optionally keep `www.oxyfit.app` and `docs.oxyfit.app` pointing at their servers so legacy URLs redirect to the canonical `.org` hosts.
 - For subdomain tenants (`demo.oxyfit.app`, `cust1.oxyfit.app`, …), add a wildcard DNS record such as `*.oxyfit.app` and a TLS certificate covering `*.oxyfit.app` (or individual certificates per host). Without wildcard DNS/TLS, each tenant subdomain must be added separately.
 - Custom domains need their own DNS record and TLS certificate. The custom hostname must also be configured on the tenant (`institutions.domain`) and permitted by the host allowlist/environment. Do not rely on request parameters for tenant selection.
 - Redirect all HTTP traffic to HTTPS at the web server or CDN. Canonical public traffic (including `http://oxyfit.org`/`http://www.oxyfit.org`, `www.oxyfit.app` and legacy hosts) must `301` to `https://www.oxyfit.org/`. Bare `oxyfit.org` redirects to `https://www.oxyfit.org/`. On cPanel/LiteSpeed/Apache the bundled `.htaccess` rules enforce HTTPS and canonical host redirects; if you use custom env overrides, update the server rules to match.
-- cPanel/SSL checklist: create each subdomain/document root, run AutoSSL (or upload a wildcard certificate) for `oxyfit.org`, `www.oxyfit.org`, `docs.oxyfit.org`, `oxyfit.app`, `*.oxyfit.app`, enable Force HTTPS Redirect, confirm LiteSpeed/Apache `mod_rewrite` is active, and keep hidden `.htaccess` files on upload. The public and docs sites can be deployed as standalone packages; the core app must not serve the public website.
+- cPanel/SSL checklist: create each subdomain/document root, run AutoSSL (or upload a wildcard certificate) for `oxyfit.org`, `www.oxyfit.org`, `docs.oxyfit.org`, `legal.oxyfit.org`, `oxyfit.app`, `*.oxyfit.app`, enable Force HTTPS Redirect, confirm LiteSpeed/Apache `mod_rewrite` is active, and keep hidden `.htaccess` files on upload. The public, docs and legal sites can be deployed as standalone packages; the core app must not serve the public website.
 - Set environment values in `.env` or hosting environment variables:
 
 ```ini
 OXYFIT_ENV=production
 OXYFIT_PUBLIC_SITE_URL=https://www.oxyfit.org
 OXYFIT_DOCS_URL=https://docs.oxyfit.org
+OXYFIT_LEGAL_URL=https://legal.oxyfit.org
 OXYFIT_SAAS_URL=https://oxyfit.app
 OXYFIT_LOGIN_URL=https://oxyfit.app/
 OXYFIT_API_URL=https://oxyfit.app/api
@@ -101,7 +104,7 @@ OXYFIT_ALLOWED_HOSTS=demo.oxyfit.app,cust1.oxyfit.app
 # OXYFIT_NOREPLY_EMAIL=noreply@oxyfit.org
 # OXYFIT_PUBLIC_EMAIL=enquiry@oxyfit.org
 # OXYFIT_PUBLIC_PHONE=+91 80070 60308
-# OXYFIT_ANDROID_APP_URL=https://play.google.com/store/apps/details?id=com.conzex.oxyfit
+# OXYFIT_ANDROID_APP_URL=
 # OXYFIT_IOS_APP_URL=
 # Never enable in production:
 # OXYFIT_ALLOW_UNKNOWN_HOSTS=1
@@ -186,6 +189,29 @@ server {
 
 Set `OXYFIT_DOCS_BASE_PATH` and `OXYFIT_DOCS_CANONICAL_BASE` when the standalone docs folder is deployed under a subfolder.
 
+Standalone legal host (`root /var/www/oxyfit-legal`; HTTP redirects to `https://legal.oxyfit.org` at the server/proxy as well):
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name legal.oxyfit.org;
+    root /var/www/oxyfit-legal;
+    index index.php;
+
+    location ~ ^/(_domains\.php|content|manifest\.php) { rewrite ^ /index.php last; }
+    location ~ \.(md|json)$ { rewrite ^ /index.php last; }
+    location / { try_files $uri $uri/ /index.php?$query_string; }
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_param HTTP_HOST $http_host;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/php-fpm.sock;
+    }
+}
+```
+
+Legal policy pages are drafts pending qualified legal review; keep the review banner and draft status until approval.
+
 ## Cron, scheduled jobs and demo restoration
 
 Scheduled jobs and the queue worker run through `api/cron.php`. The hourly demo restoration is idempotent and uses a short-lived database lock to prevent overlapping runs.
@@ -199,7 +225,7 @@ Scheduled jobs and the queue worker run through `api/cron.php`. The hourly demo 
 Never paste the `*/5 * * * *` schedule into a cPanel **Command** field; cPanel has separate schedule fields.
 
 - **URL cron** — call `https://oxyfit.app/api/cron.php` with header `X-Cron-Secret: <secret>` (shown on the wizard completion screen and stored encrypted in config). Secrets are accepted only via the header, never the query string. Do not use `/api/cron/update` — that is the git self-updater, not the queue worker.
-- **Demo restoration only** — `https://oxyfit.app/api/cron/demo-restore` accepts `GET`/`POST` with the same `X-Cron-Secret` header, CLI access, or an authenticated ROOT session (the UI **Run Restoration Now** button uses the ROOT API). Use `force=1` only when an immediate recreation is intended.
+- **Demo restoration only** — `https://oxyfit.app/api/cron/demo-restore` accepts `GET`/`POST` with the same `X-Cron-Secret` header, CLI access, or an authenticated platform-operator session (the UI **Run Restoration Now** button uses the platform-operator API). Use `force=1` only when an immediate recreation is intended.
 - Restoration creates the demo batch only for organisations with an active demo batch and automatic restoration enabled. If no demo batch exists, or the next run is not yet due, the scheduler skips without creating data. Results, errors, timestamps and the next due time appear in **System → Demo Data Management** and the audit log.
 
 ### Hosted demo workspace (`demo.oxyfit.app`)
@@ -208,13 +234,14 @@ Never paste the `*/5 * * * *` schedule into a cPanel **Command** field; cPanel h
 
 ```bash
 OXYFIT_DEMO_ADMIN_PASSWORD='...' OXYFIT_DEMO_MANAGER_PASSWORD='...' \
-OXYFIT_DEMO_TRAINER_PASSWORD='...' OXYFIT_DEMO_MEMBER_PASSWORD='...' \
+OXYFIT_DEMO_BRANCH_MANAGER_PASSWORD='...' OXYFIT_DEMO_TRAINER_PASSWORD='...' \
+OXYFIT_DEMO_FRONTDESK_PASSWORD='...' OXYFIT_DEMO_MEMBER_PASSWORD='...' \
 php scripts/setup_demo_tenant.php --show
 ```
 
-The idempotent script creates/updates the `demo` organisation with default OxyFit branding, two demo branches, the accounts `demo.admin`, `demo.manager`, `demo.trainer` and `demo.member`, and imports the controlled demo dataset (five records per category). It links `demo.member` to a demo member record and enables automatic hourly restoration. Passwords come from env vars; generated passwords are printed once by `--show` and only hashes are stored. `--force` resets passwords from env values and replaces the dataset; `--no-data` skips data import.
+The idempotent script creates/updates the `demo` organisation with default OxyFit branding, two demo branches, one demo account for each canonical role (`demo.admin`, `demo.manager`, `demo.branchmanager`, `demo.trainer`, `demo.frontdesk`, `demo.member`), and imports the controlled demo dataset (five records per category). It links `demo.member` to a demo member record and enables automatic hourly restoration. Passwords come from env vars; generated passwords are printed once by `--show` and only hashes are stored. `--force` resets passwords from env values and replaces the dataset; `--no-data` skips data import.
 
-Point `demo.oxyfit.app` DNS/TLS at the SaaS server alongside the wildcard `*.oxyfit.app` record, then set `OXYFIT_DEMO_LOGIN_HINT` in the environment to the public sign-in instructions displayed on the demo host login card. On the demo host, only accounts belonging to the `demo` organisation (or platform administrators) can sign in; other tenants' accounts are rejected by host-tenant binding. Reset or restore content with **System → Demo Data Management**, `php scripts/setup_demo_tenant.php --force`, or the cron `api/cron/demo-restore` job. Never seed real customer data into the demo organisation. See the Demo data management docs page for details.
+Point `demo.oxyfit.app` DNS/TLS at the SaaS server alongside the wildcard `*.oxyfit.app` record, then set `OXYFIT_DEMO_LOGIN_HINT` in the environment to the public sign-in instructions displayed on the demo host login card. On the demo host, only accounts belonging to the `demo` organisation (or platform operators) can sign in; other tenants' accounts are rejected by host-tenant binding. Reset or restore content with **System → Demo Data Management**, `php scripts/setup_demo_tenant.php --force`, or the cron `api/cron/demo-restore` job. Never seed real customer data into the demo organisation. See the Demo data management docs page for details.
 
 ## Documentation (`https://docs.oxyfit.org/`)
 
@@ -228,9 +255,9 @@ The documentation portal is self-contained in `public/docs/` and has 31 sections
 ## Public website and contact details
 
 - Public pages live in `public/` and resolve without extensions: `/public/` locally and `/` on `www.oxyfit.org`. Canonical addresses are `https://www.oxyfit.org/` plus `/about`, `/product`, `/features`, `/solutions`, `/company`, `/contact`, `/support`, `/faq`, `/demo`, `/bugs`, `/privacy`, `/terms`, `/cookie` and `/login`. Documentation links point to `https://docs.oxyfit.org/`, and customer login points to `https://oxyfit.app/` (both from central config).
-- Public pricing lives at `/pricing` and is driven by ROOT-controlled platform pricing configuration. One branch is included in the base subscription; additional branches are mandatory paid add-ons. The quote endpoint recomputes totals server-side, and checkout remains disabled until the platform owner configures rates and enables checkout. Unconfigured pricing shows a contact-for-quote state instead of invented rates. Tenant membership fees and receipt tax settings are separate.
-- **Book a Demo** and the contact form collect contact details, business name, contact person, email, phone, business category, approximate users, preferred demo date/time/details and message. `/api/public/contact` validates these server-side, uses honeypot + captcha + rate limiting, stores leads in the tenant CRM (`enquiries`) accessible to authorised platform/CRM users, and notifies `OXYFIT_PRODUCT_EMAIL`.
-- **Public Bug Tracker** lives at `https://www.oxyfit.org/bugs` and posts to `/api/public/bug-report`. Reports are stored in the private `public_bug_reports` table (never exposing internal bug reports or customer data) and can be listed/updated only through the ROOT-only `/api/public-bug-reports` API. Internal Bug Tracker pages and `/api/bug-reports` stay private inside the SaaS app.
+- Public pricing lives at `/pricing` and is driven by platform-controlled pricing configuration. One branch is included in the base subscription; additional branches are mandatory paid add-ons. The quote endpoint recomputes totals server-side, and checkout remains disabled until the platform owner configures rates and enables checkout. Unconfigured pricing shows a contact-for-quote state instead of invented rates. Tenant membership fees and receipt tax settings are separate.
+- **Book a Demo** and the contact form collect contact details, business name, contact person, email, phone, business category, approximate users, preferred demo date/time/details and message. `/api/public/contact` validates these server-side, uses invisible signed form tokens + honeypot + rate limiting, stores leads in the tenant CRM (`enquiries`) accessible to authorised platform/CRM users, and notifies `OXYFIT_PRODUCT_EMAIL`.
+- **Public Bug Tracker** lives at `https://www.oxyfit.org/bugs` and posts to `/api/public/bug-report`. Reports are stored in the private `public_bug_reports` table (never exposing internal bug reports or customer data) and can be listed/updated only through the platform-operator-only `/api/public-bug-reports` API. Internal Bug Tracker pages and `/api/bug-reports` stay private inside the SaaS app.
 - Keep `public/.htaccess` next to the public files. It redirects old `.php`/`.html` addresses to clean URLs, redirects `www.oxyfit.app`/bare `oxyfit.org`/HTTP to `https://www.oxyfit.org/`, serves clean pages, maps `/docs/*` to the docs renderer/redirect, blocks internal files (`_layout.php`, `_domains.php`) and returns OxyFit's own 404 page. Old `/public/...` links on a standalone public host redirect to the same page at the root.
 - The public **Login** and **Live demo** buttons open the hosted demo sign-in page (`https://demo.oxyfit.app` by default; override `OXYFIT_DEMO_URL` / `OXYFIT_LOGIN_URL`).
 - Purpose email identities are `notify@oxyfit.org` (automated notifications), `enquiry@oxyfit.org` (public enquiries, demos and subscriptions), `support@oxyfit.org` (technical support/helpdesk) and `noreply@oxyfit.org` (outbound transactional do-not-reply). Phone: `+91 80070 60308`. Override per deployment with `OXYFIT_NOTIFY_EMAIL`, `OXYFIT_ENQUIRY_EMAIL`, `OXYFIT_SUPPORT_EMAIL`, `OXYFIT_NOREPLY_EMAIL`, `OXYFIT_PUBLIC_EMAIL` and `OXYFIT_PUBLIC_PHONE`, or set tenant-specific details in Branding & Application Configuration.
@@ -243,14 +270,14 @@ Default core product branding is centralised across the app, setup wizard, publi
 
 - Setup locks itself after completion and redirects away from `/setup`. Use `/setup?force=1` only from an authenticated platform-administrator session (or delete `config/installed.lock` + `config/database.php` for a deliberate reinstall).
 - Keep `.htaccess` intact — it blocks direct web access to `config/`, `includes/`, `scripts/`, `tests/`, backups, archives, `.sqlite`, `db.json`, `version.txt`, `public/_*.php` and dotfiles, redirects legacy hosts, and sets CSP/security headers. `public/.htaccess` and `public/docs/.htaccess` protect the website/docs deployments and block `_domains.php`/`_layout.php`.
-- Built-in database exports (platform administrator only) redact password/token/secret columns and `config` secret keys. For complete disaster recovery use `mysqldump` or a filesystem snapshot of the SQLite file.
+- Built-in database exports (platform operator only) redact password/token/secret columns and `config` secret keys. For complete disaster recovery use `mysqldump` or a filesystem snapshot of the SQLite file.
 - First boot after an update runs additive, non-destructive migrations automatically (including demo-data marker columns/tables and session/auth columns). No existing business table is dropped or recreated.
 - Delete `config/.bootstrap_credentials.json` after recording the generated passwords safely; the wizard's one-time credential download expires after 15 minutes.
 - Normal sign-out clears the auth notice. Inactivity/expired/invalid/forced-sign-out reasons are classified by the backend and shown only when genuine.
 
 ## Re-running the installer on a live deployment
 
-- Open `/setup?force=1` as an authenticated platform administrator. The wizard re-verifies the schema and **overwrites the `root` / `admin` passwords with the values you enter**. After finishing, log in with those exact values.
+- Open `/setup?force=1` as an authenticated platform operator. The wizard re-verifies the schema and **overwrites the platform operator (`root`) / Administrator (`admin`) passwords with the values you enter**. After finishing, log in with those exact values.
 - For a **true fresh install** (for example after uploading a new release over an old deployment), first delete stale runtime files from the domain root, or the old database/lock is reused:
   - `db.json` (legacy import source)
   - `oxyfit_manager.sqlite`, `oxyfit_manager.sqlite-wal`, `oxyfit_manager.sqlite-shm`
@@ -288,7 +315,7 @@ The bundled rules redirect GET/HEAD requests to clean URLs, return docs/website 
 
 - The bundled `.htaccess` routing, canonical redirects and security headers target Apache/LiteSpeed. Nginx and other servers require equivalent configuration (examples above); host-specific rewrite behaviour must be verified on the target host.
 - Multi-domain routing depends on DNS and TLS being provisioned for each hostname. Wildcard certificates/records are recommended for arbitrary tenant subdomains; custom domains require per-domain configuration and certificates.
-- Tenant selection is hostname-based and requires configured mappings; arbitrary hostnames are rejected by design. Platform administrators can cross tenant boundaries; tenant admins cannot.
+- Tenant selection is hostname-based and requires configured mappings; arbitrary hostnames are rejected by design. Platform operators can cross tenant boundaries; tenant Administrators cannot.
 - Automatic demo restoration relies on an external cron trigger; OxyFit does not run a background daemon. Manual runs are available from the UI/API/CLI.
 - Mail, WhatsApp, payment gateway and OIDC integrations are optional and require their own credentials/network access; unavailable providers do not block core operations.
 - Demo data is clearly marked and intended for demonstrations/training. Verify what is enabled before sharing a public demo environment.

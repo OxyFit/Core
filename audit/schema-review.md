@@ -6,17 +6,19 @@
 ## Schema/migration state
 - MySQL schema defines the core platform tables in `schema.sql`; callable/idempotent migrations in `includes/migrations.php` add missing tables, columns, indexes and role/CRM migrations for both SQLite and MySQL drivers.
 - New module tables added: `tenant_subscriptions`, `tenant_subscription_history`, `api_refresh_tokens`, `api_devices`, `pt_trainer_profiles`, `member_bmi_record_audit`, `member_bmi_goals`, plus supporting PT/dynamic-forms/support-attachment tables/indexes already represented in `schema.sql`/migrations.
+- Tenant branding overrides stored in additive `institutions.brandingConfigJson` column (whitelisted keys only; legacy institution columns synchronised for `inst_default`). RBAC migration maps canonical roles/aliases, retires custom roles safely and prunes obsolete `captcha_*` config rows without touching customer records.
 - New helper `oxyfitMigrateAddPerformanceIndexes($pdo, $driver)` adds missing indexes idempotently:
   - SQLite: `CREATE [UNIQUE] INDEX IF NOT EXISTS ...`
   - MySQL: checks `SHOW INDEX` then `ALTER TABLE ... ADD [UNIQUE] INDEX ...`
   - Per-table errors are logged and do not abort unrelated migrations.
-- Destructive schema operations were avoided; no tables/columns were dropped. Existing data on the audit copy was preserved.
+- Destructive schema operations were avoided; no customer tables/columns were dropped. Existing data on the audit copy was preserved; obsolete `captcha_*` config rows are intentionally pruned. Permanent migration test `tests/test_migration_rbac.php` passes 26/0.
 
 ## Schema inspection on migrated copy
 - Database: `/tmp/oxyfit_schema_review.sqlite` (copy of local DB, migrated by current code).
 - `PRAGMA integrity_check`: **ok**.
 - Tables present: **79** (includes runtime/support/API/forms/PT/BMI/subscription tables).
 - Code-to-schema consistency check (`inspectSchemaAgainstCodebase()`): `missingTables=[]`, `missingColumns=[]`, `needsMigration=false`.
+- Final isolated demo DB (`demo.sqlite`) check: 79 tables, no missing schema objects, zero orphan/duplicate records; six role accounts and relationally consistent demo records (60 records/12 categories).
 - Orphan/integrity checks: 0 orphans for tenant/branch/user/form/subscription/API/support relationships; duplicate checks: 0.
 - Note: no DB-level foreign key constraints are declared; integrity is enforced by application services and migration/audit checks.
 
@@ -36,7 +38,7 @@
     - `oxyfit_project.tar.gz` (project snapshot)
     - `oxyfit_manager.sqlite` (DB copy)
     - `oxyfit_git_20261226_220934.bundle` (git history bundle)
-- Release archives built with `scripts/package-release.sh` (core/public/docs zip) are excluded from git and not web-served.
+- Release archives built with `scripts/package-release.sh` (`oxyfit-core`, `oxyfit-public`, `oxyfit-docs`, `oxyfit-legal` zips) are excluded from git and not web-served.
 - Recommended production backup before deploy: provider snapshot + verified restore test + file backup of `config/`/`uploads/`/`backups/`.
 
 ## Residual recommendations

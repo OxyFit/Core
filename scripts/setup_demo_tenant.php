@@ -9,7 +9,9 @@
  * Usage:
  *   OXYFIT_DEMO_ADMIN_PASSWORD='...' \
  *   OXYFIT_DEMO_MANAGER_PASSWORD='...' \
+ *   OXYFIT_DEMO_BRANCH_MANAGER_PASSWORD='...' \
  *   OXYFIT_DEMO_TRAINER_PASSWORD='...' \
+ *   OXYFIT_DEMO_FRONTDESK_PASSWORD='...' \
  *   OXYFIT_DEMO_MEMBER_PASSWORD='...' \
  *   php scripts/setup_demo_tenant.php
  *
@@ -121,10 +123,12 @@ echo "Branches ready: " . implode(', ', array_map(static fn($b) => $b['code'], $
 
 // 3. Demo accounts. Passwords come from environment or are generated once and printed.
 $accountDefs = [
-    ['username' => 'demo.admin', 'name' => 'Demo Admin', 'role' => 'admin', 'designation' => 'Tenant Administrator', 'branchId' => 'demo_hq', 'env' => 'OXYFIT_DEMO_ADMIN_PASSWORD'],
-    ['username' => 'demo.manager', 'name' => 'Demo Manager', 'role' => 'global_manager', 'designation' => 'Operations Manager', 'branchId' => 'demo_hq', 'env' => 'OXYFIT_DEMO_MANAGER_PASSWORD'],
-    ['username' => 'demo.trainer', 'name' => 'Demo Trainer', 'role' => 'instructor', 'designation' => 'Personal Trainer', 'branchId' => 'demo_kora', 'env' => 'OXYFIT_DEMO_TRAINER_PASSWORD'],
-    ['username' => 'demo.member', 'name' => 'Demo Member', 'role' => 'member', 'designation' => 'Member', 'branchId' => 'demo_hq', 'env' => 'OXYFIT_DEMO_MEMBER_PASSWORD'],
+    ['username' => 'demo.admin', 'name' => 'Demo Administrator', 'role' => 'admin', 'designation' => 'Administrator', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq', 'demo_kora'], 'env' => 'OXYFIT_DEMO_ADMIN_PASSWORD'],
+    ['username' => 'demo.manager', 'name' => 'Demo Global Manager', 'role' => 'global_manager', 'designation' => 'Global Manager', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq', 'demo_kora'], 'env' => 'OXYFIT_DEMO_MANAGER_PASSWORD'],
+    ['username' => 'demo.branchmanager', 'name' => 'Demo Branch Manager', 'role' => 'branch_manager', 'designation' => 'Branch Manager', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_BRANCH_MANAGER_PASSWORD'],
+    ['username' => 'demo.trainer', 'name' => 'Demo Staff Trainer', 'role' => 'staff', 'designation' => 'Personal Trainer', 'branchId' => 'demo_kora', 'branchIds' => ['demo_hq', 'demo_kora'], 'env' => 'OXYFIT_DEMO_TRAINER_PASSWORD'],
+    ['username' => 'demo.frontdesk', 'name' => 'Demo Front Desk', 'role' => 'front_desk', 'designation' => 'Front Desk', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_FRONTDESK_PASSWORD'],
+    ['username' => 'demo.member', 'name' => 'Demo Member', 'role' => 'member', 'designation' => 'Member', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_MEMBER_PASSWORD'],
 ];
 
 $demoStudentId = '';
@@ -153,7 +157,7 @@ foreach ($accountDefs as $def) {
     $userId = $existing ? (string)$existing['id'] : 'demo_' . preg_replace('/[^a-z0-9]/', '', $def['username']);
     $hash = password_hash($envPass !== '' ? $envPass : bin2hex(random_bytes(18)), PASSWORD_BCRYPT, ['cost' => 12]);
     if ($envPass !== '') $hash = password_hash($envPass, PASSWORD_BCRYPT, ['cost' => 12]);
-    $branchIds = $def['role'] === 'member' ? ['demo_hq'] : ['demo_hq', 'demo_kora'];
+    $branchIds = $def['branchIds'] ?? ($def['role'] === 'member' ? ['demo_hq'] : ['demo_hq', 'demo_kora']);
     $permissions = '[]';
 
     if (!$existing) {

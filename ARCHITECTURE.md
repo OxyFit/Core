@@ -1,7 +1,7 @@
 # OxyFit System Architecture
 
 ## Overview
-OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal designed for Karate Academy India. Built with a high-performance PHP backend API router, a resilient MySQL data access layer, and an event-driven vanilla JS single-page web app.
+OxyFit is a multi-tenant fitness and business management SaaS for gyms, fitness studios, martial arts academies and sports academies. It is built with a PHP backend API router, a MySQL/MariaDB or SQLite data access layer, a vanilla JS single-page application shell, and separate standalone public website, documentation and legal policy projects.
 
 ## Core System Architecture
 
@@ -30,7 +30,7 @@ OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal des
 ## Data Schema & Entities
 
 - **`institutions` & `branches`**: Multi-tenant organisation and branch records, branding, feature/module flags, payment configuration.
-- **`users`**: RBAC user credentials (`root`, `admin`, `global_manager`, `branch_manager`, `receptionist`, `instructor`, `viewer`, `member`, plus custom roles), password hashes, MFA state, branch scoping, `linkedStudentId`, and OIDC binding (`oauthIssuer`, `oauthSubject`).
+- **`users`**: RBAC user credentials (six assignable canonical roles: `admin`, `global_manager`, `branch_manager`, `staff`, `front_desk`, `member`; internal reserved platform operator `root`), password hashes, MFA state, branch scoping, `linkedStudentId`, and OIDC binding (`oauthIssuer`, `oauthSubject`). Legacy stored role names are normalised to the canonical roles during migration and raw deprecated role keys are rejected by staff APIs.
 - **`students`**: Student athlete directory, belt ranks, contact information, tuition plan, and attendance history.
 - **`attendance`**: Daily check-in timestamps, mat hours, and attendance statuses (`present`, `absent`).
 - **`financials`**: Tuition fee payments, invoice records, payment methods, and financial ledger data.
@@ -41,7 +41,7 @@ OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal des
 - **`belt_exams`**: Online belt rank examination candidacy applications and promotion status (`pending`, `approved`, `rejected`).
 - **`enquiries` & `enquiry_activities`**: CRM enquiries and follow-up activity log.
 - **`sessions`**: Bearer token session authentication records.
-- **`custom_roles` & `rbac_policies`**: Dynamic tenant roles and granular permission policies.
+- **`rbac_policies`**: Granular per-role permission policies (custom roles are retired and rejected).
 - **`email_logs` & `notifications`**: System activity notifications, automated email dispatches, and delivery logs.
 - **`config`**: Dynamic system configuration settings, branding, secrets and module flags.
 
@@ -50,10 +50,15 @@ OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal des
 ## Role-Based Access Control (RBAC) & Navigation Architecture
 
 ### Roles, Scope & Permission Enforcement
-- **ROOT / Super Admin (`root`)**: Platform owner; manages institutions, versions, OIDC, security policy, tax/payment platform settings, and full backups. ROOT-only actions are hidden from tenant admins in the UI and enforced server-side.
-- **Tenant Admin (`admin`)**: Manages their institution's operations, staff, approvals, RBAC matrix, SMTP, WhatsApp, templates, workflows, plans, and logs. Cannot access ROOT-only platform settings or modify ROOT.
-- **Operational roles (`global_manager`, `branch_manager`, `receptionist`, `instructor`, `viewer`, `member`)**: Access is governed by the granular RBAC matrix plus server-side permissions. Non-ROOT callers cannot edit their own permissions, modify `admin`/`global_manager`, or grant permissions they do not hold; saves are clamped to the caller's ceiling. `OXYFIT_ASSIGNABLE_ROLES` / custom roles allow tenant-defined roles.
-- **Tenant/branch isolation**: Routes require tenant/branch ownership. Non-admin `/api/db` payloads are projected/redacted by permission (no staff email/phone/salary/permissions without `users:view`; institutions redacted of bank/UPI/tax/payment secrets; branches hidden unless ROOT/tenant admin/`settings:view|configure`; secret config values masked; `local_dev_*` keys stripped).
+- **Platform Operator (`root`, internal reserved role)**: Platform owner; manages platform-level configuration, institutions, versions, OIDC, security policy, tax/payment platform settings and full backups. It is never assignable through customer staff APIs and is displayed as "Platform Operator", never as a customer role.
+- **Administrator (`admin`)**: Manages the organisation, branches, staff, members, configuration, subscriptions and permissions. Cannot access platform-operator-only settings.
+- **Global Manager (`global_manager`)**: Manages authorised organisation-wide operations, assigned branches, reports, staff and members.
+- **Branch Manager (`branch_manager`)**: Manages only assigned branches, their staff, members, reports and branch settings.
+- **Staff (`staff`)**: Accesses assigned modules and member activities/records; includes trainer capability for assigned Personal Training and BMI work.
+- **Front Desk (`front_desk`)**: Handles reception, member registration/check-in, attendance, enquiries/CRM and permitted member information.
+- **Member (`member`)**: Member portal only — own profile, membership and payments, assigned trainers/plans, own attendance and fitness records, permitted forms and notifications.
+- **Canonical permissions and scope**: `includes/auth.php` centralises roles, legacy aliases and permission policies. Non-platform callers cannot edit their own permissions, modify `admin`/`global_manager` targets, or grant permissions they do not hold; saves are clamped to the caller's ceiling. Custom roles are retired, legacy aliases normalise to canonical roles, and raw deprecated role keys (such as `branch_admin`) are rejected with `400`.
+- **Tenant/branch isolation**: Routes require tenant/branch ownership. Non-admin `/api/db` payloads are projected/redacted by permission (no staff email/phone/salary/permissions without `users:view`; institutions redacted of bank/UPI/tax/payment secrets; branches hidden unless platform operator/Administrator/`settings:view|configure`; secret config values masked; `local_dev_*` keys stripped).
 - **Sidebar/UI gating**: Navigation links and modules render based on role, granular permissions, and `TAB_MODULES`/`isModuleEnabled` module flags; server-side permission checks remain authoritative. Member portal uses a dedicated member sidebar and member-only APIs.
 
 ### Routing & Navigation Engine
@@ -67,10 +72,10 @@ OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal des
 ## Security & Hardening Architecture
 
 - **Authentication**: Password policy (`includes/security_policy.php`) with bcrypt hashing, login throttling, session idle/max lifetimes, TOTP MFA support, CSRF double-submit cookie + header (`verifyCsrfRequest`), and same-origin scheme+host+effective-port validation (`oxyfitRequestOriginMatches`). CORS reflects same-origin or `OXYFIT_ALLOWED_ORIGINS`; trusted proxies for HTTPS/X-Forwarded-* are loopback-only unless `OXYFIT_TRUSTED_PROXIES` is set.
-- **OIDC / Google Sign-In**: `includes/services/oidc.php` performs fail-closed verification (RS256 signature, HTTPS-only JWKS, issuer/audience/exp/nbf/nonce/`email_verified`), binds accounts by `(oauthIssuer, oauthSubject)`, links verified emails only for non-ROOT users, never signs in/links ROOT, and provisions new OIDC users as pending members.
+- **OIDC / Google Sign-In**: `includes/services/oidc.php` performs fail-closed verification (RS256 signature, HTTPS-only JWKS, issuer/audience/exp/nbf/nonce/`email_verified`), binds accounts by `(oauthIssuer, oauthSubject)`, links verified emails only for non-platform-operator users, never signs in/links the platform operator account, and provisions new OIDC users as pending members.
 - **Member portal & payments**: Member routes (`/api/member/*`) require the member role and resolve the payer only from explicit `users.linkedStudentId` within the same institution. `includes/services/payments.php` creates provider orders, verifies authoritative API amount/currency/transaction IDs, and completes orders idempotently in a transaction (rejecting mismatch/failed verification); partial-payment approvals expire.
 - **Secrets & privacy**: `oxyfitEncryptSecret` encrypts stored SMTP/WhatsApp/provider secrets via `OXYFIT_APP_KEY` or generated `config/app_key.php`; API responses mask secrets; backup exports redact password/token/secret columns via `oxyfitRedactBackupRow`; email HTML is sanitized and client previews use sandboxed iframes; uploads are validated via normalized document lists.
-- **Installer & setup**: `setup.php` enforces setup-session CSRF for privileged POST actions, requires installed ROOT/SUPER_ADMIN sessions for post-install privileged actions, fails loudly if bootstrap credentials/lock cannot be written, and escapes dynamic output.
+- **Installer & setup**: `setup.php` enforces setup-session CSRF for privileged POST actions, requires an installed platform-operator session for post-install privileged actions, fails loudly if bootstrap credentials/lock cannot be written, and escapes dynamic output.
 - **Database layer**: PDO MySQL/MariaDB or SQLite with `CREATE TABLE IF NOT EXISTS` + additive column checks (`includes/migrations.php`); nested transactions use savepoints (`includes/db.php`). No destructive migrations in this release; new nullable `users.oauthIssuer`/`users.oauthSubject` columns preserve existing rows.
 - **Frontend safety**: Inline-handler interpolation uses `escHtmlJs`/`escHtml`, row actions use JSON `data-rec-actions`, and a shared modal/lightbox stack enforces focus trapping/restoration, Escape/backdrop closing, `aria-modal`, and topmost-only dismissal.
 
@@ -79,7 +84,7 @@ OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal des
 ## Testing & Verification Architecture
 
 - **`tests/run_tests.php`**: Main HTTP integration/security suite (auth, RBAC, branch isolation, ledger, attendance, applications, exports, OIDC/payment/config routes, clean URLs, CORS/public-site exceptions).
-- **`tests/test_hardening_regressions.php`**: Focused regression suite for installer guards, `/api/db` redaction/projections, RBAC escalation ceilings, member linked-payer enforcement, attendance/email/ID-card privacy, admission/belt-exam validation, workflow ownership, WhatsApp masking, backup redaction, captcha/reset ambiguity, CORS origin matching, transaction savepoints, OIDC fail-closed linking/provisioning, and payment completion invariants.
+- **`tests/test_hardening_regressions.php`**: Focused regression suite for installer guards, `/api/db` redaction/projections, RBAC escalation ceilings, member linked-payer enforcement, attendance/email/ID-card privacy, admission/belt-exam validation, workflow ownership, WhatsApp masking, backup redaction, form-token/reset ambiguity, CORS origin matching, transaction savepoints, OIDC fail-closed linking/provisioning, and payment completion invariants.
 - **`tests/test_security_policy.php`** and **`tests/test_fitness_platform.php`**: Password policy/MFA/hash and platform/category/schema checks.
 - All suites use isolated temporary SQLite databases and local built-in PHP servers; they never touch local or production data.
 
@@ -105,9 +110,19 @@ OxyFit is an enterprise-grade ERP and Martial Arts Academy Management Portal des
 
 ## Domain architecture
 
-`public/_domains.php` is the single source of truth for OxyFit URLs and host classification:
+`public/_domains.php` (copied into packaged projects as `config/_domains.php`, `docs/_domains.php` and `legal/_domains.php`) is the single source of truth for OxyFit URLs and host classification:
 
-- **Public website**: `https://www.oxyfit.org` (`www.oxyfit.app`, bare `oxyfit.org` and HTTP requests redirect here). Pages cover marketing, product, solutions, company, legal, FAQ, contact, demo booking, dynamic ROOT-controlled subscription pricing (with server-side calculator and checkout gating) and the public Bug Tracker.
+- **Public website**: `https://www.oxyfit.org` (`www.oxyfit.app`, bare `oxyfit.org` and HTTP requests redirect here). Pages cover marketing, product, solutions, company, FAQ, contact, demo booking, dynamic platform-controlled subscription pricing (enquiry-led until approved rates are configured) and the public Bug Tracker.
 - **Documentation**: `https://docs.oxyfit.org` only (legacy docs hosts and cross-host `/docs` links redirect there; docs hosts reject app/API/public entry points with 421).
+- **Legal**: `https://legal.oxyfit.org` only — standalone OxyFit-specific policy pages. Public/docs policy links point here; legal hosts reject app/API/public entry points with 421 and redirect HTTP to HTTPS.
 - **SaaS / tenants / mobile**: `https://oxyfit.app`, `https://<tenant>.oxyfit.app` (including `demo.oxyfit.app`) and custom tenant domains. Host resolution is strict, sessions are tenant-bound, and mobile clients read `https://oxyfit.app/api/public/mobile-config` instead of hardcoding a tenant or the public website.
-- **Public forms**: `/api/public/contact` validates and stores demo/contact leads in the tenant CRM; `/api/public/bug-report` validates captcha/honeypot/rate-limit and stores private reports in `public_bug_reports`, separate from internal `bug_reports`.
+- **Public forms**: `/api/public/contact` validates and stores demo/contact leads in the tenant CRM; `/api/public/bug-report` validates signed form token/honeypot/rate-limit and stores private reports in `public_bug_reports`, separate from internal `bug_reports`.
+
+### Project repositories and deployment boundaries
+
+- `https://github.com/OxyFit/Core` — SaaS application (`oxyfit-core` release), deployed to `oxyfit.app` and tenant hosts.
+- `https://github.com/OxyFit/WWW` — public website (`oxyfit-public` release), deployed to `www.oxyfit.org`.
+- `https://github.com/OxyFit/Docs` — documentation portal (`oxyfit-docs` release), deployed to `docs.oxyfit.org`.
+- `https://github.com/OxyFit/Legal` — legal policy site (`oxyfit-legal` release), deployed to `legal.oxyfit.org`.
+
+The public, docs and legal projects never duplicate the Core application; the demo at `demo.oxyfit.app` runs the actual Core application with an isolated demo tenant and data set.

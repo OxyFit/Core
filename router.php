@@ -2,6 +2,7 @@
 // OxyFit - Local PHP Server & Universal API Routing Handler
 
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$routerHost = strtolower(preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')));
 
 // Block direct HTTP access to sensitive config, SQLite/JSON data, scripts & dotfiles
 if (preg_match('#^/(config/|includes/|scripts/|tests/|backups/|audit/|whatsapp-bridge/|uploads/forms/|public/_[^/]*\.php$|schema\.sql$|db\.json$|seed\.php$|router\.php$|oxyfit_manager\.sqlite|version\.txt$|[^/]+\.(md|markdown)$|\.)#i', $uri)) {
@@ -87,6 +88,121 @@ if (preg_match('#^(/public)?/docs(?:/(.*))?$#', $uri, $docsMatch)) {
     require __DIR__ . '/public/docs/index.php';
     exit;
 }
+// Documentation host (local Host-header testing for docs.oxyfit.org; production uses its own document root).
+if ($routerHost === 'docs.oxyfit.org') {
+    if (preg_match('#^/(assets|images)/([A-Za-z0-9._\-/]+)$#', $uri, $docsHostAsset)) {
+        $assetFile = __DIR__ . '/public/docs/' . $docsHostAsset[1] . '/' . $docsHostAsset[2];
+        // Local (monorepo) branding may reference app-root assets such as assets/oxyfit-logo.png.
+        if (!is_file($assetFile) && $docsHostAsset[1] === 'assets' && strpos($docsHostAsset[2], '..') === false) {
+            $assetFile = __DIR__ . '/assets/' . $docsHostAsset[2];
+        }
+        if (strpos($docsHostAsset[2], '..') === false && is_file($assetFile)) {
+            $ext = strtolower(pathinfo($assetFile, PATHINFO_EXTENSION));
+            $mimes = ['css' => 'text/css; charset=UTF-8', 'js' => 'application/javascript; charset=UTF-8', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'ico' => 'image/x-icon'];
+            header('Content-Type: ' . ($mimes[$ext] ?? 'application/octet-stream'));
+            header('Cache-Control: public, max-age=86400');
+            readfile($assetFile);
+            exit;
+        }
+        http_response_code(404);
+        require __DIR__ . '/public/404.php';
+        exit;
+    }
+    if (preg_match('#\.(md|php|json)$#i', $uri) && $uri !== '/index.php') {
+        http_response_code(404);
+        require __DIR__ . '/public/404.php';
+        exit;
+    }
+    $_SERVER['OXYFIT_DOCS_BASE_PATH'] = '';
+    chdir(__DIR__ . '/public/docs');
+    require __DIR__ . '/public/docs/index.php';
+    exit;
+}
+// Legal policy site host (local Host-header testing for legal.oxyfit.org; production uses its own document root).
+$routerHost = strtolower(preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')));
+if ($routerHost === 'legal.oxyfit.org') {
+    if (preg_match('#^/assets/([A-Za-z0-9._\-/]+)$#', $uri, $legalHostAsset)) {
+        $assetFile = __DIR__ . '/legal/assets/' . $legalHostAsset[1];
+        if (strpos($legalHostAsset[1], '..') === false && is_file($assetFile)) {
+            $ext = strtolower(pathinfo($assetFile, PATHINFO_EXTENSION));
+            $mimes = ['css' => 'text/css; charset=UTF-8', 'js' => 'application/javascript; charset=UTF-8', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'ico' => 'image/x-icon'];
+            header('Content-Type: ' . ($mimes[$ext] ?? 'application/octet-stream'));
+            header('Cache-Control: public, max-age=86400');
+            readfile($assetFile);
+            exit;
+        }
+        http_response_code(404);
+        require __DIR__ . '/public/404.php';
+        exit;
+    }
+    $_SERVER['OXYFIT_LEGAL_BASE_PATH'] = '';
+    chdir(__DIR__ . '/legal');
+    require __DIR__ . '/legal/index.php';
+    exit;
+}
+// Legal policy site (served at /legal for local development; production uses legal.oxyfit.org).
+if (preg_match('#^/legal(?:/(.*))?$#', $uri, $legalMatch)) {
+    $legalSub = (string)($legalMatch[1] ?? '');
+    if (preg_match('#^assets/([A-Za-z0-9._\-/]+)$#', $legalSub, $legalAsset)) {
+        $assetFile = __DIR__ . '/legal/assets/' . $legalAsset[1];
+        if (strpos($legalAsset[1], '..') === false && is_file($assetFile)) {
+            $ext = strtolower(pathinfo($assetFile, PATHINFO_EXTENSION));
+            $mimes = ['css' => 'text/css; charset=UTF-8', 'js' => 'application/javascript; charset=UTF-8', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'ico' => 'image/x-icon'];
+            header('Content-Type: ' . ($mimes[$ext] ?? 'application/octet-stream'));
+            header('Cache-Control: public, max-age=86400');
+            readfile($assetFile);
+            exit;
+        }
+        http_response_code(404);
+        require __DIR__ . '/public/404.php';
+        exit;
+    }
+    if (preg_match('#\.(md|php|json)$#i', $legalSub) && $legalSub !== 'index.php') {
+        http_response_code(404);
+        require __DIR__ . '/public/404.php';
+        exit;
+    }
+    $_SERVER['OXYFIT_LEGAL_BASE_PATH'] = '/legal';
+    chdir(__DIR__ . '/legal');
+    require __DIR__ . '/legal/index.php';
+    exit;
+}
+// Public product website host (local Host-header testing for www.oxyfit.org; production uses its own document root).
+if ($routerHost === 'www.oxyfit.org') {
+    if (preg_match('#^/(assets|data)/([A-Za-z0-9._\-/]+)$#', $uri, $pubHostAsset)) {
+        $assetFile = __DIR__ . '/public/' . $pubHostAsset[1] . '/' . $pubHostAsset[2];
+        // Local (monorepo) branding may reference app-root assets such as assets/oxyfit-logo.png.
+        if (!is_file($assetFile) && $pubHostAsset[1] === 'assets' && strpos($pubHostAsset[2], '..') === false) {
+            $assetFile = __DIR__ . '/assets/' . $pubHostAsset[2];
+        }
+        if (strpos($pubHostAsset[2], '..') === false && is_file($assetFile)) {
+            $ext = strtolower(pathinfo($assetFile, PATHINFO_EXTENSION));
+            $mimes = ['css' => 'text/css; charset=UTF-8', 'js' => 'application/javascript; charset=UTF-8', 'json' => 'application/json; charset=UTF-8', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'ico' => 'image/x-icon'];
+            header('Content-Type: ' . ($mimes[$ext] ?? 'application/octet-stream'));
+            header('Cache-Control: public, max-age=86400');
+            readfile($assetFile);
+            exit;
+        }
+        http_response_code(404);
+        require __DIR__ . '/public/404.php';
+        exit;
+    }
+    if ($isReadRequest && !preg_match('#^/(public|docs|legal|api)(/|$)#', $uri)) {
+        $pubHostPage = trim($uri, '/');
+        if ($pubHostPage === '') $pubHostPage = 'index';
+        if (preg_match('#^([a-z\-]+)$#', $pubHostPage, $pubHostMatch) && is_file(__DIR__ . '/public/' . $pubHostMatch[1] . '.php') && $pubHostMatch[1][0] !== '_') {
+            chdir(__DIR__ . '/public');
+            require __DIR__ . '/public/' . $pubHostMatch[1] . '.php';
+            exit;
+        }
+        if ($pubHostPage !== '') {
+            http_response_code(404);
+            require __DIR__ . '/public/404.php';
+            exit;
+        }
+    }
+}
+
 if ($uri === '/public/' || preg_match('#^/public/([a-z\-]+)/?$#', $uri, $pubMatch)) {
     $pubPage = $uri === '/public/' ? 'index' : $pubMatch[1];
     if ($uri !== '/public/' && substr($uri, -1) === '/' && $isReadRequest) {

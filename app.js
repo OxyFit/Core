@@ -11,7 +11,7 @@ let appState = {
   activeStudentDetailTab: 'profile',
   currentDetailStudentId: null,
   currentUser: null,
-  userRole: 'viewer',
+  userRole: 'staff',
   activeBranchId: 'all',
   activeInstitutionId: 'inst_default',
   directoryPage: 1,
@@ -792,35 +792,37 @@ if (document.readyState === 'loading') {
 // ==========================================
 // ROLE & GRANULAR RBAC HELPERS
 // ==========================================
-const OXYFIT_ROLES = ['root', 'admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
-const OXYFIT_ASSIGNABLE_ROLES = ['admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
+const OXYFIT_ROLES = ['root', 'admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
+const OXYFIT_ASSIGNABLE_ROLES = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
 const OXYFIT_ROLE_LABELS = {
-  root: 'PLATFORM ADMIN',
-  admin: 'ADMIN',
-  global_manager: 'GLOBAL MANAGER',
-  branch_manager: 'BRANCH MANAGER',
-  receptionist: 'RECEPTIONIST',
-  instructor: 'INSTRUCTOR',
-  viewer: 'VIEWER',
-  member: 'MEMBER'
+  root: 'Platform Operator',
+  admin: 'Administrator',
+  global_manager: 'Global Manager',
+  branch_manager: 'Branch Manager',
+  staff: 'Staff',
+  front_desk: 'Front Desk',
+  member: 'Member'
 };
 
 function normalizeRoleKey(role) {
   const r = String(role || '').trim().toLowerCase();
+  if (!r) return '';
+  if (r.startsWith('custom_')) return 'staff';
   switch (r) {
-    case 'super_admin': case 'root_user': return 'root';
-    case 'tenant_admin': return 'admin';
-    case 'manager': return 'global_manager';
-    case 'staff': case 'instructur': case 'trainer': return 'instructor';
+    case 'super_admin': case 'root_user': case 'platform_admin': return 'root';
+    case 'tenant_admin': case 'administrator': return 'admin';
+    case 'manager': case 'general_manager': return 'global_manager';
     case 'branch_admin': return 'branch_manager';
-    case 'student': case 'candidate': return 'member';
+    case 'instructor': case 'instructur': case 'trainer': case 'coach': case 'viewer': return 'staff';
+    case 'receptionist': case 'reception': case 'frontdesk': return 'front_desk';
+    case 'student': case 'candidate': case 'client': return 'member';
     default: return r;
   }
 }
 
 function roleDisplayLabel(role) {
   const r = normalizeRoleKey(role);
-  return OXYFIT_ROLE_LABELS[r] || r.toUpperCase() || 'VIEWER';
+  return OXYFIT_ROLE_LABELS[r] || (r ? r.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Staff');
 }
 
 function isProtectedPrivilegedAccountJs(username, role) {
@@ -846,23 +848,8 @@ function isTenantAdminRole(role) {
   return normalizeRoleKey(role) === 'admin';
 }
 
-async function syncLoginBeltExamLinkVisibility() {
-  try {
-    const res = await fetch(getApiUrl('/api/public/form-config'));
-    if (!res.ok) return;
-    const data = await res.json();
-    const beltEnabled = Boolean(data.beltExamEnabled);
-    const admissionEnabled = data.newAdmissionEnabled !== undefined ? Boolean(data.newAdmissionEnabled) : true;
-    const beltEl = document.getElementById('login-belt-exam-link');
-    const admissionEl = document.getElementById('login-new-admission-link');
-    const sepEl = document.getElementById('login-belt-exam-sep');
-    const wrapEl = document.getElementById('login-public-links');
-    beltEl?.classList.toggle('hidden', !beltEnabled);
-    admissionEl?.classList.toggle('hidden', !admissionEnabled);
-    // Separator only when both portal links are visible.
-    sepEl?.classList.toggle('hidden', !(beltEnabled && admissionEnabled));
-    wrapEl?.classList.toggle('hidden', !(beltEnabled || admissionEnabled));
-  } catch (e) {}
+function syncLoginBeltExamLinkVisibility() {
+  // Login is authentication-only. Public admission and exam portals are shared from their dedicated modules.
 }
 
 // Keeps the Full Logo / Icon Only pair mutually exclusive and exclusive with each other (one must stay on).
@@ -1073,10 +1060,10 @@ new MutationObserver(() => {
 }).observe(document.documentElement, { childList: true, subtree: true });
 
 function canUserAccessModule(module, action = 'view') {
-  const role = String(appState.userRole || 'viewer').toLowerCase();
+  const role = normalizeRoleKey(appState.userRole || 'staff');
   if (isSuperAdminRole(role)) return true;
   const crmModule = ['enquiries', 'crm', 'leads'].includes(String(module || '').toLowerCase());
-  if (crmModule && !['admin', 'global_manager', 'branch_manager'].includes(normalizeRoleKey(role))) return false;
+  if (crmModule && !['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(role))) return false;
   const user = appState.currentUser || {};
   const aliases = {
     students: ['students', 'members'],
@@ -1145,9 +1132,8 @@ const OPS_TAB_PERMISSION_MAP = {
 const OPS_ROLE_DEFAULT_TABS = {
   global_manager: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'financials', 'expenses', 'branches', 'schedule', 'support', 'manager-users', 'forms', 'pt', 'bmi'],
   branch_manager: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'financials', 'expenses', 'branches', 'schedule', 'support', 'manager-users', 'pt', 'bmi'],
-  receptionist: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'financials', 'expenses', 'schedule', 'support'],
-  instructor: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'schedule', 'support', 'pt', 'bmi'],
-  viewer: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'schedule', 'support']
+  front_desk: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'enquiries', 'financials', 'expenses', 'schedule', 'support'],
+  staff: ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'schedule', 'support', 'pt', 'bmi']
 };
 
 const OPS_TAB_PRIORITY = ['dashboard', 'directory', 'attendance', 'staff-attendance', 'kiosk', 'belt-exam', 'financials', 'expenses', 'schedule', 'branches', 'support', 'manager-users', 'forms', 'pt', 'bmi', 'enquiries'];
@@ -1204,16 +1190,16 @@ function isModuleEnabled(module) {
 // Roles allowed to review the member approval queue (mirrors backend $approvalManagerRoles).
 function isMemberApprovalManagerRole(role) {
   const r = normalizeRoleKey(role);
-  return ['admin', 'global_manager', 'branch_manager', 'receptionist'].includes(r);
+  return ['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(r);
 }
 
 function isTabAllowedForRole(tabId, role, adminSec = null) {
-  const r = String(role || 'viewer').toLowerCase();
-  if (tabId === 'enquiries' && !isSuperAdminRole(r) && !['admin', 'global_manager', 'branch_manager'].includes(normalizeRoleKey(r))) return false;
+  const r = String(role || 'staff').toLowerCase();
+  if (tabId === 'enquiries' && !isSuperAdminRole(r) && !['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(r))) return false;
   if (isSuperAdminRole(r)) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
     if (tabId === 'admin-settings') {
-      const removedFromRoot = ['institutions', 'fees', 'students'];
+      const removedFromRoot = ['fees', 'students'];
       return !adminSec || !removedFromRoot.includes(adminSec);
     }
     return false;
@@ -1226,7 +1212,7 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
     if (tabId === 'admin-settings') {
       // Core Branding & Config is ROOT-only. Tenant Admin uses Bank/UPI and gateway sections for payments.
-      const rootOnlySecs = ['branding', 'institutions', 'branches', 'oidc', 'ecosystem-id', 'versions', 'payments', 'tax', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data', 'pricing'];
+      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data', 'pricing'];
       return !adminSec || !rootOnlySecs.includes(adminSec);
     }
     return false;
@@ -1254,7 +1240,7 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
 }
 
 function getFirstAllowedTabForRole(role) {
-  const r = String(role || 'viewer').toLowerCase();
+  const r = String(role || 'staff').toLowerCase();
   if (isSuperAdminRole(r) || isTenantAdminRole(r)) return 'admin-dashboard';
   if (isMemberPortalRole(r)) return 'member-portal';
   for (const tab of OPS_TAB_PRIORITY) {
@@ -1729,7 +1715,7 @@ function renderSearchSuggestions(query, dropdownEl) {
       html += uMatches.map(u => `
         <div onclick="clearGlobalSearch(); openStaffProfileModal('${escHtmlJs(u.id)}');" class="p-2 hover:bg-slate-50 rounded-xl cursor-pointer flex items-center justify-between gap-2">
           <div><div class="font-bold text-slate-900">${escHtml(u.name || u.username)}</div><div class="text-[10px] text-slate-500 font-mono">@${escHtml(u.username)} • ${escHtml(oxyfitBranchOrDefault(u.branchId))}</div></div>
-          <span class="role-badge role-${escHtml(u.role)}">${escHtml(String(u.role || '').toUpperCase())}</span>
+          <span class="role-badge role-${escHtml(normalizeRoleKey(u.role))}">${escHtml(roleDisplayLabel(u.role))}</span>
         </div>
       `).join('') + `</div>`;
     }
@@ -1854,7 +1840,7 @@ function clearSessionStore(logoutReason = 'logout') {
   localStorage.clear();
   sessionStorage.clear();
   appState.currentUser = null;
-  appState.userRole = 'viewer';
+  appState.userRole = 'staff';
   appState.isAuthenticated = false;
   appState.students = [];
   appState.financials = [];
@@ -1935,7 +1921,7 @@ function isMemberPortalRole(role) {
 
 function applyAuthenticatedSession(user, token, pushHistory) {
   appState.currentUser = user;
-  appState.userRole = normalizeRoleKey(user.role) || 'viewer';
+  appState.userRole = normalizeRoleKey(user.role) || 'staff';
   appState.activeInstitutionId = user.institutionId || 'inst_default';
   appState.activeBranchId = 'all';
   appState.isAuthenticated = true;
@@ -1998,21 +1984,17 @@ function showLoginScreen() {
 
 let _loginInFlight = false;
 
-async function refreshLoginCaptcha() {
+async function refreshLoginFormToken() {
   try {
-    const res = await fetch(getApiUrl('/api/public/captcha'), { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch(getApiUrl('/api/public/form-token?scope=login'), { credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
-    const tok = document.getElementById('login-captcha-token');
-    const q = document.getElementById('login-captcha-question');
-    const ans = document.getElementById('login-captcha-answer');
-    const err = document.getElementById('login-captcha-error');
-    if (tok) tok.value = data.captchaToken || data.token || '';
-    if (q) q.textContent = data.question ? `(${data.question})` : '';
-    if (ans) ans.value = '';
+    const tok = document.getElementById('login-form-token');
+    const err = document.getElementById('login-form-token-error');
+    if (tok) tok.value = data.formToken || '';
     if (err) err.textContent = '';
   } catch (e) {
-    const q = document.getElementById('login-captcha-question');
-    if (q) q.textContent = '(unavailable — retry)';
+    const tok = document.getElementById('login-form-token');
+    if (tok) tok.value = '';
   }
 }
 
@@ -2025,22 +2007,21 @@ async function performLogin(username, password, mfaCode) {
   const loginErr = document.getElementById('login-error');
   const btn = document.getElementById('btn-login-submit');
   const mfaWrap = document.getElementById('login-mfa-wrap');
-  const captchaToken = String(document.getElementById('login-captcha-token')?.value || '').trim();
-  const captchaAnswer = String(document.getElementById('login-captcha-answer')?.value || '').trim();
-  const captchaErr = document.getElementById('login-captcha-error');
+  const formTokenValue = String(document.getElementById('login-form-token')?.value || '').trim();
+  const honeypot = String(document.getElementById('login-hp')?.value || '').trim();
+  const formTokenErr = document.getElementById('login-form-token-error');
   loginErr?.classList.add('hidden');
-  if (captchaErr) captchaErr.textContent = '';
+  if (formTokenErr) formTokenErr.textContent = '';
 
   if (!userVal || !passVal) {
     if (loginErr) { loginErr.textContent = 'Please enter username and password.'; loginErr.classList.remove('hidden'); }
     return false;
   }
   const usingMfaCompletion = !!(mfaToken && mfaVal);
-  if (!usingMfaCompletion) {
-    if (!captchaToken || captchaAnswer === '') {
-      if (captchaErr) captchaErr.textContent = 'Please complete the security check.';
-      return false;
-    }
+  if (!usingMfaCompletion && !formTokenValue) {
+    await refreshLoginFormToken();
+    if (loginErr) { loginErr.textContent = 'Your session expired. Please try signing in again.'; loginErr.classList.remove('hidden'); }
+    return false;
   }
   if (mfaWrap && !mfaWrap.classList.contains('hidden') && !mfaVal) {
     if (loginErr) { loginErr.textContent = 'Enter your authentication code to continue.'; loginErr.classList.remove('hidden'); }
@@ -2067,7 +2048,7 @@ async function performLogin(username, password, mfaCode) {
         headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'same-origin',
         cache: 'no-store',
-        body: JSON.stringify({ username: userVal, password: passVal, mfaCode: mfaVal || undefined, captchaToken, captchaAnswer })
+        body: JSON.stringify({ username: userVal, password: passVal, mfaCode: mfaVal || undefined, formToken: formTokenValue, website: honeypot })
       });
       data = await res.json().catch(() => null);
     }
@@ -2093,18 +2074,19 @@ async function performLogin(username, password, mfaCode) {
       showToast(`Signed in as ${data.user.username} (${data.user.role.toUpperCase()})`);
       return true;
     } else {
-      if (data && data.fieldErrors && data.fieldErrors.captchaAnswer && captchaErr) {
-        captchaErr.textContent = data.fieldErrors.captchaAnswer;
+      if (data && data.fieldErrors && data.fieldErrors.formToken && formTokenErr) {
+        formTokenErr.textContent = data.fieldErrors.formToken;
+        if (loginErr) { loginErr.textContent = data.fieldErrors.formToken; loginErr.classList.remove('hidden'); }
       } else if (loginErr) {
         loginErr.textContent = (data && data.error) || 'Invalid username or password.';
         loginErr.classList.remove('hidden');
       }
-      if (!mfaToken) refreshLoginCaptcha();
+      if (!mfaToken) refreshLoginFormToken();
       return false;
     }
   } catch (err) {
     if (loginErr) { loginErr.textContent = 'Network error connecting to server.'; loginErr.classList.remove('hidden'); }
-    refreshLoginCaptcha();
+    refreshLoginFormToken();
     return false;
   } finally {
     _loginInFlight = false;
@@ -2124,8 +2106,7 @@ window.doLogin = performLogin;
 
 function setupAuthHandlers() {
   document.getElementById('login-form')?.addEventListener('submit', window.handleLoginSubmit);
-  document.getElementById('btn-login-captcha-refresh')?.addEventListener('click', () => refreshLoginCaptcha());
-  refreshLoginCaptcha();
+  refreshLoginFormToken();
   const rememberEl = document.getElementById('login-remember');
   if (rememberEl) {
     try { rememberEl.checked = localStorage.getItem('oxyfit_remember') !== '0'; } catch (e) { rememberEl.checked = true; }
@@ -2154,19 +2135,15 @@ function showLoginFormPanel() {
   document.getElementById('login-reset-panel')?.classList.add('hidden');
 }
 
-async function refreshForgotCaptcha() {
+async function refreshForgotFormToken() {
   try {
-    const res = await fetch(getApiUrl('/api/public/captcha'), { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch(getApiUrl('/api/public/form-token?scope=password_reset'), { credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
-    const tok = document.getElementById('forgot-captcha-token');
-    const q = document.getElementById('forgot-captcha-question');
-    const ans = document.getElementById('forgot-captcha-answer');
-    if (tok) tok.value = data.captchaToken || data.token || '';
-    if (q) q.textContent = data.question ? `(${data.question})` : '';
-    if (ans) ans.value = '';
+    const tok = document.getElementById('forgot-form-token');
+    if (tok) tok.value = data.formToken || '';
   } catch (e) {
-    const q = document.getElementById('forgot-captcha-question');
-    if (q) q.textContent = '(unavailable — retry)';
+    const tok = document.getElementById('forgot-form-token');
+    if (tok) tok.value = '';
   }
 }
 
@@ -2181,7 +2158,7 @@ window.openForgotPasswordPanel = function () {
   document.getElementById('login-forgot-success')?.classList.add('hidden');
   const ident = document.getElementById('forgot-identifier');
   if (ident) { ident.value = ''; ident.focus(); }
-  refreshForgotCaptcha();
+  refreshForgotFormToken();
 };
 
 window.openResetTokenPanel = function (token) {
@@ -2203,6 +2180,9 @@ window.openResetTokenPanel = function (token) {
   if (np) np.value = '';
   if (cp) cp.value = '';
   if (np) np.focus();
+  fetch(getApiUrl('/api/public/form-token?scope=password_reset'), { credentials: 'same-origin', cache: 'no-store' })
+    .then(r => r.json()).then(d => { const f = document.getElementById('reset-form-token'); if (f) f.value = d.formToken || ''; })
+    .catch(() => {});
 };
 
 function setupPasswordResetHandlers() {
@@ -2210,7 +2190,6 @@ function setupPasswordResetHandlers() {
   document.getElementById('btn-forgot-back')?.addEventListener('click', () => showLoginFormPanel());
   document.getElementById('btn-reset-back')?.addEventListener('click', () => showLoginFormPanel());
 
-  document.getElementById('btn-forgot-captcha-refresh')?.addEventListener('click', () => refreshForgotCaptcha());
   document.getElementById('forgot-password-form')?.addEventListener('submit', async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     const errEl = document.getElementById('login-forgot-error');
@@ -2218,16 +2197,17 @@ function setupPasswordResetHandlers() {
     const btn = document.getElementById('btn-forgot-submit');
     const input = document.getElementById('forgot-identifier');
     const identifier = String(input?.value || '').trim();
-    const captchaToken = String(document.getElementById('forgot-captcha-token')?.value || '').trim();
-    const captchaAnswer = String(document.getElementById('forgot-captcha-answer')?.value || '').trim();
+    const formTokenValue = String(document.getElementById('forgot-form-token')?.value || '').trim();
+    const honeypot = String(document.getElementById('forgot-hp')?.value || '').trim();
     errEl?.classList.add('hidden');
     okEl?.classList.add('hidden');
     if (!identifier) {
       if (errEl) { errEl.textContent = 'Please enter your username or email address.'; errEl.classList.remove('hidden'); }
       return;
     }
-    if (!captchaToken || captchaAnswer === '') {
-      if (errEl) { errEl.textContent = 'Please complete the security check.'; errEl.classList.remove('hidden'); }
+    if (!formTokenValue) {
+      await refreshForgotFormToken();
+      if (errEl) { errEl.textContent = 'Your session expired. Please try again.'; errEl.classList.remove('hidden'); }
       return;
     }
     if (btn) btn.disabled = true;
@@ -2236,7 +2216,7 @@ function setupPasswordResetHandlers() {
         method: 'POST',
         headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'same-origin',
-        body: JSON.stringify({ identifier, captchaToken, captchaAnswer })
+        body: JSON.stringify({ identifier, formToken: formTokenValue, website: honeypot })
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data && data.success) {
@@ -2245,14 +2225,14 @@ function setupPasswordResetHandlers() {
           okEl.classList.remove('hidden');
         }
         if (input) input.value = '';
-        refreshForgotCaptcha();
+        refreshForgotFormToken();
       } else {
         if (errEl) { errEl.textContent = (data && data.error) || 'Unable to send reset link. Please try again.'; errEl.classList.remove('hidden'); }
-        refreshForgotCaptcha();
+        refreshForgotFormToken();
       }
     } catch (err) {
       if (errEl) { errEl.textContent = 'Network error connecting to server.'; errEl.classList.remove('hidden'); }
-      refreshForgotCaptcha();
+      refreshForgotFormToken();
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -2280,13 +2260,27 @@ function setupPasswordResetHandlers() {
       if (errEl) { errEl.textContent = 'Passwords do not match.'; errEl.classList.remove('hidden'); }
       return;
     }
+    let formToken = String(document.getElementById('reset-form-token')?.value || '');
+    if (!formToken) {
+      try {
+        const tr = await fetch(getApiUrl('/api/public/form-token?scope=password_reset'), { credentials: 'same-origin', cache: 'no-store' });
+        const td = await tr.json().catch(() => ({}));
+        formToken = td.formToken || '';
+        const f = document.getElementById('reset-form-token');
+        if (f) f.value = formToken;
+      } catch (e) {}
+    }
+    if (!formToken) {
+      if (errEl) { errEl.textContent = 'Your session expired. Please reload the page and try again.'; errEl.classList.remove('hidden'); }
+      return;
+    }
     if (btn) btn.disabled = true;
     try {
       const res = await fetch(getApiUrl('/api/auth/reset-password'), {
         method: 'POST',
         headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'same-origin',
-        body: JSON.stringify({ token, newPassword: newPass, confirmPassword: confirmPass })
+        body: JSON.stringify({ token, newPassword: newPass, confirmPassword: confirmPass, formToken })
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data && data.success) {
@@ -2612,7 +2606,7 @@ window.triggerLogout = async function (isInactivity = false) {
 function updateHeaderUserInfo() {
   const user = appState.currentUser;
   if (!user) return;
-  const rawRole = normalizeRoleKey(user.role || appState.userRole || 'viewer') || 'viewer';
+  const rawRole = normalizeRoleKey(user.role || appState.userRole || 'staff') || 'staff';
   const displayRole = roleDisplayLabel(rawRole);
   const badgeClassRole = isSuperAdminRole(rawRole) ? 'root' : (isMemberPortalRole(rawRole) ? 'member' : normalizeRoleKey(rawRole));
   const hName = document.getElementById('header-user-display');
@@ -2702,7 +2696,7 @@ function applyRolePermissions() {
     if (opsNav) opsNav.style.display = 'block';
     const mgrRbac = canUserAccessModule('rbac', 'manage');
     // NOTE: tenant "admin" role is handled by the tenant-admin branch above. Operational roles
-    // here are global_manager / branch_manager / receptionist (plus instructor / viewer).
+    // here are global_manager / branch_manager / front_desk / staff.
     const canApprovals = isMemberApprovalManagerRole(role) && role !== 'admin';
     const canSubscription = ['global_manager'].includes(role) || canUserAccessModule('subscriptions', 'manage');
     const showAdminSide = mgrRbac || canApprovals || canSubscription;
@@ -2756,7 +2750,7 @@ function applyRolePermissions() {
     } else {
       allowed = !isRootOnly && (perm
         ? canUserAccessModule(perm.split(':')[0], perm.split(':')[1] || 'create')
-        : role !== 'viewer');
+        : ['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(role));
     }
     el.classList.toggle('hidden', !allowed);
   });
@@ -3214,7 +3208,7 @@ function applyLoadedData(data) {
 }
 
 async function saveDatabase() {
-  if (appState.userRole === 'viewer') return;
+  if (isMemberPortalRole(appState.userRole)) return;
   if (syncChannel) syncChannel.postMessage({ type: 'OxyFit_DB_UPDATE', payload: appState });
   try {
     await apiFetch('/api/db', {
@@ -3802,6 +3796,7 @@ function switchAdminSection(secName, pushHistory = true) {
     if (oidcForm) oidcForm.dataset.dirty = '0';
     updateDynamicBrandingUI();
   }
+  if (secName === 'institutions') renderInstitutions();
   if (secName === 'branches') renderRootBranchesSection();
   if (secName === 'ecosystem-id') loadAdminIdFormatsForm();
   if (secName === 'rbac') loadRbacPolicyPage();
@@ -3846,7 +3841,7 @@ async function renderAllViews() {
       try { await loadEnquiries(); } catch (e) { console.error(e); }
     }
     if (isRoot) safe(renderInstitutions);
-    if (isRoot) safe(renderRootBranchesSection);
+    safe(renderRootBranchesSection);
     safe(renderAdminUsersTable);
     safe(renderRbacPolicyMatrix);
     if (isRoot) safe(renderAdminStudentsTable);
@@ -4389,24 +4384,24 @@ function renderStaffAttendance() {
       <tr class="${isAdminRow ? 'bg-amber-50/60 border-b-2 border-amber-200' : 'hover:bg-slate-50'}">
         <td class="py-3 px-6 font-semibold text-slate-900">
           ${escHtml(u.name)}
-          ${isAdminRow ? '<span class="ml-1.5 px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[12px]">STICKY ADMIN</span>' : ''}
+          ${isAdminRow ? '<span class="ml-1.5 px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[10px]">PROTECTED ADMINISTRATOR</span>' : ''}
         </td>
-        <td class="py-3 px-6"><span class="font-mono text-blue-600 font-semibold">${escHtml(stfId)}</span> • <span class="role-badge role-${escHtml(u.role)}">${escHtml((u.role || '').toUpperCase())}</span></td>
+        <td class="py-3 px-6"><span class="font-mono text-blue-600 font-semibold">${escHtml(stfId)}</span> • <span class="role-badge role-${escHtml(normalizeRoleKey(u.role))}">${escHtml(roleDisplayLabel(u.role))}</span></td>
         <td class="py-3 px-6 font-mono text-xs">${escHtml(oxyfitBranchOrDefault(u.branchId))}</td>
-        <td class="py-3 px-6"><span class="status-badge ${isAdminRow ? 'status-unmarked' : `status-${escHtml(st)}`}">${isAdminRow ? 'ADMIN EXEMPT' : escHtml(st)}</span></td>
+        <td class="py-3 px-6"><span class="status-badge ${isAdminRow ? 'status-unmarked' : `status-${escHtml(st)}`}">${isAdminRow ? 'PROTECTED' : escHtml(st)}</span></td>
         <td class="py-3 px-6 font-mono text-slate-500">${isAdminRow ? '—' : escHtml(rec?.time || '-')}</td>
         <td class="py-3 px-6 text-right">
           ${isAdminRow ? `
-            <div class="inline-flex gap-1 bg-slate-100 p-1 rounded-[12px] opacity-55 cursor-not-allowed" title="All attendance options are disabled for Admin">
-              <button type="button" disabled class="px-2 py-1 rounded-[12px] text-[10px] font-medium text-slate-400 cursor-not-allowed">Present</button>
-              <button type="button" disabled class="px-2 py-1 rounded-[12px] text-[10px] font-medium text-slate-400 cursor-not-allowed">Half-Day</button>
-              <button type="button" disabled class="px-2 py-1 rounded-[12px] text-[10px] font-medium text-slate-400 cursor-not-allowed">Absent</button>
+            <div class="inline-flex gap-1 bg-slate-100 p-1 rounded-[10px] opacity-55 cursor-not-allowed" title="All attendance options are disabled for Admin">
+              <button type="button" disabled class="px-2 py-1 rounded-[10px] text-[10px] font-medium text-slate-400 cursor-not-allowed">Present</button>
+              <button type="button" disabled class="px-2 py-1 rounded-[10px] text-[10px] font-medium text-slate-400 cursor-not-allowed">Half-Day</button>
+              <button type="button" disabled class="px-2 py-1 rounded-[10px] text-[10px] font-medium text-slate-400 cursor-not-allowed">Absent</button>
             </div>
           ` : (canMark ? `
-            <div class="inline-flex gap-1 bg-slate-100 p-1 rounded-[12px]">
-              <button type="button" onclick="markStaffAttendance('${escHtmlJs(u.id)}', 'present')" class="px-2 py-1 rounded-[12px] text-[10px] font-semibold ${st === 'present' ? 'bg-emerald-600 text-white' : 'text-slate-700'}">Present</button>
-              <button type="button" onclick="markStaffAttendance('${escHtmlJs(u.id)}', 'half_day')" class="px-2 py-1 rounded-[12px] text-[10px] font-semibold ${st === 'half_day' ? 'bg-amber-500 text-white' : 'text-slate-700'}">Half-Day</button>
-              <button type="button" onclick="markStaffAttendance('${escHtmlJs(u.id)}', 'absent')" class="px-2 py-1 rounded-[12px] text-[10px] font-semibold ${st === 'absent' ? 'bg-red-600 text-white' : 'text-slate-700'}">Absent</button>
+            <div class="inline-flex gap-1 bg-slate-100 p-1 rounded-[10px]">
+              <button type="button" onclick="markStaffAttendance('${escHtmlJs(u.id)}', 'present')" class="px-2 py-1 rounded-[10px] text-[10px] font-semibold ${st === 'present' ? 'bg-emerald-600 text-white' : 'text-slate-700'}">Present</button>
+              <button type="button" onclick="markStaffAttendance('${escHtmlJs(u.id)}', 'half_day')" class="px-2 py-1 rounded-[10px] text-[10px] font-semibold ${st === 'half_day' ? 'bg-amber-500 text-white' : 'text-slate-700'}">Half-Day</button>
+              <button type="button" onclick="markStaffAttendance('${escHtmlJs(u.id)}', 'absent')" class="px-2 py-1 rounded-[10px] text-[10px] font-semibold ${st === 'absent' ? 'bg-red-600 text-white' : 'text-slate-700'}">Absent</button>
             </div>
           ` : '<span class="text-slate-400">Read-Only</span>')}
         </td>
@@ -5158,12 +5153,6 @@ function getIdCardEntry(recordId, cardType = 'student') {
   };
 }
 
-function roleDisplayLabel(role) {
-  const r = String(role || '').toLowerCase();
-  const map = { admin: 'Administrator', global_manager: 'General Manager', manager: 'General Manager', branch_manager: 'Branch Manager', receptionist: 'Front Desk', instructor: tTerm('instructor', 'Trainer'), viewer: 'Staff', member: tTerm('member', 'Member') };
-  return map[r] || (r ? r.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Staff');
-}
-
 /** Standard CR80 (85.6 × 54 mm) card face. Inline styles so PNG capture matches the preview. */
 function buildIdCardFace(item, qrSrc) {
   const inst = getInstitutionBranding(item.institutionId, item.branchId);
@@ -5174,13 +5163,13 @@ function buildIdCardFace(item, qrSrc) {
   const since = item.since ? formatDate(String(item.since).slice(0, 10)) : '';
   const contact = inst.showContact ? [inst.contactPhone, inst.contactEmail].filter(Boolean).join('  •  ') : '';
   return `
-  <div class="oxy-idcard-face" style="width:340px;height:214px;border-radius:14px;overflow:hidden;background:#ffffff;border:1px solid #e2e8f0;box-shadow:0 10px 30px -12px rgba(15,23,42,.35);font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;box-sizing:border-box;">
+  <div class="oxy-idcard-face" style="width:340px;height:214px;border-radius:10px;overflow:hidden;background:#ffffff;border:1px solid #e2e8f0;box-shadow:0 10px 30px -12px rgba(15,23,42,.35);font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;box-sizing:border-box;">
     <div style="height:46px;background:linear-gradient(120deg, ${accent} 0%, #0f172a 130%);display:flex;align-items:center;justify-content:space-between;padding:0 12px;gap:8px;">
       <div style="display:flex;align-items:center;gap:8px;min-width:0;">
         ${inst.showLogo && inst.logo ? `<div style="width:30px;height:30px;border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;"><img src="${escHtml(inst.logo)}" alt="" style="max-width:24px;max-height:24px;object-fit:contain;" crossorigin="anonymous"/></div>` : ''}
         ${inst.showTitle ? `<div style="color:#fff;font-weight:800;font-size:12px;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(inst.name)}</div>` : ''}
       </div>
-      <div style="color:#fff;font-size:9px;font-weight:800;letter-spacing:.14em;border:1px solid rgba(255,255,255,.6);border-radius:999px;padding:2px 8px;flex-shrink:0;">${escHtml(typeLabel)}</div>
+      <div style="color:#fff;font-size:9px;font-weight:800;letter-spacing:.14em;border:1px solid rgba(255,255,255,.6);border-radius:10px;padding:2px 8px;flex-shrink:0;">${escHtml(typeLabel)}</div>
     </div>
     <div style="flex:1;display:flex;gap:10px;padding:10px 12px 6px;min-height:0;">
       <img src="${escHtml(item.avatar || DEFAULT_AVATAR)}" alt="" style="width:70px;height:86px;border-radius:10px;object-fit:cover;border:2px solid ${accent};background:#f8fafc;flex-shrink:0;" crossorigin="anonymous"/>
@@ -5926,16 +5915,16 @@ async function saveBranchOrder(orderedIds, scope = 'tenant') {
 function renderBranches() {
   const container = document.getElementById('branches-container');
   const createBtn = document.getElementById('btn-create-branch-header');
-  const isRoot = isSuperAdminRole(appState.userRole);
-  if (createBtn) createBtn.classList.toggle('hidden', !isRoot);
+  const canManageBranches = isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole);
+  if (createBtn) createBtn.classList.toggle('hidden', !canManageBranches);
   if (!container) return;
 
   const branches = appState.branches || [];
-  const canEdit = isRoot;
-  const canDelete = isRoot;
-  const canReorder = isRoot || isTenantAdminRole(appState.userRole) || canUserAccessModule('branches', 'edit') || canUserAccessModule('branches', 'manage');
+  const canEdit = canManageBranches;
+  const canDelete = canManageBranches;
+  const canReorder = canManageBranches || canUserAccessModule('branches', 'edit') || canUserAccessModule('branches', 'manage');
   if (branches.length === 0) {
-    container.innerHTML = `<div class="py-12 bg-white rounded-[12px] border border-slate-200 text-center p-6 text-xs text-slate-500">No branches configured.</div>`;
+    container.innerHTML = `<div class="py-12 bg-white rounded-[10px] border border-slate-200 text-center p-6 text-xs text-slate-500">No branches configured.</div>`;
     return;
   }
 
@@ -5949,17 +5938,17 @@ function renderBranches() {
 
     return `
       <div ${canReorder ? `draggable="true" ondragstart="handleBranchDragStart(event, '${escHtmlJs(b.id)}')" ondragend="handleBranchDragEnd(event)" ondragover="handleBranchDragOver(event)" ondragleave="handleBranchDragLeave(event)" ondrop="handleBranchDrop(event, '${escHtmlJs(b.id)}', 'tenant')"` : ''}
-        class="bg-white rounded-[12px] border ${isTopDefault ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200'} p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition ${canReorder ? 'cursor-grab active:cursor-grabbing' : ''}">
+        class="bg-white rounded-[10px] border ${isTopDefault ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200'} p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition ${canReorder ? 'cursor-grab active:cursor-grabbing' : ''}">
         <div class="flex items-center gap-3 min-w-0">
           ${canReorder ? `<span class="material-symbols-outlined text-slate-400 hover:text-slate-700 text-lg shrink-0 select-none" title="Drag to reorder / set default">drag_indicator</span>` : ''}
-          <div class="w-10 h-10 rounded-[12px] ${isTopDefault ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-600 border-red-200'} border flex items-center justify-center shrink-0">
+          <div class="w-10 h-10 rounded-[10px] ${isTopDefault ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-600 border-red-200'} border flex items-center justify-center shrink-0">
             <span class="material-symbols-outlined text-lg">apartment</span>
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <h3 class="font-semibold text-slate-900 text-sm">${escHtml(b.name)}</h3>
-              ${isTopDefault ? `<span class="font-mono text-[10px] px-2 py-0.5 bg-emerald-600 text-white rounded-[12px] font-semibold">DEFAULT</span>` : ''}
-              <span class="font-mono text-[10px] px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded-[12px] border border-slate-200">${escHtml(code)} • ${escHtml(oxyfitBranchEcosystemSerial(b))}</span>
+              ${isTopDefault ? `<span class="font-mono text-[10px] px-2 py-0.5 bg-emerald-600 text-white rounded-[10px] font-semibold">DEFAULT</span>` : ''}
+              <span class="font-mono text-[10px] px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded-[10px] border border-slate-200">${escHtml(code)} • ${escHtml(oxyfitBranchEcosystemSerial(b))}</span>
               <span class="status-badge ${b.status === 'inactive' ? 'status-inactive' : 'status-active'}">${escHtml(b.status || 'active')}</span>
             </div>
             <div class="text-[11px] text-slate-500 mt-0.5">${escHtml(b.city || 'N/A')}${b.phone ? ' • ' + escHtml(b.phone) : ''}</div>
@@ -5967,29 +5956,29 @@ function renderBranches() {
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs shrink-0">
-          <button onclick="openBranchStudentDirectory('${escHtmlJs(code)}')" class="px-3 py-1.5 bg-red-50 border border-red-200 rounded-[12px] text-center hover:bg-red-100 transition">
+          <button onclick="openBranchStudentDirectory('${escHtmlJs(code)}')" class="px-3 py-1.5 bg-red-50 border border-red-200 rounded-[10px] text-center hover:bg-red-100 transition">
             <span class="text-[10px] font-medium text-red-700 block">${escHtml(tTerm('member_plural', 'Members'))}</span>
             <strong class="text-xs font-semibold text-red-900">${bStudents.length}</strong>
           </button>
-          <div class="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-[12px] text-center">
+          <div class="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-[10px] text-center">
             <span class="text-[10px] font-medium text-slate-500 block">Staff</span>
             <strong class="text-xs font-semibold text-slate-900">${bStaff.length}</strong>
           </div>
-          ${canViewTotalIncome() ? `<div class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-[12px] text-center">
+          ${canViewTotalIncome() ? `<div class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-[10px] text-center">
             <span class="text-[10px] font-medium text-emerald-700 block">Verified Income</span>
             <strong class="text-xs font-mono font-semibold text-emerald-800">${formatMoney(rev)}</strong>
           </div>` : ''}
-          <div class="px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-[12px] text-center">
+          <div class="px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-[10px] text-center">
             <span class="text-[10px] font-medium text-rose-700 block">Expenses</span>
             <strong class="text-xs font-mono font-semibold text-rose-800">${formatMoney(exp)}</strong>
           </div>
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-          ${canReorder && !isTopDefault && branches.length > 1 ? `<button onclick="setBranchAsDefaultTop('${escHtmlJs(b.id)}', 'tenant')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold text-xs rounded-[12px]" title="Move to top as Default Branch">Set Default</button>` : ''}
-          <button onclick="openBranchStudentDirectory('${escHtmlJs(code)}')" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px]">Directory</button>
-          ${canEdit ? `<button onclick="openEditBranchModal('${escHtmlJs(b.id)}')" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-[12px] border border-slate-200">Edit</button>` : ''}
-          ${canDelete && !isTopDefault ? `<button onclick="openDeleteBranchModal('${escHtmlJs(b.id)}')" class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-semibold text-xs rounded-[12px] border border-red-200">Delete</button>` : ''}
+          ${canReorder && !isTopDefault && branches.length > 1 ? `<button onclick="setBranchAsDefaultTop('${escHtmlJs(b.id)}', 'tenant')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold text-xs rounded-[10px]" title="Move to top as Default Branch">Set Default</button>` : ''}
+          <button onclick="openBranchStudentDirectory('${escHtmlJs(code)}')" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[10px]">Directory</button>
+          ${canEdit ? `<button onclick="openEditBranchModal('${escHtmlJs(b.id)}')" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-[10px] border border-slate-200">Edit</button>` : ''}
+          ${canDelete && !isTopDefault ? `<button onclick="openDeleteBranchModal('${escHtmlJs(b.id)}')" class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 font-semibold text-xs rounded-[10px] border border-red-200">Delete</button>` : ''}
         </div>
       </div>
     `;
@@ -6150,9 +6139,12 @@ window.openDeleteBranchModal = async function (branchId) {
 // ROOT-ONLY MULTI-BRANCH MANAGEMENT (SINGLE INSTITUTION + DRAG-AND-DROP DEFAULT)
 function renderRootBranchesSection() {
   const tbody = document.getElementById('root-branches-table-body');
-  if (!tbody || !isSuperAdminRole(appState.userRole)) return;
+  const isRootRole = isSuperAdminRole(appState.userRole);
+  if (!tbody || (!isRootRole && !isTenantAdminRole(appState.userRole))) return;
 
-  const list = appState.allBranches && appState.allBranches.length ? appState.allBranches : (appState.branches || []);
+  const list = isRootRole && appState.allBranches && appState.allBranches.length
+    ? appState.allBranches
+    : (appState.branches || []);
   if (list.length === 0) {
     tbody.innerHTML = renderEmptyStateRow(4, 'apartment', 'No Branches Found', 'Create a new branch using the button above.');
     return;
@@ -6170,7 +6162,7 @@ function renderRootBranchesSection() {
             <div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span>${escHtml(b.name)}</span>
-                ${isTopDefault ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-emerald-600 text-white rounded-[12px]">DEFAULT</span>` : ''}
+                ${isTopDefault ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-emerald-600 text-white rounded-[10px]">DEFAULT</span>` : ''}
               </div>
               <div class="text-[11px] font-mono text-slate-500">Code: ${escHtml(code)} • ${escHtml(oxyfitBranchEcosystemSerial(b))}</div>
             </div>
@@ -6194,7 +6186,7 @@ function renderRootBranchesSection() {
 }
 
 window.toggleRootBranchStatus = async function (branchId, nextStatus) {
-  if (!isSuperAdminRole(appState.userRole)) return;
+  if (!isSuperAdminRole(appState.userRole) && !isTenantAdminRole(appState.userRole)) return;
   if (window._branchStatusBusy) return;
   const ok = await showCustomConfirm({
     title: nextStatus === 'inactive' ? 'Disable Branch' : 'Enable Branch',
@@ -6228,7 +6220,7 @@ window.toggleRootBranchStatus = async function (branchId, nextStatus) {
 };
 
 window.openAddRootBranchModal = async function () {
-  if (!isSuperAdminRole(appState.userRole)) return;
+  if (!isSuperAdminRole(appState.userRole) && !isTenantAdminRole(appState.userRole)) return;
   const result = await showCustomPrompt({
     title: 'Create New Branch',
     message: 'Add a location with its contact details and ID card branding',
@@ -6247,7 +6239,7 @@ window.openAddRootBranchModal = async function () {
   const res = await apiFetch('/api/branches', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...result, institutionId: 'inst_default' })
+    body: JSON.stringify({ ...result, institutionId: isSuperAdminRole(appState.userRole) ? (appState.activeInstitutionId || 'inst_default') : appState.activeInstitutionId })
   });
   const data = await res.json();
   if (res.ok && data.success) {
@@ -6262,8 +6254,9 @@ window.openAddRootBranchModal = async function () {
 };
 
 window.openEditRootBranchModal = async function (branchId) {
-  if (!isSuperAdminRole(appState.userRole)) return;
-  const source = appState.allBranches && appState.allBranches.length ? appState.allBranches : (appState.branches || []);
+  const isRootEdit = isSuperAdminRole(appState.userRole);
+  if (!isRootEdit && !isTenantAdminRole(appState.userRole)) return;
+  const source = isRootEdit && appState.allBranches && appState.allBranches.length ? appState.allBranches : (appState.branches || []);
   const branch = source.find(b => b.id === branchId || b.code === branchId);
   if (!branch) return;
   const result = await showCustomPrompt({
@@ -6302,6 +6295,7 @@ window.openEditRootBranchModal = async function (branchId) {
 };
 
 window.deleteRootBranch = async function (branchId, instId) {
+  if (!isSuperAdminRole(appState.userRole) && !isTenantAdminRole(appState.userRole)) return;
   const ok = await showCustomConfirm({ title: 'Delete Branch', message: `Permanently delete branch '${branchId}'?`, confirmText: 'Delete Branch', type: 'warning' });
   if (!ok) return;
   const res = await apiFetch(`/api/branches?id=${encodeURIComponent(branchId)}&institutionId=${encodeURIComponent(instId || '')}`, { method: 'DELETE' });
@@ -6326,7 +6320,7 @@ function renderInstitutions() {
     const brCount = (appState.branches || []).filter(b => (b.institutionId || 'inst_default') === i.id).length;
     const admCount = (appState.users || []).filter(u => (u.institutionId || 'inst_default') === i.id && ['admin'].includes(normalizeRoleKey(u.role)) && u.status !== 'retired').length;
     return `
-    <div class="p-4 bg-slate-50 rounded-[12px] border border-slate-200 space-y-2 text-xs">
+    <div class="p-4 bg-slate-50 rounded-[10px] border border-slate-200 space-y-2 text-xs">
       <div class="flex items-center justify-between gap-2">
         <strong class="text-sm text-slate-900">${escHtml(i.name)}</strong>
         <span class="status-badge ${i.status === 'active' ? 'status-active' : 'status-inactive'}">${escHtml(i.status)}</span>
@@ -6385,7 +6379,7 @@ window.openAssignInstitutionAdminModal = async function (institutionId) {
   const inst = (appState.institutions || []).find(x => x.id === institutionId);
   const resPrompt = await showCustomPrompt({
     title: 'Assign Institution Admin',
-    message: `Create Tenant Admin for ${inst?.name || institutionId} (username auto-generated from name):`,
+    message: `Create Administrator for ${inst?.name || institutionId} (username auto-generated from name):`,
     confirmText: 'Assign Admin',
     fields: [
       { name: 'name', label: 'Full Name', required: true },
@@ -6790,7 +6784,7 @@ window.toggleNewAdmissionActivation = async function (enabled) {
   try {
     const ok = await showCustomConfirm({
       title: enabled ? 'Enable New Admission' : 'Disable New Admission',
-      message: enabled ? 'Show the New Admission option on the login form and accept public applications on /admission?' : 'Hide the New Admission option from the login form and block public submissions on /admission?',
+      message: enabled ? 'Enable the public /admission form and accept new admission applications?' : 'Disable the public /admission form and block new admission submissions?',
       confirmText: enabled ? 'Enable' : 'Disable',
       type: enabled ? 'info' : 'warning'
     });
@@ -6970,7 +6964,7 @@ function renderManagerUsers() {
   tbody.innerHTML = filtered.map(u => {
     const st = String(u.status || 'active').toLowerCase();
     const isInactive = st === 'disabled' || st === 'retired';
-    const roleKey = normalizeRoleKey(u.role) || 'viewer';
+    const roleKey = normalizeRoleKey(u.role) || 'staff';
     const roleLbl = roleDisplayLabel(u.role);
     const isProtected = isProtectedPrivilegedAccountJs(u.username, u.role);
     const rowLocked = isRoot ? isProtected : (isProtected || u.isSystemReserved);
@@ -6982,9 +6976,9 @@ function renderManagerUsers() {
         <td class="py-3 px-5 font-mono text-blue-600 font-semibold whitespace-nowrap">${escHtml(u.staffId || '-')}</td>
         <td class="py-3 px-5">
           <div class="flex items-center gap-2.5">
-            <img class="w-8 h-8 rounded-[12px] object-cover border border-slate-200 bg-white shrink-0" src="${escHtml(u.avatar || DEFAULT_AVATAR)}" alt=""/>
+            <img class="w-8 h-8 rounded-[10px] object-cover border border-slate-200 bg-white shrink-0" src="${escHtml(u.avatar || DEFAULT_AVATAR)}" alt=""/>
             <div>
-              <div class="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5 min-w-0"><span class="truncate">${escHtml(u.name)}</span>${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[12px]">PRIMARY ${escHtml(isRoot ? 'PLATFORM ADMIN' : 'ADMIN')}</span>` : ''}</div>
+              <div class="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5 min-w-0"><span class="truncate">${escHtml(u.name)}</span>${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[10px]">PRIMARY ${escHtml(isRoot ? 'PLATFORM OPERATOR' : 'ADMINISTRATOR')}</span>` : ''}</div>
               <div class="text-[10px] font-mono text-slate-500">@${escHtml(u.username)}${u.email ? ' • ' + escHtml(u.email) : ''}</div>
             </div>
           </div>
@@ -7010,7 +7004,7 @@ function renderAdminUsersTable() {
   const scopeBadge = document.getElementById('adm-users-scope-badge');
   const scopeDesc = document.getElementById('adm-users-scope-desc');
   if (scopeBadge) scopeBadge.textContent = isRoot ? 'All Users Directory' : 'Tenant & Branch Scoped';
-  if (scopeDesc) scopeDesc.textContent = isRoot ? 'Platform-wide control of users, organisations, roles and password resets.' : 'Manage managers and staff accounts across your branches (Default Admin pinned at top).';
+  if (scopeDesc) scopeDesc.textContent = isRoot ? 'Platform-wide control of users, organisations, roles and password resets.' : 'Manage Global Managers, Branch Managers, Front Desk and Staff accounts across your branches (Administrator pinned at top).';
 
   const q = (document.getElementById('adm-users-search')?.value || '').toLowerCase().trim();
   const roleF = document.getElementById('adm-users-role-filter')?.value || 'all';
@@ -7047,26 +7041,26 @@ function renderAdminUsersTable() {
     const st = String(u.status || 'active').toLowerCase();
     const isInactive = st === 'disabled' || st === 'retired';
     const unLow = String(u.username || '').toLowerCase();
-    const roleKey = normalizeRoleKey(u.role) || 'viewer';
+    const roleKey = normalizeRoleKey(u.role) || 'staff';
     const roleLbl = roleDisplayLabel(u.role);
     const isReserved = Boolean(u.isSystemReserved) || ['root', 'admin'].includes(unLow);
     const isProtected = isProtectedPrivilegedAccountJs(u.username, u.role);
     const rowLocked = isProtected || (!isRoot && isReserved);
     const badgeRole = isSuperAdminRole(roleKey) ? 'root' : (isMemberPortalRole(roleKey) ? 'member' : roleKey);
     const isPrimary = isRoot ? (unLow === 'root' || roleKey === 'root') : (unLow === 'admin' || roleKey === 'admin');
-    const primaryLabel = isRoot ? 'PRIMARY PLATFORM ADMIN' : 'PRIMARY ADMIN';
+    const primaryLabel = isRoot ? 'PRIMARY PLATFORM OPERATOR' : 'PRIMARY ADMINISTRATOR';
     return `
       <tr class="${isPrimary ? 'bg-amber-50/70 border-b-2 border-amber-200' : 'hover:bg-slate-50'} cursor-pointer ${st === 'retired' ? 'opacity-75 bg-slate-50/70' : ''}" onclick="if(!event.target.closest('button,a,.oxy-row-actions'))openStaffProfileModal('${escHtmlJs(u.id)}')">
         <td class="py-2.5 px-4 font-semibold">
           <div class="flex flex-wrap items-center gap-1.5 min-w-0">
             <span class="truncate">${escHtml(u.name)}</span>
-            ${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[12px]">${primaryLabel}</span>` : ''}
+            ${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[10px]">${primaryLabel}</span>` : ''}
           </div>
           <div class="text-[10px] font-mono text-slate-400">@${escHtml(u.username)} • Last: ${u.lastLoginAt ? escHtml(u.lastLoginAt.slice(0, 16).replace('T', ' ')) : 'Never'}</div>
         </td>
         <td class="py-2.5 px-4 font-mono text-blue-600 font-semibold">${escHtml(u.staffId || '-')}</td>
         <td class="py-2.5 px-4"><span class="role-badge role-${escHtml(badgeRole)}">${escHtml(roleLbl)}</span></td>
-        <td class="py-2.5 px-4"><div class="flex flex-wrap gap-1">${(u.branchIds?.length ? u.branchIds : [u.branchId || oxyfitDefaultBranchId()]).map(b => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[12px] bg-slate-100 border border-slate-200 font-mono text-[11px] text-slate-700" title="Branch code ${escHtml(b)}">${escHtml(oxyfitFullBranchId(b))}<span class="text-slate-400">${escHtml(b)}</span></span>`).join('')}</div>${isRoot && u.institutionId ? `<div class="text-[10px] text-slate-400 mt-0.5">${escHtml(u.institutionId)}</div>` : ''}</td>
+        <td class="py-2.5 px-4"><div class="flex flex-wrap gap-1">${(u.branchIds?.length ? u.branchIds : [u.branchId || oxyfitDefaultBranchId()]).map(b => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[10px] bg-slate-100 border border-slate-200 font-mono text-[11px] text-slate-700" title="Branch code ${escHtml(b)}">${escHtml(oxyfitFullBranchId(b))}<span class="text-slate-400">${escHtml(b)}</span></span>`).join('')}</div>${isRoot && u.institutionId ? `<div class="text-[10px] text-slate-400 mt-0.5">${escHtml(u.institutionId)}</div>` : ''}</td>
         <td class="py-2.5 px-4"><span class="status-badge ${isInactive ? 'status-inactive' : 'status-active'}">${escHtml(st.toUpperCase())}</span></td>
       </tr>
     `;
@@ -7386,7 +7380,7 @@ window.openCreateUserModal = function () {
       : OXYFIT_ASSIGNABLE_ROLES.filter(r => r !== 'admin');
     roleSel.innerHTML = canonicalOptions.map(r => `<option value="${r}">${escHtml(OXYFIT_ROLE_LABELS[r] || r.toUpperCase())}</option>`).join('');
     if (!canonicalOptions.includes(roleSel.value)) {
-      roleSel.value = 'receptionist';
+      roleSel.value = 'front_desk';
     }
     if (window.updateCreateUserRoleHints) window.updateCreateUserRoleHints();
   }
@@ -7565,7 +7559,7 @@ window.openAddStaffModal = function () {
       ? OXYFIT_ASSIGNABLE_ROLES
       : OXYFIT_ASSIGNABLE_ROLES.filter(r => r !== 'admin');
     roleSel.innerHTML = allowed.map(r => `<option value="${r}">${escHtml(OXYFIT_ROLE_LABELS[r] || r.toUpperCase())}</option>`).join('');
-    if (!allowed.includes(roleSel.value)) roleSel.value = 'receptionist';
+    if (!allowed.includes(roleSel.value)) roleSel.value = 'front_desk';
   }
   const bSel = document.getElementById('new-staff-branch');
   if (bSel && Array.isArray(appState.branches) && appState.branches.length > 0) {
@@ -7580,14 +7574,13 @@ window.closeAddStaffModal = function () { closeSpecificModal('add-staff-modal');
 // DYNAMIC DEPENDENT RBAC HINTS ON ROLE SELECTION
 // ==========================================
 const OXYFIT_ROLE_DESCRIPTIONS = {
-  root: 'Full platform owner access across every tenant, branch, and system setting.',
-  admin: 'Tenant administrator: full operations console for users, finance, RBAC, and configuration.',
-  global_manager: 'Multi-branch operations manager: students, attendance, schedules, applications, exams, finance, expenses, support, and reports across all branches.',
-  branch_manager: 'Single-branch manager: students, attendance, schedules, applications, exams, finance, expenses, and support for one branch.',
-  receptionist: 'Front desk: students, attendance, schedules, ID cards, applications, exams, fee collection, and support tickets.',
-  instructor: 'Training staff: student directory, attendance marking, schedules, and support tickets.',
-  viewer: 'Read-only access: dashboard, students, attendance, schedules, ID cards, applications, exams, and reports.',
-  member: 'Member portal: view membership and ID card, submit payments, and raise support tickets.'
+  root: 'Internal platform operator access across tenants, branches and platform settings.',
+  admin: 'Administrator: manages the organisation, branches, staff, members, configuration, subscriptions and permissions.',
+  global_manager: 'Global Manager: runs authorised organisation-wide operations, assigned branches, reports, staff and members.',
+  branch_manager: 'Branch Manager: manages assigned branches, staff, members, reports and branch settings.',
+  staff: 'Staff: accesses assigned modules, member activities and records within their branch scope.',
+  front_desk: 'Front Desk: handles reception, member registration, check-in, attendance, enquiries and permitted member information.',
+  member: 'Member portal: own profile, membership, payments, assigned trainers and plans, attendance, fitness records, forms and notifications.'
 };
 
 const OXYFIT_MODULE_LABELS = {
@@ -7622,12 +7615,17 @@ function getFallbackRbacMatrix() {
       attendance: ['view', 'create', 'edit', 'approve', 'export', 'manage'],
       schedules: ['view', 'create', 'edit', 'delete', 'manage'], idcards: ['view', 'create', 'export'],
       applications: ['view', 'create', 'edit', 'delete', 'approve', 'export', 'manage', 'configure'],
+      enquiries: ['view', 'create', 'edit', 'approve', 'reject', 'export', 'manage'],
       exams: ['view', 'create', 'edit', 'delete', 'approve', 'export', 'manage', 'configure'],
       financials: ['view', 'create', 'edit', 'export', 'manage'],
       expenses: ['view', 'create', 'edit', 'delete', 'approve', 'export', 'manage'],
       ledger: ['view', 'export'], communications: ['view', 'create', 'edit', 'manage', 'configure'],
       workflows: ['view', 'create', 'edit', 'delete', 'manage', 'configure'], reports: ['view', 'export'],
-      audit_logs: ['view', 'export'], support: ['view', 'create', 'edit', 'manage'], settings: ['view', 'configure']
+      audit_logs: ['view', 'export'], support: ['view', 'create', 'edit', 'manage'],
+      forms: ['view', 'create', 'edit', 'delete', 'publish', 'export', 'manage'],
+      pt: ['view', 'create', 'edit', 'delete', 'assign', 'manage'],
+      bmi: ['view', 'create', 'edit', 'delete', 'export', 'manage'],
+      settings: ['view', 'configure']
     },
     global_manager: {
       dashboard: ['view'], branches: ['view'], users: ['view', 'create', 'edit'],
@@ -7635,11 +7633,15 @@ function getFallbackRbacMatrix() {
       attendance: ['view', 'create', 'edit', 'approve', 'export', 'manage'],
       schedules: ['view', 'create', 'edit', 'delete', 'manage'], idcards: ['view', 'create', 'export'],
       applications: ['view', 'create', 'edit', 'approve', 'export', 'manage', 'configure'],
+      enquiries: ['view', 'create', 'edit', 'approve', 'reject', 'export', 'manage'],
       exams: ['view', 'create', 'edit', 'approve', 'export', 'manage', 'configure'],
       financials: ['view', 'create', 'edit', 'export', 'manage'],
       expenses: ['view', 'create', 'edit', 'approve', 'export', 'manage'],
       ledger: ['view', 'export'], communications: ['view', 'create', 'manage'],
       workflows: ['view', 'create', 'manage'], support: ['view', 'create', 'edit', 'manage'],
+      forms: ['view', 'create', 'edit', 'delete', 'publish', 'export', 'manage'],
+      pt: ['view', 'create', 'edit', 'delete', 'assign', 'manage'],
+      bmi: ['view', 'create', 'edit', 'delete', 'export', 'manage'],
       reports: ['view', 'export'], audit_logs: ['view']
     },
     branch_manager: {
@@ -7648,27 +7650,30 @@ function getFallbackRbacMatrix() {
       attendance: ['view', 'create', 'edit', 'approve', 'export', 'manage'],
       schedules: ['view', 'create', 'edit', 'manage'], idcards: ['view', 'create', 'export'],
       applications: ['view', 'create', 'edit', 'approve', 'export'],
+      enquiries: ['view', 'create', 'edit', 'approve', 'reject', 'export'],
       exams: ['view', 'create', 'edit', 'approve', 'export'],
       financials: ['view', 'create', 'edit', 'export'], expenses: ['view', 'create', 'edit', 'export'],
       ledger: ['view', 'export'], communications: ['view', 'create'],
-      support: ['view', 'create', 'edit', 'manage'], reports: ['view', 'export']
+      support: ['view', 'create', 'edit', 'manage'], forms: ['view'],
+      pt: ['view', 'create', 'edit', 'assign'], bmi: ['view', 'create', 'edit', 'export'],
+      reports: ['view', 'export'], settings: ['view']
     },
-    receptionist: {
-      dashboard: ['view'], students: ['view', 'create', 'edit'], attendance: ['view', 'create'],
-      schedules: ['view'], idcards: ['view'], applications: ['view', 'create'], exams: ['view'],
-      financials: ['view', 'create'], support: ['view', 'create'], communications: ['view', 'create']
-    },
-    instructor: {
+    staff: {
       dashboard: ['view'], students: ['view'], attendance: ['view', 'create'], schedules: ['view'],
-      idcards: ['view'], applications: ['view'], exams: ['view'], support: ['view', 'create']
+      batches: ['view'], idcards: ['view'], applications: ['view'], exams: ['view', 'create'],
+      support: ['view', 'create'], pt: ['view', 'create', 'edit'], bmi: ['view', 'create', 'edit'],
+      forms: ['view']
     },
-    viewer: {
-      dashboard: ['view'], students: ['view'], attendance: ['view'], schedules: ['view'],
-      idcards: ['view'], applications: ['view'], exams: ['view'], reports: ['view'],
-      support: ['view', 'create']
+    front_desk: {
+      dashboard: ['view'], students: ['view', 'create', 'edit'], attendance: ['view', 'create'],
+      kiosk: ['view'], schedules: ['view'], idcards: ['view'], applications: ['view', 'create'],
+      enquiries: ['view', 'create', 'edit'], exams: ['view'], financials: ['view', 'create'],
+      support: ['view', 'create'], communications: ['view', 'create']
     },
     member: {
-      membership: ['view'], idcards: ['view'], payments: ['create'], support: ['view', 'create']
+      membership: ['view'], idcards: ['view'], payments: ['create'], support: ['view', 'create'],
+      profile: ['view', 'edit'], attendance: ['view'], schedules: ['view'], pt: ['view'], bmi: ['view'],
+      plans: ['view'], forms: ['view'], notifications: ['view']
     }
   };
 }
@@ -7723,8 +7728,8 @@ function renderRoleHintForSelect(selectId, hintId, roleKey) {
 }
 
 window.updateCreateUserRoleHints = function () {
-  renderRoleHintForSelect('usr-role', 'usr-role-hint', document.getElementById('usr-role')?.value || 'receptionist');
-  renderRoleHintForSelect('new-staff-role', 'new-staff-role-hint', document.getElementById('new-staff-role')?.value || 'receptionist');
+  renderRoleHintForSelect('usr-role', 'usr-role-hint', document.getElementById('usr-role')?.value || 'front_desk');
+  renderRoleHintForSelect('new-staff-role', 'new-staff-role-hint', document.getElementById('new-staff-role')?.value || 'front_desk');
 };
 
 /** Account actions for a staff/user record; shown at the bottom of the staff profile. */
@@ -7776,7 +7781,7 @@ window.openStaffProfileModal = function (staffId) {
   document.getElementById('sp-header-name').textContent = staff.name;
   const spRoleEl = document.getElementById('sp-header-role');
   if (spRoleEl) {
-    const spRoleKey = normalizeRoleKey(staff.role) || 'viewer';
+    const spRoleKey = normalizeRoleKey(staff.role) || 'staff';
     const spBadgeRole = isSuperAdminRole(spRoleKey) ? 'root' : (isMemberPortalRole(spRoleKey) ? 'member' : spRoleKey);
     spRoleEl.textContent = roleDisplayLabel(staff.role);
     spRoleEl.className = `role-badge role-${spBadgeRole}`;
@@ -7864,7 +7869,7 @@ function setupStaffInvoiceFormHandler() {
 
 // Dedicated RBAC Policy Page Logic (Full Meaningful Names + Single-Click Instant Persistence + 2s White Tooltip)
 const RBAC_MODULES = ['dashboard', 'branches', 'users', 'rbac', 'students', 'members', 'attendance', 'schedules', 'batches', 'idcards', 'applications', 'enquiries', 'exams', 'financials', 'expenses', 'ledger', 'equipment', 'communications', 'workflows', 'support', 'reports', 'audit_logs', 'settings'];
-const RBAC_SYSTEM_ROLES = ['admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
+const RBAC_SYSTEM_ROLES = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
 let RBAC_ROLES = RBAC_SYSTEM_ROLES.slice();
 const RBAC_ACTIONS = [
   'view', 'create', 'edit', 'delete', 'approve', 'reject', 'verify',
@@ -7874,13 +7879,12 @@ const RBAC_ACTIONS = [
 ];
 
 const RBAC_ROLE_LABELS = {
-  admin: 'Default Admin (Admin)',
+  admin: 'Administrator',
   global_manager: 'Global Manager',
   branch_manager: 'Branch Manager',
-  receptionist: 'Receptionist',
-  instructor: 'Instructor',
-  viewer: 'Viewer',
-  member: 'Member Portal'
+  staff: 'Staff',
+  front_desk: 'Front Desk',
+  member: 'Member'
 };
 
 const RBAC_PERMISSION_GROUPS = [
@@ -8048,7 +8052,7 @@ function getDefaultRbacRoleForEditor() {
     appState._activeRbacRole = isRoot ? 'admin' : 'global_manager';
   }
   if (!editable.includes(appState._activeRbacRole)) {
-    appState._activeRbacRole = editable[0] || 'viewer';
+    appState._activeRbacRole = editable[0] || 'staff';
   }
   return appState._activeRbacRole;
 }
@@ -8089,73 +8093,18 @@ async function loadRbacPolicyPage() {
     appState._rbacUserOverrides = data.userOverrides || [];
     appState._customRoles = data.customRoles || [];
     appState._rbacRoleLabels = Object.assign({}, RBAC_ROLE_LABELS, data.roleLabels || {});
-    const fromApi = Array.isArray(data.editableRoles) ? data.editableRoles.filter(Boolean) : [];
-    const customKeys = (data.customRoles || []).map(r => r.roleKey).filter(Boolean);
-    RBAC_ROLES = Array.from(new Set([
-      ...RBAC_SYSTEM_ROLES,
-      ...fromApi,
-      ...customKeys
-    ]));
+    const fromApi = Array.isArray(data.editableRoles) ? data.editableRoles.filter(r => RBAC_SYSTEM_ROLES.includes(r)) : [];
+    RBAC_ROLES = Array.from(new Set([...RBAC_SYSTEM_ROLES, ...fromApi]));
   }
   renderRbacPolicyMatrix();
 }
 
 window.createCustomRbacRole = async function () {
-  const label = document.getElementById('rbac-custom-label')?.value.trim() || '';
-  const baseRole = document.getElementById('rbac-custom-base')?.value || 'viewer';
-  if (label.length < 2) {
-    showToast('Enter a custom role label (min 2 characters).');
-    return;
-  }
-  const res = await apiFetch('/api/rbac-policy/custom-role', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      label,
-      baseRole,
-      institutionId: appState.activeInstitutionId || undefined
-    })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.success === false) {
-    showLightbox({ title: 'Custom role failed', message: data.error || 'Could not create custom role.', type: 'error' });
-    return;
-  }
-  if (data.effectiveMatrix) appState.rbacEffective = data.effectiveMatrix;
-  if (data.customRole?.roleKey) {
-    appState._activeRbacRole = data.customRole.roleKey;
-    document.getElementById('rbac-custom-label').value = '';
-  }
-  showToast(data.message || 'Custom role created.');
-  await loadRbacPolicyPage();
+  showLightbox({ title: 'Custom roles retired', message: 'OxyFit uses six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.', type: 'info' });
 };
 
-window.archiveCustomRbacRole = async function (roleKey) {
-  roleKey = roleKey || appState._activeRbacRole || '';
-  if (!String(roleKey).startsWith('custom_')) {
-    showToast('Select a custom role first.');
-    return;
-  }
-  const ok = await showCustomConfirm({
-    title: 'Archive custom role',
-    message: `Archive ${rbacRoleLabel(roleKey)}? Users must be reassigned first.`,
-    confirmText: 'Archive',
-    type: 'warning'
-  });
-  if (!ok) return;
-  const res = await apiFetch('/api/rbac-policy/custom-role', {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ roleKey, institutionId: appState.activeInstitutionId || undefined })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.success === false) {
-    showLightbox({ title: 'Archive failed', message: data.error || 'Could not archive role.', type: 'error' });
-    return;
-  }
-  if (appState._activeRbacRole === roleKey) appState._activeRbacRole = 'viewer';
-  showToast(data.message || 'Custom role archived.');
-  await loadRbacPolicyPage();
+window.archiveCustomRbacRole = async function () {
+  showLightbox({ title: 'Custom roles retired', message: 'OxyFit uses six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.', type: 'info' });
 };
 
 function renderRbacPolicyMatrix() {
@@ -8708,11 +8657,11 @@ window.requestWhatsAppQr = async function () {
     if (data.qrData && box) {
       box.classList.remove('hidden');
       if (String(data.qrData).startsWith('data:image')) {
-        box.innerHTML = `<img src="${escHtml(data.qrData)}" class="w-52 h-52 border border-slate-200 rounded-[12px] bg-white p-1" alt="WhatsApp QR"/><p class="text-[11px] font-semibold text-slate-700 text-center">${escHtml(data.message || '')}</p>`;
+        box.innerHTML = `<img src="${escHtml(data.qrData)}" class="w-52 h-52 border border-slate-200 rounded-[10px] bg-white p-1" alt="WhatsApp QR"/><p class="text-[11px] font-semibold text-slate-700 text-center">${escHtml(data.message || '')}</p>`;
       } else {
         try {
           const url = await oxyfitQrToDataUrl(data.qrData, 208);
-          box.innerHTML = `<img src="${escHtml(url)}" class="w-52 h-52 border border-slate-200 rounded-[12px] bg-white p-1" alt="WhatsApp QR"/><p class="text-[11px] font-semibold text-slate-700 text-center">${escHtml(data.message || '')}</p>`;
+          box.innerHTML = `<img src="${escHtml(url)}" class="w-52 h-52 border border-slate-200 rounded-[10px] bg-white p-1" alt="WhatsApp QR"/><p class="text-[11px] font-semibold text-slate-700 text-center">${escHtml(data.message || '')}</p>`;
         } catch (qrErr) {
           box.innerHTML = `<p class="text-xs text-red-600 font-medium">Could not render QR. Save config and try Generate QR again.</p>`;
         }
@@ -8943,7 +8892,7 @@ function renderDynamicNotificationTagChips(containerId, targetTextareaId) {
   if (!el) return;
   el.innerHTML = DYNAMIC_NOTIFICATION_TAGS.map(tag => {
     const token = `{${tag}}`;
-    return `<button type="button" onclick="insertNotificationDynamicTag('${escHtmlJs(token)}', '${escHtmlJs(targetTextareaId || '')}')" class="px-2 py-0.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-[12px] font-mono text-[10px] font-medium transition">${escHtml(token)}</button>`;
+    return `<button type="button" onclick="insertNotificationDynamicTag('${escHtmlJs(token)}', '${escHtmlJs(targetTextareaId || '')}')" class="px-2 py-0.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-[10px] font-mono text-[10px] font-medium transition">${escHtml(token)}</button>`;
   }).join('');
 }
 
@@ -9571,7 +9520,7 @@ window.openIndividualNotificationModal = function (targetType = 'student', targe
   const metaEl = document.getElementById('ind-notif-target-meta');
   if (subEl) subEl.textContent = targetType === 'student' ? 'Direct student/parent notification via WhatsApp & Email' : 'Direct staff/user notification via WhatsApp & Email';
   if (nameEl) nameEl.textContent = item.name || item.username || 'Recipient';
-  if (metaEl) metaEl.textContent = targetType === 'student' ? `${item.studentId || ''} • Branch: ${item.branchId || oxyfitDefaultBranchId()}` : `@${item.username || ''} • Role: ${roleDisplayLabel(item.role || 'instructor')}`;
+  if (metaEl) metaEl.textContent = targetType === 'student' ? `${item.studentId || ''} • Branch: ${item.branchId || oxyfitDefaultBranchId()}` : `@${item.username || ''} • Role: ${roleDisplayLabel(item.role || 'staff')}`;
   document.getElementById('ind-notif-phone').value = item.phone || item.contactPhone || '';
   document.getElementById('ind-notif-email').value = item.email || item.contactEmail || '';
   document.getElementById('ind-notif-message').value = '';
@@ -10163,7 +10112,8 @@ function setupAdminSettingsForms() {
 
     if (form.id === 'admin-config-form') {
       e.preventDefault();
-      if (!isSuperAdminRole(appState.userRole)) {
+      const isRootCfg = isSuperAdminRole(appState.userRole);
+      if (!isRootCfg && !isTenantAdminRole(appState.userRole)) {
         showLightbox({ title: 'Restricted', message: 'Branding & Application Configuration is not available for your account.', type: 'warning' });
         return;
       }
@@ -10241,6 +10191,13 @@ function setupAdminSettingsForms() {
         })).filter(it => it.url)
       };
       // Google/OIDC settings live in the dedicated OIDC panel and are saved via #admin-oidc-form.
+      // Organisation Administrators manage tenant-safe branding only; platform identity and
+      // public website marketing keys stay platform-operator only.
+      if (!isRootCfg) {
+        delete cfg.appTitle;
+        delete cfg.mainBannerConfig;
+        delete cfg.instagramGalleryConfig;
+      }
 
       const res = await apiFetch('/api/admin/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
       const data = await res.json().catch(() => ({}));
@@ -10533,7 +10490,7 @@ function showToast(message, type = 'info') {
   try { window.oxyStandardSaveDone?.(type !== 'error'); } catch (e) {}
   document.querySelector('.oxyfit-toast')?.remove();
   const t = document.createElement('div');
-  t.className = 'oxyfit-toast fixed bottom-20 right-6 lg:bottom-8 lg:right-8 bg-slate-900 text-white px-5 py-3 rounded-[12px] shadow-2xl z-[1200] flex items-center gap-3 border border-slate-700 text-xs font-medium';
+  t.className = 'oxyfit-toast fixed bottom-20 right-6 lg:bottom-8 lg:right-8 bg-slate-900 text-white px-5 py-3 rounded-[10px] shadow-2xl z-[1200] flex items-center gap-3 border border-slate-700 text-xs font-medium';
   t.innerHTML = `<span class="material-symbols-outlined ${type === 'error' ? 'text-red-400' : 'text-emerald-400'} text-sm">${type === 'error' ? 'error' : 'notifications'}</span><span>${escHtml(message)}</span>`;
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 3500);
@@ -10697,22 +10654,18 @@ async function fetchSupportTicketDetail(ticketId) {
   return null;
 }
 
-window.refreshSupportCaptcha = async function (which = 'modal') {
+window.refreshSupportFormToken = async function (which = 'modal') {
   const prefix = which === 'member' ? 'mp-tkt' : 'tkt';
   try {
-    const res = await fetch(getApiUrl('/api/public/captcha'), { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch(getApiUrl('/api/public/form-token?scope=support'), { credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
-    const tok = document.getElementById(`${prefix}-captcha-token`);
-    const q = document.getElementById(`${prefix}-captcha-question`);
-    const ans = document.getElementById(`${prefix}-captcha-answer`);
-    const err = document.getElementById(`${prefix}-captcha-error`);
-    if (tok) tok.value = data.captchaToken || data.token || '';
-    if (q) q.textContent = data.question ? `(${data.question})` : '';
-    if (ans) ans.value = '';
+    const tok = document.getElementById(`${prefix}-form-token`);
+    const err = document.getElementById(`${prefix}-form-token-error`);
+    if (tok) tok.value = data.formToken || '';
     if (err) err.textContent = '';
   } catch (e) {
-    const q = document.getElementById(`${prefix}-captcha-question`);
-    if (q) q.textContent = '(unavailable — retry)';
+    const tok = document.getElementById(`${prefix}-form-token`);
+    if (tok) tok.value = '';
   }
 };
 
@@ -10739,7 +10692,7 @@ function getTicketStatusBadge(status) {
     resolved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     closed: 'bg-slate-100 text-slate-600 border-slate-200'
   };
-  return `<span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[12px] border ${map[st] || map.open}">${escHtml(st.replace('_', ' '))}</span>`;
+  return `<span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[10px] border ${map[st] || map.open}">${escHtml(st.replace('_', ' '))}</span>`;
 }
 
 function renderSupportTicketsTable(scope = 'ops') {
@@ -10785,7 +10738,7 @@ function renderSupportTicketsTable(scope = 'ops') {
       </td>
       <td class="py-3 px-4">
         <div>${getTicketStatusBadge(t.status)}</div>
-        <span class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded-[12px] border ${tierBadgeCls}" title="Current handling tier">L${level} · ${escHtml(tierLabel)}</span>
+        <span class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded-[10px] border ${tierBadgeCls}" title="Current handling tier">L${level} · ${escHtml(tierLabel)}</span>
         ${t.escalatedBy ? `<div class="mt-1 text-[10px] text-slate-400">by ${escHtml(t.escalatedBy)}</div>` : ''}
       </td>
       <td class="py-3 px-4 font-mono text-[10px] text-slate-500">${escHtml(String(t.createdAt || '').slice(0, 10))}</td>
@@ -10994,7 +10947,7 @@ window.openCreateSupportTicketModal = function (scope = 'ops') {
   const srch = document.getElementById('tkt-person-search');
   if (srch) srch.value = '';
   filterSupportTicketPersonOptions();
-  if (typeof window.refreshSupportCaptcha === 'function') window.refreshSupportCaptcha('modal');
+  if (typeof window.refreshSupportFormToken === 'function') window.refreshSupportFormToken('modal');
   pushModalStack('support-ticket-modal');
 };
 
@@ -11216,7 +11169,7 @@ function getBugTrackerStatusBadge(status) {
     resolved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     closed: 'bg-slate-100 text-slate-600 border-slate-200'
   };
-  return `<span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[12px] border ${map[st] || map.open}">${escHtml(st.replace('_', ' '))}</span>`;
+  return `<span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[10px] border ${map[st] || map.open}">${escHtml(st.replace('_', ' '))}</span>`;
 }
 
 async function loadBugTrackerSection() {
@@ -11398,6 +11351,17 @@ window.editBugReportNotes = async function (reportId) {
   } catch (e) {
     showLightbox({ title: 'Save Failed', message: 'Could not save notes.', type: 'error' });
   }
+};
+
+window.viewDraftBugScreenshot = function () {
+  const shot = String(_bugScreenshotData || '').trim();
+  if (!shot) return;
+  const img = document.getElementById('ticket-screenshot-img');
+  if (!img) return;
+  img.src = shot;
+  const titleEl = document.getElementById('ticket-screenshot-title');
+  if (titleEl) titleEl.textContent = 'Bug report attachment preview';
+  pushModalStack('ticket-screenshot-modal');
 };
 
 window.viewTicketScreenshot = function (ticketId) {
@@ -11656,7 +11620,7 @@ window.renderIdFormatPreview = function () {
   const badgesEl = document.getElementById('idfmt-sample-badges');
   if (badgesEl) {
     badgesEl.innerHTML = Object.entries(entities).map(([k, code]) =>
-      `<span class="px-2 py-0.5 bg-white border border-slate-200 rounded-[12px]"><strong>${escHtml(k.toUpperCase())}:</strong> ${escHtml(org + bSeg + code + dSeg + seq)}</span>`
+      `<span class="px-2 py-0.5 bg-white border border-slate-200 rounded-[10px]"><strong>${escHtml(k.toUpperCase())}:</strong> ${escHtml(org + bSeg + code + dSeg + seq)}</span>`
     ).join('');
   }
 };
@@ -11821,7 +11785,7 @@ function getPaymentOrderStatusBadge(status, stage = '') {
     expired: ['Expired', 'bg-slate-100 text-slate-600 border-slate-200']
   };
   const [label, cls] = map[st] || [st, map.pending[1]];
-  return `<span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[12px] border ${cls}">${escHtml(label)}</span>`;
+  return `<span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[10px] border ${cls}">${escHtml(label)}</span>`;
 }
 
 function paymentRowOpenAttrs(type, id) {
@@ -11845,10 +11809,10 @@ function renderAdminPaymentOrdersTable(errorMessage = '') {
     return map[k] || (k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Manual');
   };
   const typeBadge = (kind) => kind === 'partial'
-    ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-[12px] bg-indigo-50 text-indigo-700 border border-indigo-200"><span class="material-symbols-outlined text-[13px]">call_split</span>Partial request</span>'
-    : '<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-[12px] bg-emerald-50 text-emerald-700 border border-emerald-200"><span class="material-symbols-outlined text-[13px]">payments</span>Payment</span>';
+    ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200"><span class="material-symbols-outlined text-[13px]">call_split</span>Partial request</span>'
+    : '<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200"><span class="material-symbols-outlined text-[13px]">payments</span>Payment</span>';
   const memberCell = (name, id) => `<td><div class="font-medium text-slate-800 truncate">${escHtml(name || '—')}</div><div class="text-[10px] text-slate-400 font-mono truncate">${escHtml(id || '—')}</div></td>`;
-  const branchCell = (b) => `<td><span class="px-2 py-0.5 text-[10px] font-medium rounded-[12px] bg-slate-100 text-slate-600 border border-slate-200">${escHtml(oxyfitBranchOrDefault(b))}</span></td>`;
+  const branchCell = (b) => `<td><span class="px-2 py-0.5 text-[10px] font-medium rounded-[10px] bg-slate-100 text-slate-600 border border-slate-200">${escHtml(oxyfitBranchOrDefault(b))}</span></td>`;
   const partialBadge = { requested: ['Awaiting', 'bg-amber-50 text-amber-700 border-amber-200'], approved: ['Approved', 'bg-emerald-50 text-emerald-700 border-emerald-200'], rejected: ['Declined', 'bg-red-50 text-red-700 border-red-200'], expired: ['Expired', 'bg-slate-100 text-slate-600 border-slate-200'], revoked: ['Revoked', 'bg-slate-100 text-slate-600 border-slate-200'] };
   const rows = [];
   if (tab !== 'partial') {
@@ -11898,7 +11862,7 @@ function renderAdminPaymentOrdersTable(errorMessage = '') {
       <td class="text-slate-600 whitespace-normal">${escHtml(r.reason || '—')}</td>
       <td class="text-[11px] text-slate-400">—</td>
       <td class="text-[10px] text-slate-500">${escHtml(String(r.createdAt || '').replace('T', ' ').slice(0, 16))}</td>
-      <td><span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[12px] border ${cls}">${escHtml(label)}</span>${r.decidedByName ? `<div class="text-[10px] text-slate-400 mt-0.5">by ${escHtml(r.decidedByName)}</div>` : ''}</td>
+      <td><span class="px-2 py-0.5 text-[10px] font-medium uppercase rounded-[10px] border ${cls}">${escHtml(label)}</span>${r.decidedByName ? `<div class="text-[10px] text-slate-400 mt-0.5">by ${escHtml(r.decidedByName)}</div>` : ''}</td>
       <td class="text-right">${oxyfitRowActionsHtml(items)}</td>
     </tr>` });
     });
@@ -11979,6 +11943,7 @@ window.loadTaxSettings = async function () {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) { showToast(data.error || 'Could not load tax settings.'); return; }
     appState.taxSettings = data.institutions || [];
+    sel.classList.toggle('hidden', !isSuperAdminRole(appState.userRole));
     const cur = sel.value;
     sel.innerHTML = appState.taxSettings.map(i => `<option value="${escHtml(i.institutionId)}">${escHtml(i.name)}</option>`).join('');
     if (cur && appState.taxSettings.some(i => i.institutionId === cur)) sel.value = cur;
@@ -12559,7 +12524,7 @@ async function loadMemberPortal() {
     setText('mp-code', code);
     setText('mp-rank', prof.belt || (prof.role || 'Member').toUpperCase());
     setText('mp-inst', prof.institutionName || appState.config?.appTitle || 'OxyFit');
-    setText('mp-branch', prof.branchId || oxyfitDefaultBranchId());
+    setText('mp-branch', prof.branchName || prof.branchId || oxyfitDefaultBranchId());
     setText('mp-plan', prof.membershipPlan || (prof.accountStatus || 'ACTIVE').toUpperCase());
     setText('mp-attendance', String(prof.attendanceDays ?? 0));
     setText('mp-join-date', prof.joinDate || '-');
@@ -12599,7 +12564,7 @@ async function loadMemberPortal() {
     if (approvalBanner) {
       if (isPendingApproval) {
         approvalBanner.className = 'rounded-xl border p-4 text-xs bg-amber-50 border-amber-200 text-amber-800';
-        approvalBanner.innerHTML = `<div class="flex items-start gap-2"><span class="material-symbols-outlined text-base">hourglass_top</span><div><div class="font-semibold text-sm mb-0.5">Pending Approval</div><div>${escHtml(prof.approvalMessage || 'Your member account is pending approval by a manager or receptionist. Restricted portal features are locked until approval.')}</div></div></div>`;
+        approvalBanner.innerHTML = `<div class="flex items-start gap-2"><span class="material-symbols-outlined text-base">hourglass_top</span><div><div class="font-semibold text-sm mb-0.5">Pending Approval</div><div>${escHtml(prof.approvalMessage || 'Your member account is pending approval by an Administrator, Global Manager, Branch Manager or Front Desk. Restricted portal features are locked until approval.')}</div></div></div>`;
         approvalBanner.classList.remove('hidden');
       } else if (isRejectedApproval) {
         approvalBanner.className = 'rounded-xl border p-4 text-xs bg-red-50 border-red-200 text-red-800';
@@ -13976,31 +13941,32 @@ function setupSupportAndMemberPortalHandlers() {
     const subject = document.getElementById('mp-tkt-subject')?.value.trim() || '';
     const category = document.getElementById('mp-tkt-category')?.value || 'general';
     const description = document.getElementById('mp-tkt-desc')?.value.trim() || '';
-    const captchaToken = document.getElementById('mp-tkt-captcha-token')?.value || '';
-    const captchaAnswer = document.getElementById('mp-tkt-captcha-answer')?.value.trim() || '';
-    const captchaErr = document.getElementById('mp-tkt-captcha-error');
-    if (captchaErr) captchaErr.textContent = '';
+    const formTokenValue = document.getElementById('mp-tkt-form-token')?.value || '';
+    const honeypot = document.getElementById('mp-tkt-hp')?.value || '';
+    const formTokenErr = document.getElementById('mp-tkt-form-token-error');
+    if (formTokenErr) formTokenErr.textContent = '';
     if (!subject || !description) { showToast('Subject and details are required.'); return; }
-    if (!captchaToken || captchaAnswer === '') {
-      if (captchaErr) captchaErr.textContent = 'Please complete the security check.';
+    if (!formTokenValue) {
+      await refreshSupportFormToken('member');
+      showLightbox({ title: 'Session Expired', message: 'Please try submitting your support case again.', type: 'warning' });
       return;
     }
     const res = await apiFetch('/api/support-tickets', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subject, category, description, priority: 'normal', captchaToken, captchaAnswer })
+      body: JSON.stringify({ subject, category, description, priority: 'normal', formToken: formTokenValue, website: honeypot })
     });
     const data = await res.json();
     if (res.ok && data.success) {
       e.target.reset();
-      refreshSupportCaptcha('member');
+      refreshSupportFormToken('member');
       showLightbox({ title: 'Support Query Submitted', message: `Unique Ticket ID: ${data.ticketId || ''}`, type: 'success' });
       await loadMemberPortal();
     } else {
-      if (data.fieldErrors && data.fieldErrors.captchaAnswer && captchaErr) {
-        captchaErr.textContent = data.fieldErrors.captchaAnswer;
+      if (data.fieldErrors && data.fieldErrors.formToken && formTokenErr) {
+        formTokenErr.textContent = data.fieldErrors.formToken;
       }
-      refreshSupportCaptcha('member');
+      refreshSupportFormToken('member');
       showLightbox({ title: 'Error', message: data.error || 'Failed to submit support query.', type: 'error' });
     }
   });
@@ -14015,12 +13981,13 @@ function setupSupportAndMemberPortalHandlers() {
     const [relatedType, ...rest] = selVal.split(':');
     const relatedId = rest.join(':');
     const scope = document.getElementById('tkt-scope-hidden')?.value || 'ops';
-    const captchaToken = document.getElementById('tkt-captcha-token')?.value || '';
-    const captchaAnswer = document.getElementById('tkt-captcha-answer')?.value.trim() || '';
-    const captchaErr = document.getElementById('tkt-captcha-error');
-    if (captchaErr) captchaErr.textContent = '';
-    if (!captchaToken || captchaAnswer === '') {
-      if (captchaErr) captchaErr.textContent = 'Please complete the security check.';
+    const formTokenValue = document.getElementById('tkt-form-token')?.value || '';
+    const honeypot = document.getElementById('tkt-hp')?.value || '';
+    const formTokenErr = document.getElementById('tkt-form-token-error');
+    if (formTokenErr) formTokenErr.textContent = '';
+    if (!formTokenValue) {
+      await refreshSupportFormToken('modal');
+      showLightbox({ title: 'Session Expired', message: 'Please try submitting the ticket again.', type: 'warning' });
       return;
     }
     const res = await apiFetch('/api/support-tickets', {
@@ -14033,8 +14000,8 @@ function setupSupportAndMemberPortalHandlers() {
         priority: document.getElementById('tkt-priority')?.value || 'normal',
         subject: document.getElementById('tkt-subject')?.value.trim() || '',
         description: document.getElementById('tkt-description')?.value.trim() || '',
-        captchaToken,
-        captchaAnswer
+        formToken: formTokenValue,
+        website: honeypot
       })
     });
     const data = await res.json();
@@ -14044,10 +14011,10 @@ function setupSupportAndMemberPortalHandlers() {
       showLightbox({ title: 'Ticket Created', message: `Ticket ${data.ticketId || ''} created.`, type: 'success' });
       await loadSupportTickets(scope);
     } else {
-      if (data.fieldErrors && data.fieldErrors.captchaAnswer && captchaErr) {
-        captchaErr.textContent = data.fieldErrors.captchaAnswer;
+      if (data.fieldErrors && data.fieldErrors.formToken && formTokenErr) {
+        formTokenErr.textContent = data.fieldErrors.formToken;
       }
-      refreshSupportCaptcha('modal');
+      refreshSupportFormToken('modal');
       showLightbox({ title: 'Ticket Error', message: data.error || 'Could not create support ticket.', type: 'error' });
     }
   });
@@ -14231,7 +14198,7 @@ function renderEnquiriesTable() {
     <tr class="hover:bg-slate-50 cursor-pointer" onclick="openEnquiryDetail('${escHtmlJs(r.id)}')">
       <td class="px-4 py-3 font-mono text-[11px] font-semibold text-violet-700">${escHtml(r.enquiryId || r.id)}</td>
       <td class="px-4 py-3 font-semibold text-slate-900">${escHtml(r.name || '')}</td>
-      <td class="px-4 py-3 text-slate-600">${escHtml(r.phone || '—')}<div class="text-[10px] text-slate-400">${escHtml(r.email || '')}</div></td>
+      <td class="px-4 py-3 text-slate-600"><div class="min-w-0 text-right"><div>${escHtml(r.phone || '—')}</div><div class="text-[10px] text-slate-400 break-all">${escHtml(r.email || '')}</div></div></td>
       <td class="px-4 py-3 text-slate-600 max-w-[180px] truncate" title="${escHtml(r.interest || '')}">${escHtml(r.interest || '—')}</td>
       <td class="px-4 py-3"><span class="status-badge status-${escHtml(r.status || 'new')}">${escHtml(ENQUIRY_STATUS_LABELS[r.status] || r.status)}</span></td>
       <td class="px-4 py-3 text-slate-600">${escHtml((r.nextFollowUpAt || '').slice(0, 16).replace('T', ' ') || '—')}</td>
@@ -14611,7 +14578,7 @@ function applyBusinessCategoryUi() {
   document.querySelectorAll('.term-branch-label').forEach(el => { el.textContent = branch; });
 
   // CRM is available only to tenant managers (and internal platform administrators).
-  const crmRoleAllowed = isSuperAdminRole(appState.userRole) || ['admin', 'global_manager', 'branch_manager'].includes(normalizeRoleKey(appState.userRole));
+  const crmRoleAllowed = isSuperAdminRole(appState.userRole) || ['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(appState.userRole));
   document.querySelectorAll('[data-crm-block], #stat-enquiries-card, [data-tab="enquiries"], #nav-enquiries-link, #nav-admin-enquiries-link, #view-enquiries').forEach(el => {
     el.classList.toggle('hidden', !crmRoleAllowed);
   });
@@ -14710,7 +14677,9 @@ async function saveBusinessCategorySettings() {
 window.setBrandingTab = function (tab) {
   const root = document.getElementById('admin-sec-branding');
   if (!root) return;
-  const key = root.querySelector(`[data-cfg-panel="${tab}"]`) ? tab : 'business';
+  const requested = root.querySelector(`[data-cfg-panel="${tab}"]`);
+  const allowed = requested && !(requested.classList.contains('root-only-nav') && !isSuperAdminRole(appState.userRole));
+  const key = allowed ? tab : 'business';
   root.querySelectorAll('[data-cfg-tab]').forEach(b => b.classList.toggle('active', b.dataset.cfgTab === key));
   root.querySelectorAll('[data-cfg-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.cfgPanel !== key));
   document.getElementById('branding-savebar')?.classList.toggle('hidden', !['identity', 'links', 'placement', 'idcard', 'website'].includes(key));
@@ -15785,7 +15754,7 @@ window.previewCurrentForm = function () {
         <button type="button" data-preview-mode="mobile" onclick="setFormPreviewMode('mobile')" class="px-3 py-1.5 bg-white text-slate-700">Mobile</button>
       </div>
     </div>
-    <div id="form-preview-frame" class="w-full transition-all duration-200" style="background:${platformEsc(bg)};color:${platformEsc(text)};font-family:'${platformEsc(font)}',system-ui,sans-serif;border-radius:16px;padding:14px;">
+    <div id="form-preview-frame" class="w-full transition-all duration-200" style="background:${platformEsc(bg)};color:${platformEsc(text)};font-family:'${platformEsc(font)}',system-ui,sans-serif;border-radius:10px;padding:14px;">
       <div class="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
         ${theme.coverImageUrl ? `<div style="height:120px;background:url('${platformEsc(theme.coverImageUrl)}') center/cover"></div>` : `<div style="height:8px;background:${platformEsc(primary)}"></div>`}
         <div class="p-4 space-y-3">
@@ -16019,7 +15988,7 @@ function renderPtAvailability() {
     const cur = trainerSel.value;
     trainerSel.innerHTML = trainers.map(t => `<option value="${platformEsc(t.id)}">${platformEsc(t.name || t.username)}</option>`).join('');
     if (cur && Array.from(trainerSel.options).some(o => o.value === cur)) trainerSel.value = cur;
-    const isInstructor = String(oxyPt.overview?.role || appState.userRole || '').toLowerCase() === 'instructor';
+    const isInstructor = normalizeRoleKey(oxyPt.overview?.role || appState.userRole || '') === 'staff';
     trainerSel.disabled = isInstructor;
   }
 }
@@ -16039,15 +16008,15 @@ window.openPtTrainerProfile = async function (trainerId = '') {
   const canManage = !!ov.canManage;
   const trainers = ov.trainers || [];
   let targetId = trainerId || '';
-  if (role === 'instructor') targetId = String(appState.currentUser?.id || '');
+  if (role === 'staff') targetId = String(appState.currentUser?.id || '');
   if (!targetId && trainers.length) targetId = String(trainers[0].id || '');
   if (!targetId) { showLightbox({ title: 'Trainer Profile', message: 'No trainer profile is available for your role.', type: 'info' }); return; }
   const { res, data } = await platformApi('/api/pt/trainer-profile?trainerId=' + encodeURIComponent(targetId));
   if (!res.ok || !data.success) { showLightbox({ title: 'Trainer Profile', message: data.error || 'Could not load trainer profile.', type: 'error' }); return; }
   const t = data.trainer || {};
   const p = data.profile || {};
-  const editable = role === 'instructor' || canManage;
-  const selector = (canManage && role !== 'instructor') ? `<div><label class="block font-semibold text-slate-700 mb-1">Trainer</label><select id="pt-tp-trainer" class="w-full" onchange="openPtTrainerProfile(this.value)">${trainers.map(x => `<option value="${platformEsc(x.id)}" ${String(x.id) === String(targetId) ? 'selected' : ''}>${platformEsc(x.name || x.username)}${x.designation ? ' — ' + platformEsc(x.designation) : ''}</option>`).join('')}</select></div>` : '';
+  const editable = role === 'staff' || canManage;
+  const selector = (canManage && role !== 'staff') ? `<div><label class="block font-semibold text-slate-700 mb-1">Trainer</label><select id="pt-tp-trainer" class="w-full" onchange="openPtTrainerProfile(this.value)">${trainers.map(x => `<option value="${platformEsc(x.id)}" ${String(x.id) === String(targetId) ? 'selected' : ''}>${platformEsc(x.name || x.username)}${x.designation ? ' — ' + platformEsc(x.designation) : ''}</option>`).join('')}</select></div>` : '';
   const html = `<form class="space-y-3 text-xs" onsubmit="event.preventDefault(); savePtTrainerProfile(this, '${platformEsc(targetId)}');">
     ${selector ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${selector}<div><label class="block font-semibold text-slate-700 mb-1">Trainer</label><input type="text" value="${platformEsc(t.name || '')}" class="w-full bg-slate-50" readonly /></div></div>` : `<div class="rounded-lg bg-slate-50 border border-slate-200 p-2.5"><div class="font-semibold text-slate-900">${platformEsc(t.name || '')}</div><div class="text-[11px] text-slate-500">${platformEsc(t.designation || 'Trainer')}${t.email ? ' · ' + platformEsc(t.email) : ''}</div></div>`}
     ${editable ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -16731,7 +16700,7 @@ async function loadBmiSection() {
   }
   const trainerSel = document.getElementById('bmi-trainer');
   if (trainerSel) {
-    const trainers = (appState.users || []).filter(u => ['instructor','branch_manager'].includes(String(u.role || '').toLowerCase()));
+    const trainers = (appState.users || []).filter(u => ['staff','branch_manager'].includes(normalizeRoleKey(u.role || '')));
     const cur = trainerSel.value || '';
     trainerSel.innerHTML = `<option value="">None</option>` + trainers.map(t => `<option value="${platformEsc(t.id)}">${platformEsc(t.name || t.username)}</option>`).join('');
     if (Array.from(trainerSel.options).some(o => o.value === cur)) trainerSel.value = cur;
@@ -16816,7 +16785,7 @@ function renderBmiRecordsTable() {
     body.innerHTML = `<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400">No BMI measurements found. Adjust the member/date filters or record the first measurement.</td></tr>`;
     return;
   }
-  const canEdit = ['root','admin','global_manager','branch_manager','instructor'].includes(String(appState.userRole || '').toLowerCase()) || canUserAccessModule('bmi', 'edit');
+  const canEdit = ['root','admin','global_manager','branch_manager','staff'].includes(normalizeRoleKey(appState.userRole || '')) || canUserAccessModule('bmi', 'edit');
   body.innerHTML = oxyBmi.records.map(r => {
     const cls = r.classification || {};
     const tone = cls.key === 'normal' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (cls.key === 'paediatric_review' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-amber-50 text-amber-800 border-amber-200');

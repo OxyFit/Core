@@ -49,7 +49,7 @@ function oxyfitPlatformCleanArray($value, int $depth = 0, int $maxDepth = 4, int
 }
 
 function oxyfitPlatformUserRole(array $user): string {
-    return normalizeRoleKey($user['role'] ?? 'viewer');
+    return normalizeRoleKey($user['role'] ?? 'staff');
 }
 
 function oxyfitPlatformIsTenantWide(array $user): bool {
@@ -827,8 +827,9 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             }
         }
         if (!$user) {
-            if (!verifyCaptcha((string)($body['captchaToken'] ?? ''), $body['captchaAnswer'] ?? '')) {
-                jsonError('Security verification failed. Please solve the security check and try again.', 400, ['fieldErrors' => ['captcha' => 'Incorrect security check answer.']]);
+            $protectErrors = [];
+            if (!oxyfitValidateFormProtection($body, 'custom_form', $protectErrors)) {
+                jsonError($protectErrors['formToken'] ?? 'Form verification failed. Please refresh the page and try again.', 400, ['fieldErrors' => $protectErrors]);
             }
         }
         $input = $body['data'] ?? ($body['answers'] ?? null);
@@ -1541,7 +1542,7 @@ function oxyfitPtCanManage(array $user): bool {
 
 function oxyfitPtCanView(array $user): bool {
     $role = oxyfitPlatformUserRole($user);
-    if (in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'instructor', 'member'], true)) return true;
+    if (in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'staff', 'member'], true)) return true;
     return false;
 }
 
@@ -1624,7 +1625,7 @@ function oxyfitPtLoadTrainer(PDO $db, string $instId, string $trainerId): ?array
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) return null;
     $role = oxyfitPlatformUserRole($row);
-    if (!in_array($role, ['instructor', 'branch_manager'], true)) return null;
+    if (!in_array($role, ['staff', 'branch_manager'], true)) return null;
     $status = strtolower(trim((string)($row['status'] ?? 'active')));
     if ($status !== '' && !in_array($status, ['active', 'enabled', '1', 'true'], true)) return null;
     return $row;
@@ -1673,7 +1674,7 @@ function oxyfitPtCanAccessAssignment(PDO $db, array $user, array $assignment, bo
         $ids = oxyfitPtMemberIdentifiers($db, $user);
         return !$write && in_array((string)($assignment['memberId'] ?? ''), $ids, true);
     }
-    if ($role === 'instructor') {
+    if ($role === 'staff') {
         // Trainers can only ever reach members explicitly assigned to them.
         return (string)($assignment['trainerId'] ?? '') === (string)($user['id'] ?? '');
     }
@@ -1743,7 +1744,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                 $where[] = 'institutionId = ?';
                 $params[] = (string)($user['institutionId'] ?? 'inst_default');
             }
-            if ($role === 'instructor') {
+            if ($role === 'staff') {
                 $where[] = 'trainerId = ?';
                 $params[] = (string)$user['id'];
             } elseif (in_array($role, ['branch_manager'], true) || (!oxyfitPlatformIsTenantWide($user) && $role !== 'root')) {
@@ -1774,7 +1775,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         $assignedMemberIds = array_values(array_unique(array_filter($assignedMemberIds)));
 
         // Trainers are never exposed as a full directory. Managers receive eligible
-        // trainers for assignment (scoped to branch/tenant); instructors get only
+        // trainers for assignment (scoped to branch/tenant); Staff trainers get only
         // themselves; members get only trainers explicitly assigned to them with a
         // limited public profile.
         $trainers = [];
@@ -1788,13 +1789,13 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                 $tDto['assignmentStatuses'] = array_values(array_unique(array_map(static fn($a) => (string)($a['status'] ?? 'active'), $trainerAssignments)));
                 $trainers[] = $tDto;
             }
-        } elseif ($role === 'instructor') {
+        } elseif ($role === 'staff') {
             $selfStmt = $db->prepare("SELECT id, username, name, email, role, branchId, status, designation, staffId FROM users WHERE id = ? AND institutionId = ? LIMIT 1");
             $selfStmt->execute([(string)$user['id'], $instForLists]);
             $selfRow = $selfStmt->fetch(PDO::FETCH_ASSOC);
             if ($selfRow) $trainers[] = oxyfitPtTrainerDto($selfRow, oxyfitPtLoadTrainerProfile($db, $instForLists, (string)$selfRow['id']), true);
         } else {
-            $trainerWhere = "institutionId = ? AND LOWER(role) IN ('instructor','branch_manager') AND LOWER(COALESCE(status,'active')) = 'active'";
+            $trainerWhere = "institutionId = ? AND LOWER(role) IN ('staff','branch_manager') AND LOWER(COALESCE(status,'active')) = 'active'";
             $tParams = [$instForLists];
             if (!isRootUser($user) && !oxyfitPlatformIsTenantWide($user)) {
                 $allowed = getScopedBranchIds($user, $db);
@@ -1815,7 +1816,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         }
 
         $members = [];
-        if ($role === 'instructor') {
+        if ($role === 'staff') {
             // Instructor roster = only members with an assignment to this trainer.
             if (!empty($assignedMemberIds)) {
                 $in = implode(',', array_fill(0, count($assignedMemberIds), '?'));
@@ -1843,7 +1844,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         }
 
         $availability = [];
-        if ($role === 'instructor') {
+        if ($role === 'staff') {
             $avStmt = $db->prepare("SELECT * FROM pt_trainer_availability WHERE institutionId = ? AND trainerId = ? ORDER BY CASE dayOfWeek WHEN 'Mon' THEN 1 WHEN 'Tue' THEN 2 WHEN 'Wed' THEN 3 WHEN 'Thu' THEN 4 WHEN 'Fri' THEN 5 WHEN 'Sat' THEN 6 WHEN 'Sun' THEN 7 ELSE 8 END, startTime ASC");
             $avStmt->execute([$instForLists, (string)$user['id']]);
             $availability = $avStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -1907,7 +1908,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             'success' => true,
             'role' => $role,
             'canManage' => oxyfitPtCanManage($user),
-            'canManageWork' => (in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'instructor'], true) || hasPermission($user, 'pt', 'edit')),
+            'canManageWork' => (in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'staff'], true) || hasPermission($user, 'pt', 'edit')),
             'allowMultipleTrainers' => $allowMultiple,
             'assignments' => $assignments,
             'trainers' => $trainers,
@@ -1947,7 +1948,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             } else {
                 if (!isRootUser($user)) { $where[] = 'institutionId = ?'; $params[] = (string)($user['institutionId'] ?? 'inst_default'); }
                 else { $reqInst = trim((string)($_GET['institutionId'] ?? '')); if ($reqInst !== '' && strtolower($reqInst) !== 'all') { $where[] = 'institutionId = ?'; $params[] = $reqInst; } }
-                if ($role === 'instructor') { $where[] = 'trainerId = ?'; $params[] = (string)$user['id']; }
+                if ($role === 'staff') { $where[] = 'trainerId = ?'; $params[] = (string)$user['id']; }
                 else {
                     if (!oxyfitPlatformIsTenantWide($user)) {
                         $allowed = getScopedBranchIds($user, $db);
@@ -2086,7 +2087,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $role = oxyfitPlatformUserRole($user);
             $instId = isRootUser($user) ? (trim((string)($_GET['institutionId'] ?? '')) ?: oxyfitDefaultInstitutionId()) : (string)($user['institutionId'] ?? 'inst_default');
             $trainerId = trim((string)($_GET['trainerId'] ?? ''));
-            if ($role === 'instructor') $trainerId = (string)$user['id'];
+            if ($role === 'staff') $trainerId = (string)$user['id'];
             if ($role === 'member') {
                 $ids = oxyfitPtMemberIdentifiers($db, $user);
                 $assigned = [];
@@ -2126,7 +2127,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         if ($method === 'POST') {
             $user = requireAuth();
             $body = getJsonBody();
-            $actorIsTrainer = oxyfitPlatformUserRole($user) === 'instructor';
+            $actorIsTrainer = oxyfitPlatformUserRole($user) === 'staff';
             if (!$actorIsTrainer && !oxyfitPtCanManage($user)) jsonError('403 Forbidden. Only trainers or managers can manage availability.', 403);
             if (!empty($body['delete']) && !empty($body['id'])) {
                 $stmt = $db->prepare("SELECT * FROM pt_trainer_availability WHERE id = ? LIMIT 1");
@@ -2202,7 +2203,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         $instId = isRootUser($user) ? (trim((string)($_GET['institutionId'] ?? '')) ?: oxyfitDefaultInstitutionId()) : (string)($user['institutionId'] ?? 'inst_default');
         if ($method === 'GET') {
             $trainerId = trim((string)($_GET['trainerId'] ?? ''));
-            if ($role === 'instructor') $trainerId = (string)$user['id'];
+            if ($role === 'staff') $trainerId = (string)$user['id'];
             if ($role === 'member') {
                 if ($trainerId === '') jsonError('Trainer is required.', 400);
                 $ids = oxyfitPtMemberIdentifiers($db, $user);
@@ -2227,13 +2228,13 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         }
         if ($method === 'POST' || $method === 'PUT') {
             $body = getJsonBody();
-            $trainerId = $role === 'instructor' ? (string)$user['id'] : trim((string)($body['trainerId'] ?? ''));
+            $trainerId = $role === 'staff' ? (string)$user['id'] : trim((string)($body['trainerId'] ?? ''));
             if ($trainerId === '') jsonError('Trainer is required.', 400);
             $tRow = oxyfitPtLoadTrainer($db, $instId, $trainerId);
             if (!$tRow) jsonError('Trainer not found.', 404);
             if ($role === 'member') jsonError('403 Forbidden. Members cannot edit trainer profiles.', 403);
-            if (!isRootUser($user) && $role !== 'instructor' && !oxyfitPtCanManage($user)) jsonError('403 Forbidden. Trainer profile edit denied.', 403);
-            if ($role !== 'instructor' && !isRootUser($user) && !oxyfitPlatformCanAccessBranch($user, $instId, $tRow['branchId'])) jsonError('403 Forbidden. Branch access denied.', 403);
+            if (!isRootUser($user) && $role !== 'staff' && !oxyfitPtCanManage($user)) jsonError('403 Forbidden. Trainer profile edit denied.', 403);
+            if ($role !== 'staff' && !isRootUser($user) && !oxyfitPlatformCanAccessBranch($user, $instId, $tRow['branchId'])) jsonError('403 Forbidden. Branch access denied.', 403);
             $designation = oxyfitSafeText($body['designation'] ?? '', 120);
             $qualifications = oxyfitSafeText($body['qualifications'] ?? '', 1000);
             $specialties = oxyfitSafeText($body['specialties'] ?? '', 500);
@@ -2306,7 +2307,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $role = oxyfitPlatformUserRole($user);
             $allowed = isRootUser($user)
                 || (oxyfitPtCanAccessAssignment($db, $user, $assignment, true) && ($role !== 'member'))
-                || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (in_array($role, ['instructor'], true) || hasPermission($user, 'pt', 'edit')));
+                || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (in_array($role, ['staff'], true) || hasPermission($user, 'pt', 'edit')));
             if (!$allowed) jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can edit plans and profiles.', 403);
             $goals = [];
             if (isset($body['goals'])) {
@@ -2371,7 +2372,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                     $ids = oxyfitPtMemberIdentifiers($db, $user);
                     if (empty($ids)) $where[] = '1=0';
                     else { $in = implode(',', array_fill(0, count($ids), '?')); $where[] = "memberId IN ($in)"; foreach ($ids as $x) $params[] = $x; }
-                } elseif ($role === 'instructor') {
+                } elseif ($role === 'staff') {
                     $where[] = 'trainerId = ?';
                     $params[] = (string)$user['id'];
                 } else {
@@ -2410,7 +2411,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $aStmt->execute([$assignmentId]);
             $assignment = $aStmt->fetch(PDO::FETCH_ASSOC);
             if (!$assignment) jsonError('Assignment not found.', 404);
-            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'instructor' || hasPermission($user, 'pt', 'edit')));
+            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'staff' || hasPermission($user, 'pt', 'edit')));
             if (!$allowed) jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can create plans.', 403);
             if (!oxyfitPtCanAccessAssignment($db, $user, $assignment, true)) jsonError('403 Forbidden. Assignment access denied.', 403);
             $title = oxyfitSafeText($body['title'] ?? '', 180);
@@ -2452,7 +2453,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $aStmt->execute([$row['assignmentId']]);
             $assignment = $aStmt->fetch(PDO::FETCH_ASSOC);
             if (!$assignment) jsonError('Assignment not found.', 404);
-            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'instructor' || hasPermission($user, 'pt', 'edit')));
+            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'staff' || hasPermission($user, 'pt', 'edit')));
             if (!$allowed || !oxyfitPtCanAccessAssignment($db, $user, $assignment, true)) jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can modify plans.', 403);
             $title = array_key_exists('title', $body) ? oxyfitSafeText($body['title'], 180) : $row['title'];
             if ($title === '') jsonError('Plan title is required.', 400);
@@ -2480,7 +2481,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $stmt->execute([$id]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$row) jsonError('Plan not found.', 404);
-            $isAssignedTrainer = (string)$row['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'instructor' || hasPermission($user, 'pt', 'edit'));
+            $isAssignedTrainer = (string)$row['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'staff' || hasPermission($user, 'pt', 'edit'));
             if (!isRootUser($user) && !$isAssignedTrainer && !oxyfitPtCanManage($user)) jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can delete plans.', 403);
             if (!isRootUser($user) && !oxyfitPlatformCanAccessBranch($user, (string)$row['institutionId'], $row['branchId'])) jsonError('403 Forbidden. Branch access denied.', 403);
             $db->prepare("DELETE FROM {$table} WHERE id = ?")->execute([$row['id']]);
@@ -2509,7 +2510,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                 $ids = oxyfitPtMemberIdentifiers($db, $user);
                 if (empty($ids)) $where[] = '1=0';
                 else { $in = implode(',', array_fill(0, count($ids), '?')); $where[] = "memberId IN ($in)"; foreach ($ids as $x) $params[] = $x; }
-            } elseif ($role === 'instructor') {
+            } elseif ($role === 'staff') {
                 $where[] = 'trainerId = ?';
                 $params[] = (string)$user['id'];
             } else {
@@ -2537,7 +2538,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $aStmt->execute([$assignmentId]);
             $assignment = $aStmt->fetch(PDO::FETCH_ASSOC);
             if (!$assignment) jsonError('Assignment not found.', 404);
-            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'instructor' || hasPermission($user, 'pt', 'edit')));
+            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && (oxyfitPlatformUserRole($user) === 'staff' || hasPermission($user, 'pt', 'edit')));
             if (!$allowed || !oxyfitPtCanAccessAssignment($db, $user, $assignment, true)) jsonError('403 Forbidden. Only the assigned trainer or authorised managers can schedule sessions.', 403);
             $date = trim((string)($body['sessionDate'] ?? ($body['date'] ?? '')));
             if (!oxyfitPtValidDate($date)) jsonError('Session date must be YYYY-MM-DD.', 400);
@@ -2586,7 +2587,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                 oxyfitPtAddHistory($db, $assignment, 'session_feedback', "Member feedback submitted for session on {$row['sessionDate']}", $user);
                 jsonResponse(['success' => true, 'message' => 'Feedback saved.']);
             }
-            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && ($role === 'instructor' || hasPermission($user, 'pt', 'edit')));
+            $allowed = oxyfitPtCanManage($user) || ((string)$assignment['trainerId'] === (string)($user['id'] ?? '') && ($role === 'staff' || hasPermission($user, 'pt', 'edit')));
             if (!$allowed || !oxyfitPtCanAccessAssignment($db, $user, $assignment, true)) jsonError('403 Forbidden. Only the assigned trainer or authorised managers can update sessions.', 403);
             $status = array_key_exists('status', $body) ? strtolower(trim((string)$body['status'])) : (string)$row['status'];
             if (!in_array($status, ['scheduled', 'completed', 'cancelled', 'no_show', 'missed'], true)) $status = (string)$row['status'];
@@ -2622,14 +2623,14 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
         if ($role === 'member' && $entityId === '') {
             $where[] = '1=0';
         }
-        if ($role === 'instructor' && $entityId === '') {
+        if ($role === 'staff' && $entityId === '') {
             $where[] = 'actorId = ?';
             $params[] = (string)$user['id'];
         }
         if (!$entityId) { $where[] = "actorRole != ''"; }
         // Instructors may only inspect audit entries for their own assignments,
         // plans, sessions, profiles, availability and trainer profile.
-        if ($role === 'instructor' && $entityId !== '') {
+        if ($role === 'staff' && $entityId !== '') {
             $owns = false;
             if ($entityType === 'assignment' || $entityType === 'profile') {
                 $ownStmt = $db->prepare("SELECT COUNT(*) FROM pt_assignments WHERE id = ? AND institutionId = ? AND trainerId = ?");
@@ -2898,7 +2899,7 @@ function oxyfitBmiPreferences(PDO $db, string $instId, string $userId): array {
 
 function oxyfitBmiCanManage(array $user): bool {
     $role = oxyfitPlatformUserRole($user);
-    if (in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'instructor'], true)) return true;
+    if (in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'staff'], true)) return true;
     return hasPermission($user, 'bmi', 'edit') || hasPermission($user, 'bmi', 'manage');
 }
 
@@ -2950,7 +2951,7 @@ function oxyfitBmiAuthorizeMemberAccess(PDO $db, array $user, string $instId, st
     if (!oxyfitPlatformCanAccessBranch($user, $instId, $member['branchId'])) {
         jsonError('403 Forbidden. Member belongs to a branch you cannot access.', 403);
     }
-    if ($role === 'instructor') {
+    if ($role === 'staff') {
         if (!oxyfitBmiInstructorAssigned($db, $instId, (string)($member['studentId'] ?: $member['id']), (string)$user['id'])) {
             jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can access this member\'s BMI data.', 403);
         }
@@ -2958,7 +2959,7 @@ function oxyfitBmiAuthorizeMemberAccess(PDO $db, array $user, string $instId, st
     if ($write) {
         if (!oxyfitBmiCanManage($user)) jsonError('403 Forbidden. BMI edit permission required.', 403);
     } else {
-        if (!(in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'instructor'], true) || hasPermission($user, 'bmi', 'view'))) {
+        if (!(in_array($role, ['root', 'admin', 'global_manager', 'branch_manager', 'staff'], true) || hasPermission($user, 'bmi', 'view'))) {
             jsonError('403 Forbidden. BMI view permission required.', 403);
         }
     }
@@ -3427,7 +3428,7 @@ function oxyfitHandleBmiRoutes(PDO $db, string $path, string $method): void {
                 if ($memberId !== '') {
                     oxyfitBmiAuthorizeMemberAccess($db, $user, $instId, $memberId, false);
                 } elseif (!isRootUser($user)) {
-                    if (!(in_array($role, ['admin', 'global_manager', 'branch_manager', 'instructor'], true) || hasPermission($user, 'bmi', 'view'))) {
+                    if (!(in_array($role, ['admin', 'global_manager', 'branch_manager', 'staff'], true) || hasPermission($user, 'bmi', 'view'))) {
                         jsonError('403 Forbidden. BMI view permission required.', 403);
                     }
                 }
@@ -3452,7 +3453,7 @@ function oxyfitHandleBmiRoutes(PDO $db, string $path, string $method): void {
                     else { $in = implode(',', array_fill(0, count($allowed), '?')); $where[] = "branchId IN ($in)"; foreach ($allowed as $b) $params[] = $b; }
                 }
             }
-            if ($memberId === '' && $role === 'instructor') {
+            if ($memberId === '' && $role === 'staff') {
                 $where[] = 'trainerId = ?';
                 $params[] = (string)$user['id'];
             }
@@ -3630,7 +3631,7 @@ function oxyfitHandleBmiRoutes(PDO $db, string $path, string $method): void {
             }
             $trainerId = null; $trainerName = null;
             $trainerRef = trim((string)($body['trainerId'] ?? ''));
-            if ($role === 'instructor') {
+            if ($role === 'staff') {
                 $trainerId = (string)$user['id'];
                 $trainerName = (string)($user['name'] ?? $user['username'] ?? '');
             } elseif ($role === 'member') {
@@ -3851,7 +3852,7 @@ function oxyfitHandleBmiRoutes(PDO $db, string $path, string $method): void {
             $ids = oxyfitPtMemberIdentifiers($db, $user);
             if ($memberId === '') $memberId = $ids[0] ?? '';
             if ($memberId === '' || !in_array($memberId, $ids, true)) jsonError('403 Forbidden. You can only export your own BMI data.', 403);
-        } elseif (!(oxyfitBmiCanManage($user) || in_array($role, ['instructor'], true) || hasPermission($user, 'bmi', 'export'))) {
+        } elseif (!(oxyfitBmiCanManage($user) || in_array($role, ['staff'], true) || hasPermission($user, 'bmi', 'export'))) {
             jsonError('403 Forbidden. BMI export is restricted to authorised staff.', 403);
         }
         if ($memberId !== '') oxyfitBmiAuthorizeMemberAccess($db, $user, $instId, $memberId, false);
@@ -3860,7 +3861,7 @@ function oxyfitHandleBmiRoutes(PDO $db, string $path, string $method): void {
         $where = ['institutionId = ?', 'COALESCE(isDeleted,0) = 0'];
         $params = [$instId];
         if ($canonicalId !== '') { $where[] = '(studentId = ? OR studentId = ?)'; $params[] = $canonicalId; $params[] = $member ? (string)$member['id'] : $canonicalId; }
-        if ($role === 'instructor') { $where[] = 'trainerId = ?'; $params[] = (string)$user['id']; }
+        if ($role === 'staff') { $where[] = 'trainerId = ?'; $params[] = (string)$user['id']; }
         if (!empty($_GET['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$_GET['from'])) { $where[] = 'measuredDate >= ?'; $params[] = (string)$_GET['from']; }
         if (!empty($_GET['to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$_GET['to'])) { $where[] = 'measuredDate <= ?'; $params[] = (string)$_GET['to']; }
         $stmt = $db->prepare("SELECT * FROM member_bmi_records WHERE " . implode(' AND ', $where) . " ORDER BY measuredDate ASC, COALESCE(measuredTime,'00:00') ASC LIMIT 5000");

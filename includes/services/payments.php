@@ -10,18 +10,6 @@ require_once __DIR__ . '/ledger.php';
 // BILLDESK JWS & API HELPERS (HS256 Protocol)
 // ==========================================================================
 
-function oxyfitBase64UrlEncode($data) {
-    return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
-}
-
-function oxyfitBase64UrlDecode($data) {
-    $remainder = strlen($data) % 4;
-    if ($remainder) {
-        $data .= str_repeat('=', 4 - $remainder);
-    }
-    return base64_decode(strtr($data, '-_', '+/'), true);
-}
-
 function billdeskSignJws(array $payload, string $clientId, string $hmacKey) {
     $header = [
         'alg' => 'HS256',

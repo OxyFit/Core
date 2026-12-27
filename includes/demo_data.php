@@ -250,6 +250,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
 
         // 1. Members (5)
         $studentIds = [];
+        $studentCodes = [];
         $studentNames = [];
         $memberSeed = [
             ['Demo Member One', 'Female', 'White Belt', 'Monthly'],
@@ -261,11 +262,13 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
         foreach ($memberSeed as $i => $m) {
             $n = $i + 1;
             $sid = "demo_{$short}_std_{$n}";
+            $scode = "DEMO-{$short}-" . str_pad((string)$n, 2, '0', STR_PAD_LEFT);
             $studentIds[] = $sid;
+            $studentCodes[] = $scode;
             $studentNames[] = $m[0];
             oxyfitDemoInsertRow($db, 'students', array_merge($base, [
                 'id' => $sid,
-                'studentId' => "DEMO-{$short}-" . str_pad((string)$n, 2, '0', STR_PAD_LEFT),
+                'studentId' => $scode,
                 'name' => $m[0],
                 'firstName' => 'Demo',
                 'lastName' => 'Member ' . $n,
@@ -283,7 +286,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'pincode' => '00000' . $n,
                 'accountStatus' => 'active',
                 'branchId' => $branchId,
-                'joinDate' => date('Y-m-d', strtotime('-' . (30 * $n) . ' days')),
+                'joinDate' => $n === 1 ? date('Y-m-d', strtotime('-2 days')) : date('Y-m-d', strtotime('-' . (30 * ($n - 1)) . ' days')),
                 'matHours' => 10 * $n,
                 'monthlyFee' => 2500.00,
                 'dueAmount' => $n % 2 === 0 ? 0.00 : 500.00,
@@ -300,7 +303,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
         }
 
         // 2. Attendance (5)
-        foreach ($studentIds as $i => $sid) {
+        foreach ($studentCodes as $i => $sid) {
             oxyfitDemoInsertRow($db, 'attendance', array_merge($base, [
                 'id' => "demo_{$short}_att_" . ($i + 1),
                 'date' => $today,
@@ -319,7 +322,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
 
         // 3. Fee payments (5)
         $financeIds = [];
-        foreach ($studentIds as $i => $sid) {
+        foreach ($studentCodes as $i => $sid) {
             $n = $i + 1;
             $fid = "demo_{$short}_fin_{$n}";
             $financeIds[] = $fid;
@@ -451,7 +454,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
             oxyfitDemoInsertRow($db, 'batch_members', array_merge($base, [
                 'id' => "demo_{$short}_bm_{$n}",
                 'batchId' => $bid,
-                'studentId' => $studentIds[$i],
+                'studentId' => $studentCodes[$i],
                 'assignedAt' => $now,
                 'status' => 'active',
             ]));
@@ -491,7 +494,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
             ['Green Belt', 'Blue Belt'],
             ['Blue Belt', 'Purple Belt'],
         ];
-        foreach ($studentIds as $i => $sid) {
+        foreach ($studentCodes as $i => $sid) {
             $n = $i + 1;
             oxyfitDemoInsertRow($db, 'belt_exams', array_merge($base, [
                 'id' => "demo_{$short}_exam_{$n}",

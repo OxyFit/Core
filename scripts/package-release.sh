@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build the three OxyFit deployment archives with the same version number:
-#   oxyfit-core-<version>.zip    Project core app (no public/, local config or runtime data)
+# Build the four OxyFit deployment archives with the same version number:
+#   oxyfit-core-<version>.zip    Project core app (no public/legal, local config or runtime data)
 #   oxyfit-public-<version>.zip  Contents of public/ for the product website
 #   oxyfit-docs-<version>.zip    Contents of public/docs/ for standalone documentation hosting
+#   oxyfit-legal-<version>.zip   Contents of legal/ for standalone legal policy hosting
 #
 # Usage: ./scripts/package-release.sh [output-directory]
 set -euo pipefail
@@ -30,11 +31,12 @@ fi
 CORE_ZIP="$OUT_DIR/oxyfit-core-$VERSION.zip"
 PUBLIC_ZIP="$OUT_DIR/oxyfit-public-$VERSION.zip"
 DOCS_ZIP="$OUT_DIR/oxyfit-docs-$VERSION.zip"
-rm -f "$CORE_ZIP" "$PUBLIC_ZIP" "$DOCS_ZIP"
+LEGAL_ZIP="$OUT_DIR/oxyfit-legal-$VERSION.zip"
+rm -f "$CORE_ZIP" "$PUBLIC_ZIP" "$DOCS_ZIP" "$LEGAL_ZIP"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/core" "$TMP/public" "$TMP/docs"
+mkdir -p "$TMP/core" "$TMP/public" "$TMP/docs" "$TMP/legal"
 
 # Project core: production app without the public site/docs (packaged separately),
 # local secrets/database files, tests, or runtime uploads/backups content.
@@ -42,6 +44,7 @@ rsync -a \
   --exclude='.git' \
   --exclude='.agents' \
   --exclude='public' \
+  --exclude='legal' \
   --exclude='tests' \
   --exclude='audit' \
   --exclude='*.zip' \
@@ -83,12 +86,19 @@ cp -R "$ROOT/public/docs/." "$TMP/docs/"
 cp "$ROOT/public/_domains.php" "$TMP/docs/_domains.php"
 find "$TMP/docs" -name '.DS_Store' -delete
 
+# Standalone legal policy folder (legal.oxyfit.org; central domain config travels alongside).
+cp -R "$ROOT/legal/." "$TMP/legal/"
+cp "$ROOT/public/_domains.php" "$TMP/legal/_domains.php"
+find "$TMP/legal" -name '.DS_Store' -delete
+
 (cd "$TMP/core" && zip -r -q "$CORE_ZIP" .)
 (cd "$TMP/public" && zip -r -q "$PUBLIC_ZIP" .)
 (cd "$TMP/docs" && zip -r -q "$DOCS_ZIP" .)
+(cd "$TMP/legal" && zip -r -q "$LEGAL_ZIP" .)
 
 echo "Version: $VERSION"
 echo "Created:"
 echo "  $CORE_ZIP"
 echo "  $PUBLIC_ZIP"
 echo "  $DOCS_ZIP"
+echo "  $LEGAL_ZIP"

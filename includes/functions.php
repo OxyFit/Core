@@ -88,7 +88,7 @@ function oxyfitIsProductWebsiteRequest(): bool {
     }
     if (!in_array(strtolower($origin), array_map('strtolower', array_unique($allowed)), true)) return false;
     $path = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
-    return (bool)preg_match('#/api/public/(captcha|contact|enquiry|bug-report|pricing/quote|forms/submit)/?$#', $path);
+    return (bool)preg_match('#/api/public/(form-token|contact|enquiry|bug-report|pricing/quote|forms/submit)/?$#', $path);
 }
 
 function oxyfitRequestOriginMatches($origin) {
@@ -214,97 +214,99 @@ function checkRateLimit($key, $maxHits = 20, $windowSeconds = 60) {
     }
 }
 
-// Secure Single-Use CAPTCHA Generator & Verifier
-function generateCaptcha() {
-    if (session_status() === PHP_SESSION_NONE) @session_start();
-    $num1 = random_int(2, 15);
-    $num2 = random_int(1, 12);
-    $answer = $num1 + $num2;
-    $token = bin2hex(random_bytes(16));
-    $expiresAt = time() + 600; // 10 minutes
+// ==========================================================================
+// INVISIBLE FORM PROTECTION
+// Signed, expiring form tokens combined with honeypot fields, CSRF and
+// server-side rate limiting. No visible puzzle or arithmetic challenge is used.
+// ==========================================================================
+function oxyfitBase64UrlEncode($data) {
+    return rtrim(strtr(base64_encode((string)$data), '+/', '-_'), '=');
+}
 
-    $_SESSION['captcha_' . $token] = ['ans' => $answer, 'exp' => $expiresAt];
+function oxyfitBase64UrlDecode($data) {
+    $pad = strlen((string)$data) % 4;
+    if ($pad) $data .= str_repeat('=', 4 - $pad);
+    return base64_decode(strtr((string)$data, '-_', '+/'), true);
+}
 
-    // Also persist in DB config table so stateless/API clients work reliably
-    $db = getDB();
-    if ($db) {
-        try {
-            // Opportunity to prune expired/churned captcha rows so the config table
-            // cannot grow without bound under repeated challenge fetches.
-            $pruneStmt = $db->query("SELECT `key`, `value` FROM config WHERE `key` LIKE 'captcha_%'");
-            $rows = $pruneStmt ? $pruneStmt->fetchAll() : [];
-            if ($rows) {
-                $tracked = [];
-                foreach ($rows as $row) {
-                    $rec = json_decode((string)($row['value'] ?? ''), true);
-                    $tracked[] = [
-                        'key' => (string)$row['key'],
-                        'exp' => is_array($rec) ? (int)($rec['exp'] ?? 0) : 0
-                    ];
-                }
-                usort($tracked, static function ($a, $b) { return $a['exp'] <=> $b['exp']; });
-                $maxKeep = 500;
-                $total = count($tracked);
-                $delStmt = $db->prepare("DELETE FROM config WHERE `key` = ?");
-                foreach ($tracked as $idx => $recRow) {
-                    if ($recRow['exp'] < time() || ($total - $idx) > $maxKeep) {
-                        $delStmt->execute([$recRow['key']]);
-                    }
-                }
-            }
-            $sql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
-                ? "REPLACE INTO config (`key`, `value`) VALUES (?, ?)"
-                : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES (?, ?)";
-            $db->prepare($sql)->execute(['captcha_' . $token, json_encode(['ans' => $answer, 'exp' => $expiresAt])]);
-        } catch (Throwable $e) {}
-    }
+function oxyfitAllowedFormTokenScopes() {
+    return ['public', 'auth', 'support', 'admission', 'belt_exam', 'custom_form', 'bug_report', 'contact', 'quote', 'login', 'password_reset'];
+}
 
+function oxyfitFormTokenSecret() {
+    return oxyfitGetAppKey();
+}
+
+function oxyfitIssueFormToken($scope = 'public') {
+    $scope = strtolower(trim((string)$scope));
+    if (!in_array($scope, oxyfitAllowedFormTokenScopes(), true)) $scope = 'public';
+    $now = time();
+    $payload = [
+        'v' => 1,
+        'scope' => $scope,
+        'iat' => $now,
+        'exp' => $now + 1800,
+        'nonce' => bin2hex(random_bytes(12)),
+    ];
+    $body = oxyfitBase64UrlEncode(json_encode($payload, JSON_UNESCAPED_SLASHES));
+    $sig = oxyfitBase64UrlEncode(hash_hmac('sha256', $body, oxyfitFormTokenSecret(), true));
     return [
         'success' => true,
-        'token' => $token,
-        'captchaToken' => $token,
-        'question' => "What is {$num1} + {$num2}?",
-        'num1' => $num1,
-        'num2' => $num2
+        'formToken' => $body . '.' . $sig,
+        'expiresIn' => 1800,
+        'scope' => $scope,
     ];
 }
 
-function verifyCaptcha($token, $answer) {
+function oxyfitParseFormToken($token) {
     $token = trim((string)$token);
-    if ($token === '' || !is_numeric($answer)) {
+    if ($token === '' || substr_count($token, '.') !== 1) return null;
+    [$body, $sig] = explode('.', $token, 2);
+    if ($body === '' || $sig === '') return null;
+    $expected = oxyfitBase64UrlEncode(hash_hmac('sha256', $body, oxyfitFormTokenSecret(), true));
+    if (!hash_equals($expected, $sig)) return null;
+    $raw = oxyfitBase64UrlDecode($body);
+    if (!is_string($raw)) return null;
+    $payload = json_decode($raw, true);
+    if (!is_array($payload) || (int)($payload['v'] ?? 0) !== 1) return null;
+    $now = time();
+    $iat = (int)($payload['iat'] ?? 0);
+    $exp = (int)($payload['exp'] ?? 0);
+    if ($iat <= 0 || $exp <= 0 || $exp < $now || $exp > $now + 3600 || $iat > $now + 120) return null;
+    if (!in_array((string)($payload['scope'] ?? ''), oxyfitAllowedFormTokenScopes(), true)) return null;
+    return $payload;
+}
+
+function oxyfitVerifyFormToken($token, $scope = 'public') {
+    $payload = oxyfitParseFormToken($token);
+    if (!$payload) return false;
+    $expectedScope = strtolower(trim((string)$scope));
+    $actualScope = (string)($payload['scope'] ?? '');
+    return $actualScope === $expectedScope || $actualScope === 'public';
+}
+
+function oxyfitHoneypotTriggered(array $body) {
+    foreach (['website', '_hp', 'company_website', 'fax'] as $field) {
+        if (isset($body[$field]) && trim((string)$body[$field]) !== '') return true;
+    }
+    return false;
+}
+
+/**
+ * Validate invisible form protection for a request body.
+ * Returns true when valid. When invalid, $fieldErrors receives a user-safe field error.
+ */
+function oxyfitValidateFormProtection(array $body, $scope = 'public', array &$fieldErrors = []) {
+    if (oxyfitHoneypotTriggered($body)) {
+        $fieldErrors['formToken'] = 'Submission could not be verified.';
         return false;
     }
-    if (session_status() === PHP_SESSION_NONE) @session_start();
-    $key = 'captcha_' . $token;
-    $now = time();
-
-    if (isset($_SESSION[$key]) && is_array($_SESSION[$key])) {
-        $rec = $_SESSION[$key];
-        unset($_SESSION[$key]);
-        $db = getDB();
-        if ($db) {
-            try { $db->prepare("DELETE FROM config WHERE `key` = ?")->execute([$key]); } catch (Throwable $e) {}
-        }
-        return ($now <= (int)$rec['exp']) && ((int)$answer === (int)$rec['ans']);
+    $token = (string)($body['formToken'] ?? ($body['form_token'] ?? ''));
+    if ($token === '' || !oxyfitVerifyFormToken($token, $scope)) {
+        $fieldErrors['formToken'] = 'Your form session expired. Please refresh the page and try again.';
+        return false;
     }
-
-    $db = getDB();
-    if ($db) {
-        try {
-            $stmt = $db->prepare("SELECT `value` FROM config WHERE `key` = ?");
-            $stmt->execute([$key]);
-            $row = $stmt->fetch();
-            if ($row && !empty($row['value'])) {
-                $db->prepare("DELETE FROM config WHERE `key` = ?")->execute([$key]);
-                $rec = json_decode($row['value'], true);
-                if (is_array($rec) && $now <= (int)($rec['exp'] ?? 0)) {
-                    return (int)$answer === (int)($rec['ans'] ?? -9999);
-                }
-            }
-        } catch (Throwable $e) {}
-    }
-
-    return false;
+    return true;
 }
 
 // Ecosystem ID Format Configuration & Generator (e.g. OXYFITB001STDYYYYMM001)
@@ -1734,7 +1736,7 @@ function oxyfitNormalizeRequestHost($host = null) {
 /** Configured platform domains (base + public + docs + app + env overrides). */
 function oxyfitPlatformDomainList(): array {
     $c = oxyfitDomainConfig();
-    $domains = ['oxyfit.app', 'oxyfit.org', $c['saasDomain'], $c['publicBareHost'], $c['publicHost'], $c['docsHost']];
+    $domains = ['oxyfit.app', 'oxyfit.org', $c['saasDomain'], $c['publicBareHost'], $c['publicHost'], $c['docsHost'], $c['legalHost']];
     $env = getenv('OXYFIT_PLATFORM_DOMAINS');
     if ($env !== false && trim((string)$env) !== '') {
         foreach (preg_split('/[\s,]+/', (string)$env) as $d) {
@@ -1762,7 +1764,7 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
 
     $class = oxyfitDomainClassifyHost($normalized);
     $reserved = (string)($class['kind'] ?? 'unknown');
-    if (in_array($reserved, ['public', 'docs', 'app'], true)) {
+    if (in_array($reserved, ['public', 'docs', 'legal', 'app'], true)) {
         return array_merge($ctx, [
             'kind' => $reserved,
             'institutionId' => 'inst_default',
@@ -1811,7 +1813,7 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
                     if (substr($normalized, -strlen($suffix)) !== $suffix) continue;
                     $label = substr($normalized, 0, -strlen($suffix));
                     if ($label === '' || strpos($label, '.') !== false) continue;
-                    if (in_array($label, ['www', 'docs', 'app', 'api', 'admin', 'static', 'cdn', 'mail'], true)) continue;
+                    if (in_array($label, ['www', 'docs', 'legal', 'app', 'api', 'admin', 'static', 'cdn', 'mail'], true)) continue;
                     $stmt2 = $db->prepare("SELECT id FROM institutions WHERE LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(TRIM(COALESCE(code, ''))) = ? OR LOWER(id) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ?) LIMIT 1");
                     $stmt2->execute([$label, $label, $normalized, $label . '.' . $platform]);
                     $id = $stmt2->fetchColumn();
@@ -1897,6 +1899,9 @@ function oxyfitEnforceHostPolicy(?PDO $db = null, string $entry = 'app'): void {
     if (!$https && $kind === 'docs') {
         $redirect($domain['docsUrl'], $uri);
     }
+    if (!$https && $kind === 'legal') {
+        $redirect($domain['legalUrl'], $uri);
+    }
 
     // SaaS apex may be designated (env) to redirect public-facing GET/HEAD to the website,
     // while /api and auth endpoints stay available on oxyfit.app for mobile/API clients.
@@ -1912,12 +1917,15 @@ function oxyfitEnforceHostPolicy(?PDO $db = null, string $entry = 'app'): void {
         if ($kind === 'public') {
             $redirect($domain['publicUrl'], $uri);
         }
-        if ($kind === 'docs') {
+        if ($kind === 'docs' || $kind === 'legal') {
             oxyfitFailHostPolicy(421);
         }
         return;
     }
     if ($entry === 'public') {
+        if ($kind === 'legal') {
+            $redirect($domain['legalUrl'], $uri);
+        }
         if ($kind === 'docs') {
             oxyfitFailHostPolicy(421);
         }
@@ -1935,6 +1943,9 @@ function oxyfitEnforceHostPolicy(?PDO $db = null, string $entry = 'app'): void {
         return;
     }
     if ($entry === 'docs') {
+        if ($kind === 'legal') {
+            $redirect($domain['legalUrl'], $uri);
+        }
         if ($kind === 'public') {
             // Dedicated documentation host is canonical in production; strip /docs prefix.
             $path = $uri;
@@ -1944,6 +1955,15 @@ function oxyfitEnforceHostPolicy(?PDO $db = null, string $entry = 'app'): void {
             $redirect($domain['docsUrl'], $path);
         }
         if ($kind === 'app') {
+            oxyfitFailHostPolicy(421);
+        }
+        return;
+    }
+    if ($entry === 'legal') {
+        if ($kind === 'public' || $kind === 'docs') {
+            $redirect($domain['legalUrl'], $uri);
+        }
+        if ($kind === 'app' || $kind === 'tenant' || $kind === 'tenant_candidate') {
             oxyfitFailHostPolicy(421);
         }
         return;
@@ -1968,6 +1988,37 @@ function resolveInstitutionIdByHost(?PDO $db = null, $fallback = 'inst_default')
     return $fallback;
 }
 
+/**
+ * Branding and configuration keys an organisation Administrator may manage for
+ * their own institution. Platform product identity (appTitle), public website
+ * marketing banner/gallery, SSO/OIDC, payment gateway, ecosystem IDs and
+ * platform security settings stay restricted to the platform operator.
+ */
+function oxyfitTenantBrandingConfigKeys(): array {
+    return [
+        'appSubtitle', 'logoUrl', 'faviconUrl', 'appIcon', 'loginBackgroundUrl', 'primaryColor',
+        'footerText', 'footerLink', 'supportUrl', 'privacyUrl', 'termsUrl', 'legalContent',
+        'receiptHeader', 'receiptFooter', 'whatsappSignature',
+        'contactPhone', 'contactEmail',
+        'sidebarShowLogo', 'sidebarShowTitle', 'sidebarShowSubtitle', 'sidebarLogoIconOnly',
+        'sidebarLogoUrl', 'sidebarTitle', 'sidebarSubtitle',
+        'loginShowLogo', 'loginShowTitle', 'loginShowSubtitle', 'loginShowVersion', 'loginLogoIconOnly',
+        'loginLogoUrl', 'loginTitle', 'loginSubtitle',
+        'mobileShowLogo', 'mobileShowTitle', 'mobileLogoIconOnly', 'mobileLogoUrl', 'mobileTitle',
+        'idCardShowLogo', 'idCardShowTitle', 'idCardShowBranch', 'idCardShowContact', 'idCardShowQr',
+        'idCardLogoIconOnly', 'idCardLogoUrl', 'idCardTitle', 'idCardFooterNote',
+        'idCardContactPhone', 'idCardContactEmail'
+    ];
+}
+
+/** Decode an institution's stored tenant-safe branding overrides JSON. */
+function oxyfitDecodeTenantBrandingConfig($raw): array {
+    if (is_array($raw)) return $raw;
+    if (!is_string($raw) || trim($raw) === '') return [];
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
 function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default', $includeSecrets = false) {
     $cfg = oxyfitLoadConfigMap($db);
     $inst = [];
@@ -1983,7 +2034,20 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     }
 
     $isTenantContext = $institutionId !== '' && $institutionId !== 'inst_default';
-    $pick = static function ($key, $instKey = null, $default = '') use ($cfg, $inst, $isTenantContext) {
+    // Tenant-scoped branding overrides (stored in institutions.brandingConfigJson) layer over
+    // global defaults only for that institution; they never leak to other tenants.
+    $effectiveCfg = $cfg;
+    if ($isTenantContext) {
+        $tenantBrandOverrides = oxyfitDecodeTenantBrandingConfig($inst['brandingConfigJson'] ?? '');
+        foreach ($tenantBrandOverrides as $overrideKey => $overrideVal) {
+            if (!is_string($overrideKey) || $overrideKey === '' || $overrideKey[0] === '_') continue;
+            if (is_scalar($overrideVal) || $overrideVal === null) {
+                $effectiveCfg[$overrideKey] = $overrideVal === null ? '' : $overrideVal;
+            }
+        }
+    }
+    $pick = static function ($key, $instKey = null, $default = '') use ($effectiveCfg, $inst, $isTenantContext) {
+        $cfg = $effectiveCfg;
         $cfgVal = $cfg[$key] ?? null;
         $instVal = ($instKey !== null && isset($inst[$instKey])) ? $inst[$instKey] : null;
         // Custom tenant branding only overrides when a non-empty value is configured for that tenant.
@@ -2035,7 +2099,7 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $privacyUrl = sanitizeConfigUrl($pick('privacyUrl', '', $productBase . '/privacy'));
     $termsUrl = sanitizeConfigUrl($pick('termsUrl', '', $productBase . '/terms'));
     $loginBackground = sanitizeConfigUrl($pick('loginBackgroundUrl', 'loginBackgroundUrl', ''));
-    $legalContent = (string)($cfg['legalContent'] ?? '');
+    $legalContent = (string)($effectiveCfg['legalContent'] ?? '');
     if (mb_strlen($legalContent) > 20000) {
         $legalContent = mb_substr($legalContent, 0, 20000);
     }
@@ -2046,8 +2110,8 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
 
     $defaultPhone = defined('OXYFIT_PRODUCT_PHONE') ? OXYFIT_PRODUCT_PHONE : '+91 80070 60308';
     $defaultEmail = $domainCfg['contactEmail'];
-    $contactPhone = oxyfitSafeText(($cfg['contactPhone'] ?? '') ?: ($inst['phone'] ?? '') ?: $defaultPhone, 40);
-    $contactEmail = oxyfitSafeText(($cfg['contactEmail'] ?? '') ?: ($inst['email'] ?? '') ?: $defaultEmail, 160);
+    $contactPhone = oxyfitSafeText(($effectiveCfg['contactPhone'] ?? '') ?: ($inst['phone'] ?? '') ?: $defaultPhone, 40);
+    $contactEmail = oxyfitSafeText(($effectiveCfg['contactEmail'] ?? '') ?: ($inst['email'] ?? '') ?: $defaultEmail, 160);
     $legacyNormalized = oxyfitNormalizeLegacyBrandingValues([
         'appTitle' => $title,
         'appSubtitle' => $subtitle,
@@ -2076,20 +2140,20 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $termsUrl = $legacyNormalized['termsUrl'] ?? $termsUrl;
 
     // Per-area branding controls (Section Visibility + overrides). Empty override = inherit core value.
-    $bool = static function ($key, $default = true) use ($cfg) {
-        if (!array_key_exists($key, $cfg)) return $default;
-        $v = $cfg[$key];
+    $bool = static function ($key, $default = true) use ($effectiveCfg) {
+        if (!array_key_exists($key, $effectiveCfg)) return $default;
+        $v = $effectiveCfg[$key];
         if (is_bool($v)) return $v;
         if ($v === null || $v === '') return $default;
         $s = strtolower(trim((string)$v));
         return !in_array($s, ['0', 'false', 'off', 'no'], true);
     };
-    $overrideUrl = static function ($key) use ($cfg, $resolveBrandAsset) {
-        $raw = is_scalar($cfg[$key] ?? null) ? trim((string)$cfg[$key]) : '';
+    $overrideUrl = static function ($key) use ($effectiveCfg, $resolveBrandAsset) {
+        $raw = is_scalar($effectiveCfg[$key] ?? null) ? trim((string)$effectiveCfg[$key]) : '';
         return $raw === '' ? '' : $resolveBrandAsset($raw, '');
     };
-    $overrideText = static function ($key, $maxLen = 120) use ($cfg) {
-        return oxyfitSafeText($cfg[$key] ?? '', $maxLen);
+    $overrideText = static function ($key, $maxLen = 120) use ($effectiveCfg) {
+        return oxyfitSafeText($effectiveCfg[$key] ?? '', $maxLen);
     };
 
     $sidebarShowLogo = $bool('sidebarShowLogo', true);
@@ -2150,8 +2214,8 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $timezone = oxyfitSafeText($cfg['timezone'] ?? ($inst['timezone'] ?? 'Asia/Kolkata'), 64) ?: 'Asia/Kolkata';
     $locale = oxyfitSafeText($cfg['locale'] ?? ($inst['locale'] ?? 'en-IN'), 20) ?: 'en-IN';
 
-    $bannerCfg = oxyfitNormalizeMainBannerConfig($cfg['mainBannerConfig'] ?? []);
-    $galleryCfg = oxyfitNormalizeInstagramGalleryConfig($cfg['instagramGalleryConfig'] ?? []);
+    $bannerCfg = oxyfitNormalizeMainBannerConfig($effectiveCfg['mainBannerConfig'] ?? []);
+    $galleryCfg = oxyfitNormalizeInstagramGalleryConfig($effectiveCfg['instagramGalleryConfig'] ?? []);
 
     $data = [
         'mainBannerConfig' => $bannerCfg,

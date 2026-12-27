@@ -38,10 +38,12 @@ function handleCoreRoutes($path, $method) {
         if (empty($username) || empty($password)) {
             jsonError('Username and password are required.', 400, ['fieldErrors' => ['username' => 'Username and password are required.']]);
         }
-        $captchaToken = (string)($body['captchaToken'] ?? ($body['captcha_token'] ?? ''));
-        $captchaAnswer = $body['captchaAnswer'] ?? ($body['captcha'] ?? '');
-        if ($captchaToken === '' || $captchaAnswer === '' || !verifyCaptcha($captchaToken, $captchaAnswer)) {
-            jsonError('Security verification failed. Please solve the security check and try again.', 400, ['fieldErrors' => ['captchaAnswer' => 'Incorrect or expired security check answer. Please try the new check.']]);
+        if (!checkRateLimit('login_ip:' . getClientIp(), 300, 300)) {
+            jsonError('Too many sign-in attempts. Please wait a moment and try again.', 429);
+        }
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'login', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Please refresh the page and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
         $res = authenticateUser($username, $password, $mfaCode);
         if (!$res['success']) {
@@ -462,7 +464,7 @@ function handleCoreRoutes($path, $method) {
             $isSuper = isSuperAdminRole($user['role']);
             $isMemberPortal = isMemberPortalRole($user['role'] ?? '');
             $isTenantFull = $isSuper || isTenantAdmin($user['role'] ?? '');
-            $memberRoleKey = normalizeRoleKey($user['role'] ?? 'viewer');
+            $memberRoleKey = normalizeRoleKey($user['role'] ?? 'staff');
 
             // Module-level payload gates. Every collection is filtered by the same
             // granular RBAC/server checks used by the dedicated API routes.
@@ -534,7 +536,7 @@ function handleCoreRoutes($path, $method) {
                     unset($u['userPermissionsJson']);
                     $u['branchIds'] = is_string($u['branchIdsJson'] ?? null) ? (json_decode($u['branchIdsJson'], true) ?: [$u['branchId']]) : [$u['branchId']];
                     $normRole = normalizeRoleKey($u['role'] ?? '');
-                    $u['role'] = isValidRoleKey($normRole) ? $normRole : 'viewer';
+                    $u['role'] = isValidRoleKey($normRole) ? $normRole : 'staff';
                     $u['roleLabel'] = roleDisplayLabel($u['role']);
                     $u['approvalStatus'] = strtolower(trim((string)($u['approvalStatus'] ?? 'approved'))) ?: 'approved';
                     $u['isMember'] = $u['role'] === 'member';
@@ -549,7 +551,7 @@ function handleCoreRoutes($path, $method) {
                 $users = array_map(function ($u) {
                     unset($u['branchIdsJson']);
                     $normRole = normalizeRoleKey($u['role'] ?? '');
-                    $u['role'] = isValidRoleKey($normRole) ? $normRole : 'viewer';
+                    $u['role'] = isValidRoleKey($normRole) ? $normRole : 'staff';
                     $u['roleLabel'] = roleDisplayLabel($u['role']);
                     $u['isMember'] = $u['role'] === 'member';
                     $u['permissions'] = [];
@@ -735,12 +737,12 @@ function handleCoreRoutes($path, $method) {
                 $waLogs = $wlStmt->fetchAll();
             }
 
-            // Config (skip ephemeral captcha_ keys; secrets are NEVER returned to any client)
+            // Config (secrets are NEVER returned to any client)
             $canViewFullConfig = $isSuper
                 || isTenantAdmin($user['role'] ?? '')
                 || hasPermission($user, 'settings', 'view')
                 || hasPermission($user, 'settings', 'configure');
-            $configRows = $db->query("SELECT `key`, `value` FROM config WHERE `key` NOT LIKE 'captcha_%'")->fetchAll();
+            $configRows = $db->query("SELECT `key`, `value` FROM config")->fetchAll();
             $decodedConfig = [];
             foreach ($configRows as $r) {
                 $decoded = json_decode($r['value'], true);
@@ -775,6 +777,15 @@ function handleCoreRoutes($path, $method) {
                 }
             }
             $config['siteUrl'] = function_exists('oxyfit_site_url') ? oxyfit_site_url() : '';
+
+            // Non-platform users always see their own institution's effective branding
+            // (global defaults merged with tenant-safe branding overrides).
+            if (!$isSuper) {
+                $effectiveSiteBrand = getSiteBrandingConfig($db, (string)($user['institutionId'] ?: 'inst_default'), false);
+                foreach ($effectiveSiteBrand as $brandKey => $brandVal) {
+                    $config[$brandKey] = $brandVal;
+                }
+            }
 
             // Apply active institution branding overrides cleanly
             $activeInstObj = null;
@@ -1121,8 +1132,8 @@ function handleCoreRoutes($path, $method) {
         }
 
         if ($method === 'POST') {
-            if (normalizeRoleKey($user['role']) === 'viewer') {
-                jsonError('403 Forbidden. Viewer role is read-only.', 403);
+            if (isMemberPortalRole($user['role'] ?? '')) {
+                jsonError('403 Forbidden. Member accounts use the member portal endpoints.', 403);
             }
             $body = getJsonBody();
             $instId = $user['institutionId'] ?? 'inst_default';
@@ -1490,15 +1501,20 @@ function handleCoreRoutes($path, $method) {
             $codeLookup = strtoupper(trim((string)($body['code'] ?? '')));
             $isLikelyUpdate = ($method === 'PUT') || $idLookup !== '';
 
-            // Create = ROOT only. Operational update = Admin/GM with branches:edit. Identity (name/code) = ROOT only.
+            // Create = platform operator or organisation Administrator. Operational update = same or roles with branches:edit.
+            // Identity fields (name/code/serial) are editable by the platform operator and organisation Administrator.
             if (!$isLikelyUpdate) {
-                $user = requireRoot();
+                $user = requireAuth();
+                if (!isRootUser($user) && !isTenantAdmin($user['role'] ?? '')) {
+                    jsonError('403 Forbidden. Branch creation requires Administrator access.', 403);
+                }
             } else {
                 $user = requireAuth();
-                if (!isRootUser($user) && !hasPermission($user, 'branches', 'edit') && !hasPermission($user, 'branches', 'manage')) {
+                if (!isRootUser($user) && !isTenantAdmin($user['role'] ?? '') && !hasPermission($user, 'branches', 'edit') && !hasPermission($user, 'branches', 'manage')) {
                     jsonError('403 Forbidden. Branch edit permission required.', 403);
                 }
             }
+            $canManageOwnOrgBranches = isRootUser($user) || isTenantAdmin($user['role'] ?? '');
 
             $requestedInstId = trim((string)($body['institutionId'] ?? ''));
             $instId = isRootUser($user)
@@ -1526,12 +1542,12 @@ function handleCoreRoutes($path, $method) {
             if ($method === 'PUT' && !$isUpdate) {
                 jsonError('Branch not found.', 404);
             }
-            if (!$isUpdate && !isRootUser($user)) {
+            if (!$isUpdate && !$canManageOwnOrgBranches) {
                 jsonError('You do not have permission to create new branches.', 403);
             }
 
-            // Identity fields: name + code locked for non-ROOT on updates
-            if ($isUpdate && !isRootUser($user)) {
+            // Identity fields: name + code locked for non-Administrator operational updates
+            if ($isUpdate && !$canManageOwnOrgBranches) {
                 $name = (string)($existingRow['name'] ?? '');
                 $code = (string)($existingRow['code'] ?? '');
                 $id = (string)$existingRow['id'];
@@ -1568,8 +1584,8 @@ function handleCoreRoutes($path, $method) {
                 $seq = !empty($existingRow['isDefault']) ? 1 : ($isUpdate ? max(1, $branchCount) : $branchCount + 1);
                 $serialCode = ($idCfg['branchPrefix'] ?? 'B') . str_pad((string)$seq, (int)($idCfg['branchDigits'] ?? 3), '0', STR_PAD_LEFT);
             }
-            // Non-ROOT cannot rewrite serial identity either
-            if ($isUpdate && !isRootUser($user)) {
+            // Non-Administrator operational roles cannot rewrite serial identity either
+            if ($isUpdate && !$canManageOwnOrgBranches) {
                 $serialCode = (string)($existingRow['serialCode'] ?? $serialCode);
             }
 
@@ -1634,20 +1650,32 @@ function handleCoreRoutes($path, $method) {
             $auditAction = $isUpdate ? 'branch_updated' : 'branch_created';
             logAudit('branches', $auditAction, 'branch', $id, "Branch '{$name}' ({$code}) saved for tenant {$instId}.", $body, $user, $instId);
 
-            $allBranches = isRootUser($user)
-                ? $db->query("SELECT * FROM branches ORDER BY institutionId ASC, {$branchOrderSql}")->fetchAll()
-                : [];
             $stmt = $db->prepare("SELECT * FROM branches WHERE institutionId = ? ORDER BY {$branchOrderSql}");
             $stmt->execute([$user['institutionId'] ?? 'inst_default']);
-            jsonResponse(['success' => true, 'branches' => $stmt->fetchAll(), 'allBranches' => $allBranches, 'message' => 'Branch updated successfully.']);
+            $ownBranches = $stmt->fetchAll();
+            $allBranches = isRootUser($user)
+                ? $db->query("SELECT * FROM branches ORDER BY institutionId ASC, {$branchOrderSql}")->fetchAll()
+                : $ownBranches;
+            jsonResponse(['success' => true, 'branches' => $ownBranches, 'allBranches' => $allBranches, 'message' => 'Branch updated successfully.']);
         }
         if ($method === 'DELETE') {
-            $user = requireRoot();
+            $user = requireAuth();
+            if (!isRootUser($user) && !isTenantAdmin($user['role'] ?? '')) {
+                jsonError('403 Forbidden. Branch deletion requires Administrator access.', 403);
+            }
+            $isRoot = isRootUser($user);
             $id = trim($_GET['id'] ?? '');
             if ($id === '') {
                 jsonError('Branch ID is required.');
             }
             $instId = trim($_GET['institutionId'] ?? '');
+            if (!$isRoot) {
+                $ownInst = (string)($user['institutionId'] ?? 'inst_default');
+                if ($instId !== '' && $instId !== $ownInst) {
+                    jsonError('403 Forbidden. Cross-tenant branch deletion is not allowed.', 403);
+                }
+                $instId = $ownInst;
+            }
             $findStmt = $instId !== ''
                 ? $db->prepare("SELECT id, institutionId, code, isDefault FROM branches WHERE id = ? AND institutionId = ?")
                 : $db->prepare("SELECT id, institutionId, code, isDefault FROM branches WHERE id = ?");
@@ -1688,12 +1716,15 @@ function handleCoreRoutes($path, $method) {
                     }
                 }
             });
-            logAudit('branches', 'branch_deleted', 'branch', $id, "Root User deleted branch {$id}.", [], $user, $remInst);
+            logAudit('branches', 'branch_deleted', 'branch', $id, roleDisplayLabel($user['role'] ?? '') . " deleted branch {$id}.", [], $user, $remInst);
 
-            $allBranches = $db->query("SELECT * FROM branches ORDER BY institutionId ASC, {$branchOrderSql}")->fetchAll();
             $stmt = $db->prepare("SELECT * FROM branches WHERE institutionId = ? ORDER BY {$branchOrderSql}");
             $stmt->execute([$user['institutionId'] ?? 'inst_default']);
-            jsonResponse(['success' => true, 'branches' => $stmt->fetchAll(), 'allBranches' => $allBranches, 'message' => 'Branch deleted.']);
+            $ownBranches = $stmt->fetchAll();
+            $allBranches = $isRoot
+                ? $db->query("SELECT * FROM branches ORDER BY institutionId ASC, {$branchOrderSql}")->fetchAll()
+                : $ownBranches;
+            jsonResponse(['success' => true, 'branches' => $ownBranches, 'allBranches' => $allBranches, 'message' => 'Branch deleted.']);
         }
     }
 
@@ -1770,7 +1801,11 @@ function handleCoreRoutes($path, $method) {
     }
 
     if ($path === '/branches/status' && $method === 'POST') {
-        $user = requireRoot();
+        $user = requireAuth();
+        $isRootStatus = isRootUser($user);
+        if (!$isRootStatus && !isTenantAdmin($user['role'] ?? '')) {
+            jsonError('403 Forbidden. Branch status changes require Administrator access.', 403);
+        }
         $body = getJsonBody();
         $id = trim((string)($body['id'] ?? $body['branchId'] ?? ''));
         if ($id === '') {
@@ -1778,6 +1813,13 @@ function handleCoreRoutes($path, $method) {
         }
         $status = strtolower(trim((string)($body['status'] ?? 'active'))) === 'inactive' ? 'inactive' : 'active';
         $instFilter = trim((string)($body['institutionId'] ?? ''));
+        if (!$isRootStatus) {
+            $ownInst = (string)($user['institutionId'] ?? 'inst_default');
+            if ($instFilter !== '' && $instFilter !== $ownInst) {
+                jsonError('403 Forbidden. Cross-tenant branch updates are not allowed.', 403);
+            }
+            $instFilter = $ownInst;
+        }
         if ($instFilter !== '') {
             $findStmt = $db->prepare("SELECT id, institutionId FROM branches WHERE (id = ? OR code = ?) AND institutionId = ? LIMIT 1");
             $findStmt->execute([$id, $id, $instFilter]);
@@ -1798,9 +1840,15 @@ function handleCoreRoutes($path, $method) {
         }
         $db->prepare("UPDATE branches SET status = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
            ->execute([$status, date('c'), $branchTarget['id'], $branchTarget['institutionId']]);
-        logAudit('branches', 'branch_status_changed', 'branch', $branchTarget['id'], "Root User set branch {$branchTarget['id']} status to {$status}.", [], $user, $branchTarget['institutionId']);
-        $allBranches = $db->query("SELECT * FROM branches ORDER BY institutionId ASC, isDefault DESC, COALESCE(sortOrder, 999) ASC, name ASC")->fetchAll();
-        jsonResponse(['success' => true, 'status' => $status, 'branches' => $allBranches, 'allBranches' => $allBranches, 'message' => 'Branch status set to ' . strtoupper($status) . '.']);
+        logAudit('branches', 'branch_status_changed', 'branch', $branchTarget['id'], roleDisplayLabel($user['role'] ?? '') . " set branch {$branchTarget['id']} status to {$status}.", [], $user, $branchTarget['institutionId']);
+        $orderSql = "isDefault DESC, COALESCE(sortOrder, 999) ASC, name ASC";
+        $bStmt = $db->prepare("SELECT * FROM branches WHERE institutionId = ? ORDER BY {$orderSql}");
+        $bStmt->execute([$user['institutionId'] ?? 'inst_default']);
+        $ownBranches = $bStmt->fetchAll();
+        $allBranches = $isRootStatus
+            ? $db->query("SELECT * FROM branches ORDER BY institutionId ASC, {$orderSql}")->fetchAll()
+            : $ownBranches;
+        jsonResponse(['success' => true, 'status' => $status, 'branches' => $ownBranches, 'allBranches' => $allBranches, 'message' => 'Branch status set to ' . strtoupper($status) . '.']);
     }
 
     // 9. Staff & User Management (Scoped by Tenant for Admin/Staff; Global All Users Directory for Root)
@@ -1883,7 +1931,7 @@ function handleCoreRoutes($path, $method) {
         $password = (string)($body['password'] ?? '');
         $name = trim($body['name'] ?? '');
         $username = trim($body['username'] ?? '');
-        $rawRole = strtolower(trim((string)($body['role'] ?? 'receptionist')));
+        $rawRole = strtolower(trim((string)($body['role'] ?? 'front_desk')));
         if ($rawRole === 'branch_admin') {
             jsonError("Role 'branch_admin' has been removed. Please assign 'branch_manager'.", 400);
         }
@@ -1913,7 +1961,7 @@ function handleCoreRoutes($path, $method) {
             }
         }
         if (!isAssignableRoleKey($role)) {
-            jsonError("Invalid role '{$rawRole}'. Allowed roles: admin, global_manager, branch_manager, receptionist, instructor, viewer, member.", 400);
+            jsonError("Invalid role '{$rawRole}'. Allowed roles: admin, global_manager, branch_manager, staff, front_desk, member.", 400);
         }
         if (!isRootUser($user)) {
             $actorRoleKey = normalizeRoleKey($user['role'] ?? '');
@@ -2046,7 +2094,7 @@ function handleCoreRoutes($path, $method) {
         $avatarVal = trim((string)($body['avatar'] ?? '')) ?: $defaultAvatar;
         $linkedStdId = trim((string)($body['linkedStudentId'] ?? ''));
         $legacyPermsJson = json_encode($legacyPerms);
-        // Accounts provisioned by an authorized manager/receptionist/admin are approved immediately.
+        // Accounts provisioned by an authorized Administrator, Global Manager, Branch Manager or Front Desk are approved immediately.
         $approvalStatus = 'approved';
         $approvedBy = (string)($user['id'] ?? $user['username'] ?? 'system');
         $approvedAt = $now;
@@ -2126,7 +2174,7 @@ function handleCoreRoutes($path, $method) {
             jsonError('403 Forbidden. Only an Administrator can change user roles.', 403);
         }
         if (!isValidRoleKey($newRole)) {
-            jsonError("Invalid role '{$rawNewRole}'. Allowed roles: admin, global_manager, branch_manager, receptionist, instructor, viewer, member.", 400);
+            jsonError("Invalid role '{$rawNewRole}'. Allowed roles: admin, global_manager, branch_manager, staff, front_desk, member.", 400);
         }
         if ($newRole === 'root' && !isRootUser($target)) {
             jsonError('This role cannot be assigned.', 403);
@@ -2355,7 +2403,7 @@ function handleCoreRoutes($path, $method) {
     }
 
     // 9b. Member Approval Workflow (Pending -> Approved / Rejected) with full history
-    $approvalManagerRoles = ['admin', 'global_manager', 'branch_manager', 'receptionist'];
+    $approvalManagerRoles = ['admin', 'global_manager', 'branch_manager', 'front_desk'];
 
     if ($path === '/member-approvals' && $method === 'GET') {
         $user = requireAuth($approvalManagerRoles);
@@ -2764,7 +2812,7 @@ function handleCoreRoutes($path, $method) {
             $u['userPermissions'] = json_decode($u['userPermissionsJson'] ?? '{}', true) ?: [];
             unset($u['userPermissionsJson']);
             $normRole = normalizeRoleKey($u['role'] ?? '');
-            $u['role'] = isValidRoleKey($normRole) ? $normRole : 'viewer';
+            $u['role'] = isValidRoleKey($normRole) ? $normRole : 'staff';
             $u['roleLabel'] = roleDisplayLabel($u['role']);
             return $u;
         }, $uStmt->fetchAll());
@@ -2772,7 +2820,7 @@ function handleCoreRoutes($path, $method) {
         $customRoles = function_exists('getCustomRoles') ? getCustomRoles($db, $instId) : [];
         $editableRoles = function_exists('getEditableRbacRoleKeys')
             ? getEditableRbacRoleKeys($db, $instId, isRootUser($user))
-            : ['admin', 'global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'];
+            : ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
         $roleLabels = [];
         foreach ($editableRoles as $rk) {
             $roleLabels[$rk] = roleDisplayLabel($rk);
@@ -2793,87 +2841,10 @@ function handleCoreRoutes($path, $method) {
         ]);
     }
 
-    if ($path === '/rbac-policy/custom-role' && $method === 'POST') {
-        $user = requireAuth();
-        $isRoot = isRootUser($user);
-        $isAdm = isTenantAdmin($user['role']);
-        if (!$isRoot && !$isAdm && !hasPermission($user, 'rbac', 'configure') && !hasPermission($user, 'rbac', 'manage')) {
-            jsonError('403 Forbidden. Missing permission to create custom roles.', 403);
-        }
-        $body = getJsonBody();
-        $label = trim((string)($body['label'] ?? ''));
-        $baseRole = normalizeRoleKey($body['baseRole'] ?? 'viewer');
-        $rawKey = strtolower(trim((string)($body['roleKey'] ?? '')));
-        if ($label === '' || strlen($label) < 2) {
-            jsonError('Custom role label is required (min 2 characters).');
-        }
-        if (!in_array($baseRole, ['global_manager', 'branch_manager', 'receptionist', 'instructor', 'viewer', 'member'], true)) {
-            jsonError('Base role must be a staff role (not Administrator).');
-        }
-        if ($rawKey === '') {
-            $slug = preg_replace('/[^a-z0-9]+/', '_', strtolower($label));
-            $slug = trim((string)$slug, '_');
-            $rawKey = 'custom_' . substr($slug !== '' ? $slug : 'role', 0, 32);
-        }
-        if (strpos($rawKey, 'custom_') !== 0) {
-            $rawKey = 'custom_' . preg_replace('/[^a-z0-9_]/', '', $rawKey);
-        }
-        if (!isCustomRoleKey($rawKey)) {
-            jsonError('Invalid custom role key. Use custom_lowercase_slug (2–40 chars after prefix).');
-        }
-        $instId = $isRoot ? trim((string)($body['institutionId'] ?? ($user['institutionId'] ?? 'inst_default'))) : ($user['institutionId'] ?? 'inst_default');
-        if ($instId === '' || $instId === 'global') $instId = $user['institutionId'] ?? 'inst_default';
-
-        $exists = $db->prepare("SELECT id FROM custom_roles WHERE institutionId = ? AND roleKey = ? LIMIT 1");
-        $exists->execute([$instId, $rawKey]);
-        if ($exists->fetchColumn()) {
-            jsonError("Custom role '{$rawKey}' already exists for this organisation.", 409);
-        }
-
-        $now = date('c');
-        $id = 'crole_' . bin2hex(random_bytes(8));
-        $db->prepare("INSERT INTO custom_roles (id, institutionId, roleKey, label, baseRole, status, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)")
-           ->execute([$id, $instId, $rawKey, $label, $baseRole, $user['username'] ?? $user['id'], $now, $now]);
-
-        $matrix = getGranularRbacMatrix($db, $instId);
-        $seedPerms = $matrix[$baseRole] ?? [];
-        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $replacePrefix = $driver === 'mysql' ? 'REPLACE INTO' : 'INSERT OR REPLACE INTO';
-        $db->prepare("{$replacePrefix} rbac_policies (id, institutionId, role, permissionsJson, updatedBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?)")
-           ->execute(["rbac_{$instId}_{$rawKey}", $instId, $rawKey, json_encode($seedPerms), $user['username'] ?? 'system', $now]);
-
-        logAudit('rbac', 'custom_role_created', 'custom_role', $id, "Created custom role {$label} ({$rawKey}) from {$baseRole}.", ['roleKey' => $rawKey, 'baseRole' => $baseRole], $user);
-        jsonResponse([
-            'success' => true,
-            'customRole' => ['id' => $id, 'roleKey' => $rawKey, 'label' => $label, 'baseRole' => $baseRole, 'institutionId' => $instId],
-            'effectiveMatrix' => getGranularRbacMatrix($db, $instId),
-            'message' => "Custom role '{$label}' created."
-        ]);
-    }
-
-    if ($path === '/rbac-policy/custom-role' && $method === 'DELETE') {
-        $user = requireAuth();
-        $isRoot = isRootUser($user);
-        $isAdm = isTenantAdmin($user['role']);
-        if (!$isRoot && !$isAdm && !hasPermission($user, 'rbac', 'configure')) {
-            jsonError('403 Forbidden. Missing permission to delete custom roles.', 403);
-        }
-        $body = getJsonBody();
-        $roleKey = strtolower(trim((string)($body['roleKey'] ?? '')));
-        if (!isCustomRoleKey($roleKey)) {
-            jsonError('Only custom_* roles can be deleted.');
-        }
-        $instId = $isRoot ? trim((string)($body['institutionId'] ?? ($user['institutionId'] ?? 'inst_default'))) : ($user['institutionId'] ?? 'inst_default');
-        $inUse = $db->prepare("SELECT COUNT(*) FROM users WHERE institutionId = ? AND LOWER(role) = ?");
-        $inUse->execute([$instId, $roleKey]);
-        if ((int)$inUse->fetchColumn() > 0) {
-            jsonError('Cannot delete a custom role while users are assigned to it. Reassign users first.', 409);
-        }
-        $db->prepare("UPDATE custom_roles SET status = 'archived', updatedAt = ? WHERE institutionId = ? AND roleKey = ?")
-           ->execute([date('c'), $instId, $roleKey]);
-        $db->prepare("DELETE FROM rbac_policies WHERE institutionId = ? AND role = ?")->execute([$instId, $roleKey]);
-        logAudit('rbac', 'custom_role_archived', 'custom_role', $roleKey, "Archived custom role {$roleKey}.", [], $user);
-        jsonResponse(['success' => true, 'message' => 'Custom role archived.']);
+    if ($path === '/rbac-policy/custom-role' && ($method === 'POST' || $method === 'DELETE')) {
+        // Custom roles were retired as part of the six-role RBAC simplification.
+        // Existing custom role assignments are migrated to the closest canonical role.
+        jsonError('Custom roles are retired. OxyFit supports six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.', 410);
     }
 
     if ($path === '/rbac-policy/toggle' && $method === 'POST') {
@@ -2953,7 +2924,7 @@ function handleCoreRoutes($path, $method) {
             jsonError('This account does not use role policies.', 403);
         }
         if (!isValidRoleKey($roleKey)) {
-            jsonError("Invalid role '{$rawRoleKey}'. Allowed roles: admin, global_manager, branch_manager, receptionist, instructor, viewer, member.", 400);
+            jsonError("Invalid role '{$rawRoleKey}'. Allowed roles: admin, global_manager, branch_manager, staff, front_desk, member.", 400);
         }
         if (!$isRoot && $roleKey === 'admin') {
             jsonError('403 Forbidden. Administrator role permissions are locked.', 403);
@@ -3087,13 +3058,21 @@ function handleCoreRoutes($path, $method) {
         jsonResponse(['success' => true, 'scope' => $targetScope, 'message' => 'RBAC Permission Policies updated successfully.']);
     }
 
-    // Tax registration per organisation (platform operator only).
+    // Tax registration per organisation (platform operator: all; Administrator: own organisation).
     if ($path === '/admin/tax-settings') {
         $user = requireAuth();
-        if (!isRootUser($user)) jsonError('403 Forbidden.', 403);
+        $isRootTax = isRootUser($user);
+        if (!$isRootTax && !isTenantAdmin($user)) jsonError('403 Forbidden.', 403);
         require_once __DIR__ . '/../../includes/services/tax.php';
+        $ownTaxInst = (string)($user['institutionId'] ?? 'inst_default');
         if ($method === 'GET') {
-            $rows = $db->query("SELECT id, name FROM institutions ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            if ($isRootTax) {
+                $rows = $db->query("SELECT id, name FROM institutions ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } else {
+                $ownStmt = $db->prepare("SELECT id, name FROM institutions WHERE id = ? LIMIT 1");
+                $ownStmt->execute([$ownTaxInst]);
+                $rows = $ownStmt->fetchAll(PDO::FETCH_ASSOC);
+            }
             $out = array_map(function ($r) use ($db) {
                 return ['institutionId' => $r['id'], 'name' => $r['name']] + oxyfitLoadTaxSettings($db, $r['id']);
             }, $rows);
@@ -3102,6 +3081,12 @@ function handleCoreRoutes($path, $method) {
         if ($method === 'POST') {
             $body = getJsonBody();
             $instId = trim((string)($body['institutionId'] ?? ''));
+            if (!$isRootTax) {
+                if ($instId !== '' && $instId !== $ownTaxInst) {
+                    jsonError('403 Forbidden. Cross-tenant tax settings are not allowed.', 403);
+                }
+                $instId = $ownTaxInst;
+            }
             $chk = $db->prepare("SELECT id FROM institutions WHERE id = ?");
             $chk->execute([$instId]);
             if ($instId === '' || !$chk->fetchColumn()) jsonError('Organisation not found.', 404);
@@ -3220,17 +3205,20 @@ function handleCoreRoutes($path, $method) {
         $replacePrefix = $driver === 'mysql' ? 'REPLACE INTO' : 'INSERT OR REPLACE INTO';
 
         if (!$isRoot) {
-            // Non-root admin or manager may update portal availability configuration ONLY
+            // Portal availability keys are available to authorised managers/admins.
+            // Tenant-safe branding/config keys are available to the organisation Administrator only.
             $allowedBeltKeys = ['beltExamEnabled', 'belt_exam_active', 'beltExamLimit', 'beltExamExpiry'];
             $allowedAdmissionKeys = ['newAdmissionEnabled', 'new_admission_active'];
-            $allowedTenantCfgKeys = array_merge($allowedBeltKeys, $allowedAdmissionKeys);
-            foreach (array_keys($body) as $k) {
-                if (!in_array($k, $allowedTenantCfgKeys, true)) {
-                    jsonError('403 Forbidden. Core platform configuration is not available for your account.', 403);
-                }
-            }
+            $allowedPortalKeys = array_merge($allowedBeltKeys, $allowedAdmissionKeys);
             $roleKey = normalizeRoleKey($user['role']);
             $isTenantAdminRole = isTenantAdmin($user['role']);
+            $tenantBrandingKeys = $isTenantAdminRole ? oxyfitTenantBrandingConfigKeys() : [];
+            $allowedTenantCfgKeys = array_values(array_unique(array_merge($allowedPortalKeys, $tenantBrandingKeys)));
+            foreach (array_keys($body) as $k) {
+                if (!in_array($k, $allowedTenantCfgKeys, true)) {
+                    jsonError('403 Forbidden. This configuration key is not available for your account.', 403);
+                }
+            }
             $canToggleBeltExam = $isTenantAdminRole || $roleKey === 'global_manager' || hasPermission($user, 'settings', 'configure') || hasPermission($user, 'exams', 'manage');
             $canToggleNewAdmission = $isTenantAdminRole || $roleKey === 'global_manager' || hasPermission($user, 'applications', 'manage') || hasPermission($user, 'applications', 'configure') || hasPermission($user, 'settings', 'configure');
             $hasBeltKeys = count(array_intersect(array_keys($body), $allowedBeltKeys)) > 0;
@@ -3245,26 +3233,70 @@ function handleCoreRoutes($path, $method) {
             if (!empty($sanTenant['errors'])) {
                 jsonError(implode(' ', $sanTenant['errors']), 422);
             }
-            $instId = $user['institutionId'] ?? 'inst_default';
-            if (isset($body['beltExamEnabled'])) {
-                $isEn = filter_var($body['beltExamEnabled'], FILTER_VALIDATE_BOOLEAN);
-                $db->prepare("UPDATE institutions SET beltExamEnabled = ?, updatedAt = ? WHERE id = ?")
-                   ->execute([$isEn ? 1 : 0, date('c'), $instId]);
+            $instId = (string)($user['institutionId'] ?? 'inst_default');
+            $brandingUpdates = $isTenantAdminRole
+                ? array_intersect_key($sanTenant['updates'], array_flip($tenantBrandingKeys))
+                : [];
+            $portalUpdates = array_intersect_key($sanTenant['updates'], array_flip($allowedPortalKeys));
+            if (empty($brandingUpdates) && empty($portalUpdates)) {
+                jsonError('No valid configuration values were provided.', 422);
             }
-            if ($instId === 'inst_default') {
-                $cStmt = $db->prepare("{$replacePrefix} config (`key`, `value`) VALUES (?, ?)");
-                foreach ($allowedTenantCfgKeys as $bk) {
-                    if (array_key_exists($bk, $sanTenant['updates'])) {
-                        $cStmt->execute([$bk, (string)$sanTenant['updates'][$bk]]);
+            dbRunInTransaction(function (PDO $tx) use ($body, $brandingUpdates, $portalUpdates, $allowedPortalKeys, $instId, $replacePrefix) {
+                if (isset($body['beltExamEnabled'])) {
+                    $isEn = filter_var($body['beltExamEnabled'], FILTER_VALIDATE_BOOLEAN);
+                    $tx->prepare("UPDATE institutions SET beltExamEnabled = ?, updatedAt = ? WHERE id = ?")
+                       ->execute([$isEn ? 1 : 0, date('c'), $instId]);
+                }
+                if ($instId === 'inst_default') {
+                    // Default organisation branding and portal flags live in the shared config table.
+                    $cStmt = $tx->prepare("{$replacePrefix} config (`key`, `value`) VALUES (?, ?)");
+                    foreach (array_merge($brandingUpdates, $portalUpdates) as $bk => $bv) {
+                        $cStmt->execute([$bk, (string)$bv]);
+                    }
+                } elseif (!empty($brandingUpdates)) {
+                    // Non-default tenants persist branding overrides in their own institution row.
+                    $curStmt = $tx->prepare("SELECT brandingConfigJson FROM institutions WHERE id = ? LIMIT 1");
+                    $curStmt->execute([$instId]);
+                    $existingTenantBrand = oxyfitDecodeTenantBrandingConfig($curStmt->fetchColumn());
+                    foreach ($brandingUpdates as $bk => $bv) {
+                        $existingTenantBrand[$bk] = (string)$bv;
+                    }
+                    $tx->prepare("UPDATE institutions SET brandingConfigJson = ?, updatedAt = ? WHERE id = ?")
+                       ->execute([json_encode($existingTenantBrand, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), date('c'), $instId]);
+                }
+                // Keep legacy/fallback institution branding columns aligned for the active tenant.
+                $colMap = [
+                    'appSubtitle' => 'appSubtitle', 'logoUrl' => 'logoUrl', 'faviconUrl' => 'faviconUrl',
+                    'appIcon' => 'appIcon', 'loginBackgroundUrl' => 'loginBackgroundUrl',
+                    'primaryColor' => 'primaryColor', 'receiptHeader' => 'receiptHeader',
+                    'receiptFooter' => 'receiptFooter', 'whatsappSignature' => 'whatsappSignature'
+                ];
+                $sets = [];
+                $params = [];
+                foreach ($colMap as $key => $col) {
+                    if (array_key_exists($key, $brandingUpdates)) {
+                        $sets[] = "{$col} = ?";
+                        $params[] = (string)$brandingUpdates[$key];
                     }
                 }
-            }
+                if (!empty($sets)) {
+                    $sets[] = "updatedAt = ?";
+                    $params[] = date('c');
+                    $params[] = $instId;
+                    $tx->prepare("UPDATE institutions SET " . implode(', ', $sets) . " WHERE id = ?")->execute($params);
+                }
+            });
             $portalLabels = [];
             if ($hasBeltKeys) $portalLabels[] = 'Belt Exam';
             if ($hasAdmissionKeys) $portalLabels[] = 'New Admission';
+            $savedKeys = array_keys(array_merge($brandingUpdates, $portalUpdates));
+            if (!empty($brandingUpdates) && empty($portalLabels)) {
+                logAudit('settings', 'tenant_branding_updated', 'institution', $instId, 'Updated organisation branding and configuration.', $savedKeys, $user, $instId);
+                jsonResponse(['success' => true, 'updatedKeys' => $savedKeys, 'message' => 'Organisation branding and configuration saved.']);
+            }
             $portalLabel = implode(' & ', $portalLabels) ?: 'Portal';
-            logAudit('settings', 'tenant_config_updated', 'institution', $instId, "Updated {$portalLabel} Portal configuration.", array_keys($body), $user);
-            jsonResponse(['success' => true, 'message' => "{$portalLabel} configuration updated successfully."]);
+            logAudit('settings', 'tenant_config_updated', 'institution', $instId, "Updated {$portalLabel} Portal configuration.", $savedKeys, $user, $instId);
+            jsonResponse(['success' => true, 'updatedKeys' => $savedKeys, 'message' => "{$portalLabel} configuration updated successfully."]);
         }
 
         // Root global configuration — strict whitelist + validation (no arbitrary keys/secrets)
@@ -3346,9 +3378,14 @@ function handleCoreRoutes($path, $method) {
         ]);
     }
 
-    // 12b. Branding Asset Upload (Root only) — persists logo / icon / background images to uploads/branding
+    // 12b. Branding Asset Upload (Root or organisation Administrator) — persists logo / icon / background images to uploads/branding
     if ($path === '/admin/branding/upload' && $method === 'POST') {
-        $user = requireRoot();
+        $user = requireAuth();
+        if (!isRootUser($user) && !isTenantAdmin($user['role'] ?? '')) {
+            jsonError('403 Forbidden. Branding uploads require Administrator access.', 403);
+        }
+        $isRootUploader = isRootUser($user);
+        $uploadInstId = (string)($user['institutionId'] ?? 'inst_default');
         $body = getJsonBody();
         $kind = strtolower(trim((string)($body['kind'] ?? '')));
         $allowedKinds = ['logo', 'favicon', 'appicon', 'loginbackground', 'sidebarlogo', 'loginlogo', 'mobilelogo', 'idcardlogo', 'mainbanner'];
@@ -3405,8 +3442,9 @@ function handleCoreRoutes($path, $method) {
         try {
             $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
             $replacePrefix = $driver === 'mysql' ? 'REPLACE INTO' : 'INSERT OR REPLACE INTO';
+            $assetBookKey = 'brandingAsset_' . $kind . ($isRootUploader ? '' : '_' . substr(sha1($uploadInstId), 0, 12));
             $prevStmt = $db->prepare("SELECT `value` FROM config WHERE `key` = ? LIMIT 1");
-            $prevStmt->execute(['brandingAsset_' . $kind]);
+            $prevStmt->execute([$assetBookKey]);
             $prevUrl = (string)$prevStmt->fetchColumn();
             if ($prevUrl !== '' && strpos($prevUrl, $relDir . '/') === 0 && $prevUrl !== $publicUrl) {
                 $prevAbs = dirname(__DIR__, 2) . '/' . $prevUrl;
@@ -3416,11 +3454,11 @@ function handleCoreRoutes($path, $method) {
                     @unlink($realPrev);
                 }
             }
-            $db->prepare("{$replacePrefix} config (`key`, `value`) VALUES (?, ?)")->execute(['brandingAsset_' . $kind, $publicUrl]);
+            $db->prepare("{$replacePrefix} config (`key`, `value`) VALUES (?, ?)")->execute([$assetBookKey, $publicUrl]);
         } catch (Throwable $e) {
             // Asset bookkeeping is best-effort; upload itself succeeded.
         }
-        logAudit('settings', 'branding_asset_uploaded', 'config', 'branding', "Uploaded branding asset ({$kind}).", ['kind' => $kind, 'url' => $publicUrl], $user);
+        logAudit('settings', 'branding_asset_uploaded', 'config', 'branding', "Uploaded branding asset ({$kind}).", ['kind' => $kind, 'url' => $publicUrl], $user, $uploadInstId);
         jsonResponse([
             'success' => true,
             'kind' => $kind,

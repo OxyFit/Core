@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS `institutions` (
   `domain` VARCHAR(255) NULL,
   `faviconUrl` LONGTEXT NULL,
   `appIcon` LONGTEXT NULL,
+  `brandingConfigJson` LONGTEXT NULL,
   `status` VARCHAR(30) DEFAULT 'active',
   `createdAt` VARCHAR(100) NULL,
   `updatedAt` VARCHAR(100) NULL
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `name` VARCHAR(150) NOT NULL,
   `email` VARCHAR(150) NULL,
   `phone` VARCHAR(50) NULL,
-  `role` VARCHAR(50) NOT NULL DEFAULT 'receptionist',
+  `role` VARCHAR(50) NOT NULL DEFAULT 'front_desk',
   `branchId` VARCHAR(50) DEFAULT 'HQ',
   `branchIdsJson` LONGTEXT NULL,
   `designation` VARCHAR(100) NULL,

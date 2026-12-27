@@ -25,8 +25,6 @@ header('Expires: 0');
 // Server-side authentication decision. When no valid session exists, the internal dashboard
 // markup is not emitted at all (never a frontend-only redirect).
 $serverAuthUser = getCurrentUser();
-$initialBeltExamGate = getBeltExamGateStatus(getDB());
-$initialNewAdmissionGate = getNewAdmissionGateStatus(getDB());
 $authNoticeReason = '';
 if (is_file(__DIR__ . '/config/installed.lock') && is_file(__DIR__ . '/config/database.php')) {
     require_once __DIR__ . '/includes/auth.php';
@@ -37,13 +35,13 @@ if (is_file(__DIR__ . '/config/installed.lock') && is_file(__DIR__ . '/config/da
         oxyfitClearAuthNotice();
     }
 }
-$showBeltExamLoginLink = !empty($initialBeltExamGate['enabled']);
-$showNewAdmissionLoginLink = !empty($initialNewAdmissionGate['enabled']);
 // Server-side root branding: title, subtitle, logo, favicon, icons, colors,
 // footer/support/privacy/terms links, login background, legal copy, Google OAuth.
 $hostInstitutionId = resolveInstitutionIdByHost(getDB(), 'inst_default');
 $brand = getSiteBrandingConfig(getDB(), $hostInstitutionId ?: 'inst_default', false);
 $esc = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+$srvRoleKey = $serverAuthUser ? (function_exists('normalizeRoleKey') ? normalizeRoleKey($serverAuthUser['role'] ?? '') : strtolower((string)($serverAuthUser['role'] ?? ''))) : '';
+$srvRoleLabel = $serverAuthUser ? (function_exists('roleDisplayLabel') ? roleDisplayLabel($serverAuthUser['role'] ?? '') : ucfirst($srvRoleKey)) : '';
 $googleSignInEnabled = !empty($brand['googleOAuthEnabled']);
 $oidcSignInEnabled = !empty($brand['oidcEnabled']);
 $oidcSignInLabel = trim((string)($brand['oidcProviderLabel'] ?? 'OpenID Connect')) ?: 'OpenID Connect';
@@ -173,18 +171,9 @@ if ($isDemoHost) {
           </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1" for="login-captcha-answer">Security check <span id="login-captcha-question" class="font-normal text-slate-500"></span> <span class="text-red-600">*</span></label>
-          <input type="hidden" id="login-captcha-token" value="" />
-          <div class="flex gap-2">
-            <input type="text" id="login-captcha-answer" required inputmode="numeric" autocomplete="off" placeholder="Answer"
-              class="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:ring-2 focus:ring-red-600 focus:bg-white focus:outline-none" />
-            <button type="button" id="btn-login-captcha-refresh" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold" title="Refresh security check" aria-label="Refresh security check">
-              <span class="material-symbols-outlined text-sm">refresh</span>
-            </button>
-          </div>
-          <p class="mt-1 text-[11px] text-slate-500" id="login-captcha-error" role="alert"></p>
-        </div>
+        <input type="hidden" id="login-form-token" value="" />
+        <div class="hidden" aria-hidden="true"><input type="text" id="login-hp" name="website" tabindex="-1" autocomplete="off" /></div>
+        <p class="hidden" id="login-form-token-error" role="alert"></p>
 
         <div id="login-mfa-wrap" class="hidden">
           <label class="block text-xs font-semibold text-slate-700 mb-1" for="login-mfa-code">Authentication code</label>
@@ -240,17 +229,6 @@ if ($isDemoHost) {
           </button>
         </div>
 
-        <div id="login-public-links" class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-center gap-3 text-center<?= ($showBeltExamLoginLink || $showNewAdmissionLoginLink) ? '' : ' hidden' ?>">
-          <a id="login-new-admission-link" href="admission" class="<?= $showNewAdmissionLoginLink ? '' : 'hidden' ?> text-xs font-semibold text-slate-700 hover:text-red-600 inline-flex items-center gap-1 p-1.5 rounded-xl hover:bg-slate-100 transition">
-            <span class="material-symbols-outlined text-sm">person_add</span>
-            <span>New Admission</span>
-          </a>
-          <span id="login-belt-exam-sep" class="<?= ($showBeltExamLoginLink && $showNewAdmissionLoginLink) ? '' : 'hidden' ?> text-slate-300">|</span>
-          <a id="login-belt-exam-link" href="belt-exam" class="<?= $showBeltExamLoginLink ? '' : 'hidden' ?> text-xs font-semibold text-slate-700 hover:text-red-600 inline-flex items-center gap-1 p-1.5 rounded-xl hover:bg-slate-100 transition">
-            <span class="material-symbols-outlined text-sm">military_tech</span>
-            <span data-term="exam" data-term-tpl="{term} Portal">Exam Portal</span>
-          </a>
-        </div>
       </form>
 
       <!-- SELF-SERVICE: FORGOT PASSWORD REQUEST PANEL -->
@@ -267,17 +245,8 @@ if ($isDemoHost) {
             <input type="text" id="forgot-identifier" required autocomplete="username" placeholder="Enter your username or email"
               class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:ring-2 focus:ring-red-600 focus:bg-white focus:outline-none" />
           </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Security check <span id="forgot-captcha-question" class="font-normal text-slate-500"></span></label>
-            <input type="hidden" id="forgot-captcha-token" value="" />
-            <div class="flex gap-2">
-              <input type="text" id="forgot-captcha-answer" required inputmode="numeric" autocomplete="off" placeholder="Answer"
-                class="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:ring-2 focus:ring-red-600 focus:bg-white focus:outline-none" />
-              <button type="button" id="btn-forgot-captcha-refresh" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold" title="Refresh">
-                <span class="material-symbols-outlined text-sm">refresh</span>
-              </button>
-            </div>
-          </div>
+          <input type="hidden" id="forgot-form-token" value="" />
+          <div class="hidden" aria-hidden="true"><input type="text" id="forgot-hp" name="website" tabindex="-1" autocomplete="off" /></div>
           <button type="submit" id="btn-forgot-submit"
             class="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center gap-2">
             <span class="material-symbols-outlined text-sm">mail</span>
@@ -299,6 +268,7 @@ if ($isDemoHost) {
         <div id="login-reset-panel-success" class="hidden p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold text-center"></div>
         <form id="reset-token-form" class="space-y-3" onsubmit="return false;">
           <input type="hidden" id="reset-token-value" />
+          <input type="hidden" id="reset-form-token" value="" />
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
             <input type="password" id="reset-new-password" required minlength="6" autocomplete="new-password" placeholder="New password (min. 6 characters)"
@@ -488,11 +458,15 @@ if ($isDemoHost) {
               <span class="truncate">BMI Analytics</span>
             </a>
             <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">Configuration &amp; Branding</div>
-            <a href="#" data-tab="admin-settings" data-admin-sec="branches" id="nav-admin-branches-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+            <a href="#" data-tab="admin-settings" data-admin-sec="branches" id="nav-admin-branches-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">apartment</span>
               <span class="truncate">Multi-Branch Management</span>
             </a>
-            <a href="#" data-tab="admin-settings" data-admin-sec="branding" id="nav-admin-branding-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+            <a href="#" data-tab="admin-settings" data-admin-sec="institutions" id="nav-admin-institutions-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">domain</span>
+              <span class="truncate">Institutions &amp; Tenants</span>
+            </a>
+            <a href="#" data-tab="admin-settings" data-admin-sec="branding" id="nav-admin-branding-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">palette</span>
               <span class="truncate">Core Branding & Config</span>
             </a>
@@ -558,7 +532,7 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">credit_card</span>
               <span class="truncate">Payment Gateway</span>
             </a>
-            <a href="#" data-tab="admin-settings" data-admin-sec="tax" id="nav-admin-tax-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+            <a href="#" data-tab="admin-settings" data-admin-sec="tax" id="nav-admin-tax-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">gavel</span>
               <span class="truncate">Tax &amp; Legal</span>
             </a>
@@ -642,9 +616,9 @@ if ($isDemoHost) {
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0 ml-auto">
-          <button onclick="openPendingAdmissionsModal()" id="mobile-admissions-btn" class="hidden h-9 px-2 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center gap-1">
-            <span class="material-symbols-outlined text-lg">how_to_reg</span>
-            <span id="mobile-admissions-badge" class="bg-red-600 text-white font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-full">0</span>
+          <button onclick="openPendingAdmissionsModal()" id="mobile-admissions-btn" aria-label="Pending admission applications" title="Pending admissions" class="hidden relative h-9 w-9 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">how_to_reg</span>
+            <span id="mobile-admissions-badge" class="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 inline-flex items-center justify-center bg-red-600 text-white font-mono text-[9px] font-bold rounded-full leading-none">0</span>
           </button>
           <button id="mobile-profile-btn" class="h-9 w-9 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center" title="Profile & Sign Out">
             <span class="material-symbols-outlined text-lg">account_circle</span>
@@ -681,7 +655,7 @@ if ($isDemoHost) {
               class="header-control-pill px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 flex items-center gap-1.5 transition shadow-sm">
               <span class="material-symbols-outlined text-lg text-slate-700">account_circle</span>
               <span class="text-xs font-mono font-semibold hidden xl:inline" id="header-user-display">admin</span>
-              <span id="header-role-badge" class="role-badge <?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'role-root' : 'role-admin' ?>"><?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'Platform admin' : 'Admin' ?></span>
+              <span id="header-role-badge" class="role-badge role-<?= $esc($srvRoleKey ?: 'staff') ?>"><?= $esc($srvRoleLabel) ?></span>
               <span class="material-symbols-outlined text-sm text-slate-400">arrow_drop_down</span>
             </button>
 
@@ -690,7 +664,7 @@ if ($isDemoHost) {
               <div class="px-4 py-2 border-b border-slate-100">
                 <div class="font-semibold text-slate-900" id="dropdown-user-name">OxyFit Administrator</div>
                 <div class="text-[10px] text-slate-400" id="dropdown-user-email">admin@oxyfit.org</div>
-                <div class="mt-1"><span id="dropdown-user-role-badge" class="role-badge <?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'role-root' : 'role-admin' ?>"><?= $serverAuthUser && function_exists('isRootUser') && isRootUser($serverAuthUser) ? 'Platform admin' : 'Admin' ?></span></div>
+                <div class="mt-1"><span id="dropdown-user-role-badge" class="role-badge role-<?= $esc($srvRoleKey ?: 'staff') ?>"><?= $esc($srvRoleLabel) ?></span></div>
               </div>
               <a href="#" id="menu-view-profile" class="flex items-center gap-2.5 px-4 py-2.5 text-slate-700 hover:bg-slate-50 font-medium">
                 <span class="material-symbols-outlined text-red-600 text-base">person</span>
@@ -730,7 +704,7 @@ if ($isDemoHost) {
       <!-- ========================================== -->
       <div id="view-admin-dashboard" class="tab-content hidden space-y-5">
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4" id="admin-kpi-grid">
-          <div class="root-only-nav p-4 rounded-xl bg-white border border-slate-200 shadow-sm cursor-pointer hover:border-teal-300 transition min-h-[118px] h-full flex flex-col justify-between" id="dash-kpi-branches-card" role="button" tabindex="0" onclick="openDashboardMetric('branches')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDashboardMetric('branches');}">
+          <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-sm cursor-pointer hover:border-teal-300 transition min-h-[118px] h-full flex flex-col justify-between" id="dash-kpi-branches-card" role="button" tabindex="0" onclick="openDashboardMetric('branches')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDashboardMetric('branches');}">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Branches</span>
               <span class="w-8 h-8 rounded-xl bg-teal-50 text-teal-600 inline-flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">apartment</span></span>
@@ -1440,7 +1414,7 @@ if ($isDemoHost) {
             <span class="material-symbols-outlined text-slate-400 text-base">drag_indicator</span>
             <span>Drag any branch to the top position to set it as the <strong>Default Branch</strong> (top is always default).</span>
           </div>
-          <button id="btn-create-branch-header" data-perm="branches:create" onclick="openAddBranchModal()" class="hidden root-only-nav action-btn-write px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow transition inline-flex items-center gap-1.5 shrink-0">
+          <button id="btn-create-branch-header" data-perm="branches:create" onclick="openAddBranchModal()" class="hidden action-btn-write px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow transition inline-flex items-center gap-1.5 shrink-0">
             <span class="material-symbols-outlined text-sm shrink-0">add_business</span>
             <span>+ Create New Branch</span>
           </button>
@@ -1470,12 +1444,11 @@ if ($isDemoHost) {
             <div class="flex items-center gap-2.5 flex-wrap w-full md:w-auto">
               <select id="staff-role-filter" onchange="renderManagerUsers()" class="px-3 py-2 bg-white border border-slate-300 rounded-xl font-semibold text-xs text-slate-700">
                 <option value="all">All Roles</option>
-                <option value="admin">Admin</option>
+                <option value="admin">Administrator</option>
                 <option value="global_manager">Global Manager</option>
                 <option value="branch_manager">Branch Manager</option>
-                <option value="receptionist">Receptionist</option>
-                <option value="instructor">Instructor</option>
-                <option value="viewer">Viewer</option>
+                <option value="staff">Staff</option>
+                <option value="front_desk">Front Desk</option>
                 <option value="member">Member</option>
               </select>
               <select id="staff-branch-filter" onchange="renderManagerUsers()" class="px-3 py-2 bg-white border border-slate-300 rounded-xl font-semibold text-xs text-slate-700">
@@ -1544,7 +1517,7 @@ if ($isDemoHost) {
             <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-4">
               <label for="cfg-new-admission-enabled" class="cursor-pointer min-w-0">
                 <h4 class="font-semibold text-xs text-slate-900">Enable New Admission</h4>
-                <p class="text-[11px] text-slate-500">Controls login link visibility, the public /admission form and submission intake</p>
+                <p class="text-[11px] text-slate-500">Controls availability of the public /admission form and submission intake</p>
               </label>
               <label for="cfg-new-admission-enabled" class="inline-flex items-center gap-2 shrink-0 cursor-pointer">
                 <input type="checkbox" id="cfg-new-admission-enabled" onchange="toggleNewAdmissionActivation(this.checked)" class="oxy-check" />
@@ -1813,12 +1786,11 @@ if ($isDemoHost) {
                 <label class="flex items-center gap-2 font-semibold text-slate-700"><input type="checkbox" id="fb-require-auth" class="accent-red-600" checked /> Require signed-in user</label>
                 <div class="text-[11px] text-slate-500">Access restriction by role (optional — leave clear to allow authorised staff only):</div>
                 <div id="fb-allowed-roles" class="flex flex-wrap gap-2 text-[11px]">
-                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="admin" class="accent-red-600" /> Admin</label>
+                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="admin" class="accent-red-600" /> Administrator</label>
                   <label class="inline-flex items-center gap-1"><input type="checkbox" value="global_manager" class="accent-red-600" /> Global Manager</label>
                   <label class="inline-flex items-center gap-1"><input type="checkbox" value="branch_manager" class="accent-red-600" /> Branch Manager</label>
-                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="receptionist" class="accent-red-600" /> Receptionist</label>
-                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="instructor" class="accent-red-600" /> Instructor</label>
-                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="viewer" class="accent-red-600" /> Viewer</label>
+                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="staff" class="accent-red-600" /> Staff</label>
+                  <label class="inline-flex items-center gap-1"><input type="checkbox" value="front_desk" class="accent-red-600" /> Front Desk</label>
                   <label class="inline-flex items-center gap-1"><input type="checkbox" value="member" class="accent-red-600" /> Member</label>
                 </div>
               </div>
@@ -2273,15 +2245,9 @@ if ($isDemoHost) {
                   </div>
                   <div><label class="text-slate-700 block mb-1">Subject *</label><input type="text" id="mp-tkt-subject" required placeholder="Brief summary of your query" class="w-full" /></div>
                   <div><label class="text-slate-700 block mb-1">Details *</label><textarea id="mp-tkt-desc" rows="4" required placeholder="Describe your query or issue..." class="w-full"></textarea></div>
-                  <div>
-                    <label class="text-slate-700 block mb-1" for="mp-tkt-captcha-answer">Security check <span id="mp-tkt-captcha-question" class="font-normal text-slate-500"></span> <span class="text-red-600">*</span></label>
-                    <input type="hidden" id="mp-tkt-captcha-token" value="" />
-                    <div class="flex gap-2">
-                      <input type="text" id="mp-tkt-captcha-answer" required inputmode="numeric" autocomplete="off" placeholder="Answer" class="flex-1" />
-                      <button type="button" onclick="refreshSupportCaptcha('member')" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold" title="Refresh security check" aria-label="Refresh security check"><span class="material-symbols-outlined text-sm">refresh</span></button>
-                    </div>
-                    <p class="mt-1 text-[11px] text-red-600" id="mp-tkt-captcha-error" role="alert"></p>
-                  </div>
+                  <input type="hidden" id="mp-tkt-form-token" value="" />
+                  <div class="hidden" aria-hidden="true"><input type="text" id="mp-tkt-hp" name="website" tabindex="-1" autocomplete="off" /></div>
+                  <p class="hidden" id="mp-tkt-form-token-error" role="alert"></p>
                 </div>
                 <button type="submit" class="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-medium rounded-xl">Submit Support Case</button>
               </form>
@@ -2395,6 +2361,24 @@ if ($isDemoHost) {
       <div id="view-admin-settings" class="tab-content hidden space-y-5">
         <div class="space-y-5">
           <!-- Area 0.5: Root-Only Multi-Branch Management (Single Organization) -->
+          <!-- Platform operator: tenant / institution management (ROOT only) -->
+          <div id="admin-sec-institutions" class="admin-tab-area root-only-nav oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 class="font-semibold text-base text-slate-900 flex items-center gap-2">
+                  <span class="material-symbols-outlined text-teal-600">domain</span>
+                  <span>Institutions &amp; Tenants</span>
+                </h3>
+                <p class="text-xs text-slate-500">Create and manage separate organisations. Each tenant keeps its own branches, staff, members and data isolated from every other organisation.</p>
+              </div>
+              <button type="button" onclick="openAddInstitutionModal()" class="action-btn-write px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow flex items-center gap-1.5 shrink-0">
+                <span class="material-symbols-outlined text-sm">add_business</span>
+                <span>+ Create Institution</span>
+              </button>
+            </div>
+            <div id="institutions-container" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+          </div>
+
           <div id="admin-sec-branches" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
@@ -2405,7 +2389,7 @@ if ($isDemoHost) {
                 <p class="text-xs text-slate-500">Add and edit branches, switch them on or off, and drag a branch to the top to make it the default.</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap">
-                <button type="button" data-perm="branches:create" onclick="openAddRootBranchModal()" class="action-btn-write root-only-nav px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow flex items-center gap-1.5 shrink-0">
+                <button type="button" data-perm="branches:create" onclick="openAddRootBranchModal()" class="action-btn-write px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow flex items-center gap-1.5 shrink-0">
                   <span class="material-symbols-outlined text-sm">add_business</span>
                   <span>+ Create Branch</span>
                 </button>
@@ -2427,7 +2411,7 @@ if ($isDemoHost) {
           </div>
 
           <!-- Area 1: Branding & Config (ROOT only — hidden from Admin) -->
-          <div id="admin-sec-branding" class="admin-tab-area oxy-sec root-only-nav hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
+          <div id="admin-sec-branding" class="admin-tab-area oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="oxy-page-header oxy-sec-header">
               <div class="min-w-0">
                 <h3 class="oxy-page-title font-semibold text-base text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600">tune</span><span>Branding &amp; Application Configuration</span></h3>
@@ -2444,7 +2428,7 @@ if ($isDemoHost) {
               <button type="button" data-cfg-tab="placement" onclick="setBrandingTab('placement')"><span class="material-symbols-outlined">view_quilt</span><span><strong>Logo placement</strong><small>Sidebar, login &amp; mobile</small></span></button>
               <button type="button" data-cfg-tab="idcard" onclick="setBrandingTab('idcard')"><span class="material-symbols-outlined">badge</span><span><strong>ID cards</strong><small>Card design</small></span></button>
               <button type="button" data-cfg-tab="portals" onclick="setBrandingTab('portals')"><span class="material-symbols-outlined">toggle_on</span><span><strong>Portals</strong><small>Public access</small></span></button>
-              <button type="button" data-cfg-tab="website" onclick="setBrandingTab('website')"><span class="material-symbols-outlined">web</span><span><strong>Website</strong><small>Banner &amp; Instagram</small></span></button>
+              <button type="button" data-cfg-tab="website" class="root-only-nav" onclick="setBrandingTab('website')"><span class="material-symbols-outlined">web</span><span><strong>Website</strong><small>Banner &amp; Instagram</small></span></button>
               </nav>
               <div class="oxy-cfg-panels min-w-0">
               <section data-cfg-panel="business" class="oxy-cfg-panel">
@@ -2473,10 +2457,10 @@ if ($isDemoHost) {
                     <div class="sm:col-span-2"><label for="cfg-institution-domain" class="font-semibold text-slate-700 block mb-1">Custom domain (optional)</label><input type="text" id="cfg-institution-domain" class="w-full" placeholder="club.yourdomain.com" maxlength="255" /><p class="text-[10px] text-slate-400 mt-1">When set, this address shows this organisation's branding. Leave blank for the shared address.</p></div>
                 </div>
               </div>
-              <div class="oxy-cfg-savebar"><span>Business settings are saved separately from branding.</span><button type="button" data-oxy-save="1" data-required-perm="settings:manage" onclick="saveBusinessCategorySettings()" class="oxy-btn oxy-btn-primary"><span class="material-symbols-outlined">save</span>Save Business Settings</button></div>
+              <div class="oxy-cfg-savebar"><span>Business settings are saved separately from branding.</span><button type="button" data-oxy-save="1" data-required-perm="settings:configure" onclick="saveBusinessCategorySettings()" class="oxy-btn oxy-btn-primary"><span class="material-symbols-outlined">save</span>Save Business Settings</button></div>
             </div>
               </section>
-              <form id="admin-config-form" data-required-root="1" data-required-perm="settings:manage" class="text-xs">
+              <form id="admin-config-form" data-required-perm="settings:configure" class="text-xs">
               <section data-cfg-panel="identity" class="oxy-cfg-panel hidden">
                 <header class="oxy-cfg-panel-head"><span class="material-symbols-outlined">palette</span><div><h4>Brand identity</h4><p>Your name, colour and logos.</p></div></header>
                 <div class="oxy-cfg-group">
@@ -2490,7 +2474,7 @@ if ($isDemoHost) {
                     <div><label for="cfg-primary-color" class="font-semibold text-slate-700 block mb-1">Brand accent colour</label><div class="flex items-center gap-2"><input type="color" class="oxy-cfg-swatch" aria-label="Pick accent colour" oninput="document.getElementById('cfg-primary-color').value=this.value" /><input type="text" id="cfg-primary-color" value="#DA092D" placeholder="#DA092D" class="w-full font-mono" pattern="^#[0-9a-fA-F]{6}$" oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value))this.previousElementSibling.value=this.value" /></div></div>
                   </div>
                 </div>
-                <div class="root-only-nav">
+                <div>
                 <div class="oxy-cfg-group">
                   <div class="oxy-cfg-group-head"><h5>Logos &amp; images</h5><p>Upload images or paste a link. Use a transparent PNG for the best result.</p></div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2575,7 +2559,7 @@ if ($isDemoHost) {
                     <div><label for="cfg-wa-signature" class="font-semibold text-slate-700 block mb-1">WhatsApp signature</label><input type="text" id="cfg-wa-signature" class="w-full" placeholder="— Team Peak Fitness" maxlength="200" /></div>
                   </div>
                 </div>
-                <div class="root-only-nav">
+                <div>
                 <div class="oxy-cfg-group">
                   <div class="oxy-cfg-group-head"><h5>Contact details</h5><p>Shown on the login page, receipts and ID cards.</p></div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2738,7 +2722,7 @@ if ($isDemoHost) {
                   </div>
                 </div>
               </section>
-              <section data-cfg-panel="website" class="oxy-cfg-panel hidden">
+              <section data-cfg-panel="website" class="oxy-cfg-panel root-only-nav hidden">
                 <header class="oxy-cfg-panel-head"><span class="material-symbols-outlined">web</span><div><h4>Website banner &amp; Instagram</h4><p>Publish an announcement banner and gallery on the public OxyFit website.</p></div></header>
                 <div class="root-only-nav">
                 <div class="oxy-cfg-group">
@@ -2997,33 +2981,9 @@ if ($isDemoHost) {
                   <select id="rbac-copy-from-role" class="bg-white border border-slate-300 text-xs font-medium rounded-xl"></select>
                   <button type="button" onclick="rbacCopyPermissionsFromRole()" class="px-3 py-2 bg-white border border-slate-300 text-xs font-semibold rounded-xl hover:bg-slate-100 transition">Copy</button>
                 </div>
-                <button type="button" id="rbac-archive-custom-btn" onclick="archiveCustomRbacRole(window.__oxyfitActiveRbacRole || '')" class="hidden px-3 py-2 bg-red-50 border border-red-200 text-red-700 text-xs font-semibold rounded-xl hover:bg-red-100 transition">Archive custom role</button>
               </div>
               <div id="rbac-full-permissions-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-              <div class="border-t border-slate-200 pt-3 space-y-2">
-                <div>
-                  <h5 class="font-bold text-xs text-slate-900">Custom role</h5>
-                  <p class="text-[11px] text-slate-500">Create a custom role starting from an existing staff role, then fine-tune its permissions above.</p>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto] gap-2 items-end">
-                  <div>
-                    <label for="rbac-custom-label" class="text-[11px] font-semibold text-slate-600 block mb-1">Role name</label>
-                    <input id="rbac-custom-label" type="text" maxlength="60" placeholder="e.g. Front Desk Lead" class="w-full bg-white border border-slate-300 text-xs" />
-                  </div>
-                  <div>
-                    <label for="rbac-custom-base" class="text-[11px] font-semibold text-slate-600 block mb-1">Starts from</label>
-                    <select id="rbac-custom-base" class="w-full bg-white border border-slate-300 text-xs font-medium">
-                      <option value="viewer">Viewer</option>
-                      <option value="receptionist">Receptionist</option>
-                      <option value="instructor">Instructor</option>
-                      <option value="branch_manager">Branch Manager</option>
-                      <option value="global_manager">Global Manager</option>
-                      <option value="member">Member Portal</option>
-                    </select>
-                  </div>
-                  <button type="button" onclick="createCustomRbacRole()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition">Create custom role</button>
-                </div>
-              </div>
+              <p class="text-[11px] text-slate-500 pt-3 border-t border-slate-200">OxyFit supports six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.</p>
             </div>
           </div>
 
@@ -3053,12 +3013,11 @@ if ($isDemoHost) {
               </div>
               <select id="adm-users-role-filter" onchange="renderAdminUsersTable()" class="bg-white border border-slate-300 text-xs font-medium rounded-xl w-full sm:w-auto sm:min-w-[150px]">
                 <option value="all">All Roles</option>
-                <option value="admin">Admin</option>
+                <option value="admin">Administrator</option>
                 <option value="global_manager">Global Manager</option>
                 <option value="branch_manager">Branch Manager</option>
-                <option value="receptionist">Receptionist</option>
-                <option value="instructor">Instructor</option>
-                <option value="viewer">Viewer</option>
+                <option value="staff">Staff</option>
+                <option value="front_desk">Front Desk</option>
                 <option value="member">Member</option>
               </select>
             </div>
@@ -3541,7 +3500,7 @@ if ($isDemoHost) {
             </form>
           </div>
 
-          <div id="admin-sec-tax" class="admin-tab-area root-only-nav hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
+          <div id="admin-sec-tax" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <h3 class="font-semibold text-base text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-slate-700">gavel</span><span>Tax &amp; Legal</span></h3>
@@ -4027,7 +3986,7 @@ if ($isDemoHost) {
               <div class="oxy-section-head flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div>
                   <h3 class="flex items-center gap-2"><span class="material-symbols-outlined text-violet-600">dataset</span><span>Demo Data Management</span></h3>
-                  <p class="oxy-section-desc">Platform administrator control of the clearly marked demo dataset (five records per applicable category). Demo records are isolated by batch markers and cleanup never touches genuine records.</p>
+                  <p class="oxy-section-desc">Platform operator control of the clearly marked demo dataset (five records per applicable category). Demo records are isolated by batch markers and cleanup never touches genuine records.</p>
                 </div>
                 <button type="button" onclick="loadDemoDataStatus()" class="oxy-btn-refresh shrink-0"><span class="material-symbols-outlined">refresh</span><span>Refresh</span></button>
               </div>
@@ -4092,18 +4051,18 @@ if ($isDemoHost) {
                 <span class="material-symbols-outlined text-slate-600">shield_lock</span>
                 <span>Platform Security Policy</span>
               </h3>
-              <p class="text-xs text-slate-600 mt-1">Password rules, brute-force lockouts, optional MFA, and sensitive-action step-up. Tenant Admins never see this panel.</p>
+              <p class="text-xs text-slate-600 mt-1">Password rules, brute-force lockouts, optional MFA, and sensitive-action step-up. Administrators never see this panel.</p>
             </div>
             <form id="security-policy-form" class="space-y-4 text-xs" onsubmit="return false;">
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div><label class="font-semibold text-slate-700 block mb-1">Min password length</label><input type="number" id="sec-min-length" min="6" max="64" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Platform admin min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Platform operator min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Password history (users)</label><input type="number" id="sec-history" min="0" max="20" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Password history (platform admin)</label><input type="number" id="sec-root-history" min="0" max="20" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Max failed logins</label><input type="number" id="sec-max-fails" min="3" max="50" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Platform admin max failed logins</label><input type="number" id="sec-root-max-fails" min="3" max="50" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Platform operator max failed logins</label><input type="number" id="sec-root-max-fails" min="3" max="50" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Lockout minutes</label><input type="number" id="sec-lockout" min="5" max="1440" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Platform admin lockout minutes</label><input type="number" id="sec-root-lockout" min="5" max="1440" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Platform operator lockout minutes</label><input type="number" id="sec-root-lockout" min="5" max="1440" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Step-up window (seconds)</label><input type="number" id="sec-stepup" min="60" max="7200" class="w-full" /></div>
               </div>
               <div class="flex flex-wrap gap-4">
@@ -4123,7 +4082,7 @@ if ($isDemoHost) {
             <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
               <div class="flex items-center justify-between gap-3">
                 <div>
-                  <strong class="text-slate-900 block">Platform Admin Multi-Factor Authentication (TOTP)</strong>
+                  <strong class="text-slate-900 block">Platform Operator Multi-Factor Authentication (TOTP)</strong>
                   <span id="sec-mfa-status" class="text-slate-600">Status: loading…</span>
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -4351,7 +4310,7 @@ if ($isDemoHost) {
           <span class="material-symbols-outlined text-xl">manage_accounts</span>
           <span class="text-[10px]">Users</span>
         </a>
-        <a href="#" data-tab="admin-settings" data-admin-sec="branches" data-mob-tab="admin-branches" class="root-only-nav flex flex-col items-center gap-1 p-1.5 rounded-xl text-slate-500 font-medium">
+        <a href="#" data-tab="admin-settings" data-admin-sec="branches" data-mob-tab="admin-branches" class="flex flex-col items-center gap-1 p-1.5 rounded-xl text-slate-500 font-medium">
           <span class="material-symbols-outlined text-xl">apartment</span>
           <span class="text-[10px]">Branches</span>
         </a>
@@ -4664,12 +4623,11 @@ if ($isDemoHost) {
         <div class="sm:col-span-2">
           <label class="font-semibold text-slate-700 block mb-1">Assign System Role *</label>
           <select id="usr-role" onchange="window.updateCreateUserRoleHints()" class="w-full font-semibold">
-            <option value="admin" id="usr-role-tenant-admin-option">Administrator (Admin)</option>
+            <option value="admin" id="usr-role-tenant-admin-option">Administrator</option>
             <option value="global_manager">Global Manager — Multi-Branch Operations</option>
             <option value="branch_manager">Branch Manager — Single Branch Management</option>
-            <option value="receptionist">Receptionist — Attendance &amp; Front Desk</option>
-            <option value="instructor">Instructor — Training &amp; Attendance</option>
-            <option value="viewer">Viewer — Read-Only Access</option>
+            <option value="staff">Staff — Assigned Modules &amp; Member Records</option>
+            <option value="front_desk">Front Desk — Reception &amp; Member Registration</option>
             <option value="member">Member — Member Portal</option>
           </select>
           <div id="usr-role-hint" class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed"></div>
@@ -5082,7 +5040,7 @@ if ($isDemoHost) {
           <div class="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center border border-red-200 shrink-0"><span class="material-symbols-outlined text-2xl">person</span></div>
           <div class="min-w-0 space-y-1">
             <h4 class="font-semibold text-sm text-slate-900 truncate" id="prof-display-name">User Name</h4>
-            <div class="flex items-center gap-2 flex-wrap"><span class="text-[11px] font-mono text-slate-500" id="prof-display-username">@username</span><span id="prof-role-badge" class="role-badge role-admin">ADMIN</span></div>
+            <div class="flex items-center gap-2 flex-wrap"><span class="text-[11px] font-mono text-slate-500" id="prof-display-username">@username</span><span id="prof-role-badge" class="role-badge role-admin">Administrator</span></div>
           </div>
         </div>
         <div><label for="prof-input-name" class="font-semibold text-slate-700 block mb-1">Full Name *</label><input type="text" id="prof-input-name" required class="w-full" /></div>
@@ -5453,11 +5411,10 @@ if ($isDemoHost) {
           <div>
             <label class="font-semibold text-slate-700 block mb-1">Operational Role *</label>
             <select id="new-staff-role" onchange="window.updateCreateUserRoleHints()" class="w-full font-bold">
-              <option value="receptionist">Receptionist (Front Desk)</option>
+              <option value="front_desk">Front Desk</option>
               <option value="branch_manager">Branch Manager</option>
               <option value="global_manager">Global Manager (Multi-Branch)</option>
-              <option value="instructor">Instructor</option>
-              <option value="viewer">Viewer (Read Only)</option>
+              <option value="staff">Staff</option>
               <option value="member">Member</option>
             </select>
             <div id="new-staff-role-hint" class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed"></div>
@@ -5618,15 +5575,9 @@ if ($isDemoHost) {
           <label class="font-semibold text-slate-700 block mb-1">Details *</label>
           <textarea id="tkt-description" rows="3" required placeholder="Enter full query details..." class="w-full"></textarea>
         </div>
-        <div>
-          <label class="font-semibold text-slate-700 block mb-1" for="tkt-captcha-answer">Security check <span id="tkt-captcha-question" class="font-normal text-slate-500"></span> <span class="text-red-600">*</span></label>
-          <input type="hidden" id="tkt-captcha-token" value="" />
-          <div class="flex gap-2">
-            <input type="text" id="tkt-captcha-answer" required inputmode="numeric" autocomplete="off" placeholder="Answer" class="flex-1" />
-            <button type="button" onclick="refreshSupportCaptcha('modal')" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold" title="Refresh security check" aria-label="Refresh security check"><span class="material-symbols-outlined text-sm">refresh</span></button>
-          </div>
-          <p class="mt-1 text-[11px] text-red-600" id="tkt-captcha-error" role="alert"></p>
-        </div>
+        <input type="hidden" id="tkt-form-token" value="" />
+        <div class="hidden" aria-hidden="true"><input type="text" id="tkt-hp" name="website" tabindex="-1" autocomplete="off" /></div>
+        <p class="hidden" id="tkt-form-token-error" role="alert"></p>
         <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" onclick="closeSpecificModal('support-ticket-modal')" class="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded-xl">Cancel</button>
           <button type="submit" class="px-5 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl shadow">Submit Ticket</button>
@@ -5699,7 +5650,7 @@ if ($isDemoHost) {
               <input type="url" id="bug-screenshot-url" placeholder="https://…/screenshot.png" class="w-full" oninput="onBugScreenshotUrl(this)" />
             </div>
             <div id="bug-screenshot-preview" class="hidden mt-2">
-              <img id="bug-screenshot-img" src="" alt="Screenshot preview" class="max-h-40 rounded-xl border border-slate-200 shadow-sm object-contain bg-slate-50" />
+              <img id="bug-screenshot-img" src="" alt="Bug report screenshot preview — open full-size viewer" role="button" tabindex="0" onclick="viewDraftBugScreenshot()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();viewDraftBugScreenshot()}" class="max-h-40 rounded-lg border border-slate-200 shadow-sm object-contain bg-slate-50 cursor-zoom-in" />
               <button type="button" onclick="clearBugScreenshot()" class="mt-1.5 px-2.5 py-1 bg-slate-100 text-slate-600 rounded-xl font-medium text-[11px] hover:bg-slate-200">Remove</button>
             </div>
           </div>
@@ -5723,7 +5674,7 @@ if ($isDemoHost) {
             <p class="text-xs text-slate-500" id="ticket-screenshot-title">Ticket attached screenshot</p>
           </div>
         </div>
-        <button type="button" onclick="closeSpecificModal('ticket-screenshot-modal')" class="p-1.5 rounded-xl bg-slate-200/80 hover:bg-slate-300 text-slate-700"><span class="material-symbols-outlined">close</span></button>
+        <button type="button" onclick="closeSpecificModal('ticket-screenshot-modal')" aria-label="Close screenshot viewer" class="p-1.5 rounded-xl bg-slate-200/80 hover:bg-slate-300 text-slate-700"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
       </div>
       <div class="overflow-auto bg-slate-50 p-4">
         <img id="ticket-screenshot-img" src="" alt="Ticket screenshot" class="max-w-full max-h-[70vh] rounded-xl border border-slate-200 shadow-sm object-contain bg-white" />

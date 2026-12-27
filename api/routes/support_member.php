@@ -71,7 +71,7 @@ function oxyfitLoadInstitutionPaymentInfo(PDO $db, string $instId): array {
 
 function oxyfitAssertMemberApprovalActive(array $user, string $actionLabel = 'use this feature'): void {
     if (oxyfitIsPendingMember($user)) {
-        jsonError('Your member account is pending approval by a manager or receptionist. You cannot ' . $actionLabel . ' until your registration is approved.', 403);
+        jsonError('Your member account is pending approval by an Administrator, Global Manager, Branch Manager or Front Desk. You cannot ' . $actionLabel . ' until your registration is approved.', 403);
     }
     if (oxyfitIsRejectedMember($user)) {
         jsonError('Your member registration was rejected. Please contact the administration regarding ' . $actionLabel . '.', 403);
@@ -243,10 +243,9 @@ function handleSupportAndMemberRoutes($path, $method) {
                 jsonError('403 Forbidden. Permission required to submit support ticket.', 403);
             }
 
-            $captchaToken = trim((string)($body['captchaToken'] ?? ($body['captcha_token'] ?? '')));
-            $captchaAnswer = $body['captchaAnswer'] ?? ($body['captcha'] ?? '');
-            if ($captchaToken === '' || $captchaAnswer === '' || !verifyCaptcha($captchaToken, $captchaAnswer)) {
-                jsonError('Security verification failed. Please solve the security check and try again.', 400, ['fieldErrors' => ['captchaAnswer' => 'Incorrect or expired security check answer. Please try the new check.']]);
+            $protectErrors = [];
+            if (!oxyfitValidateFormProtection($body, 'support', $protectErrors)) {
+                jsonError($protectErrors['formToken'] ?? 'Please refresh the page and try again.', 400, ['fieldErrors' => $protectErrors]);
             }
 
             $subject = trim((string)($body['subject'] ?? ''));
@@ -325,7 +324,7 @@ function handleSupportAndMemberRoutes($path, $method) {
                         $resolvedUserId = $uRow['id'];
                         $resolvedStudentId = $uRow['staffId'] ?: $uRow['username'];
                         $resolvedName = $uRow['name'];
-                        $resolvedRole = normalizeRoleKey($uRow['role'] ?: 'instructor');
+                        $resolvedRole = normalizeRoleKey($uRow['role'] ?: 'staff');
                         $branchId = $uRow['branchId'] ?: $branchId;
                         $foundValid = true;
                     }
@@ -1115,6 +1114,17 @@ function handleSupportAndMemberRoutes($path, $method) {
         }
 
         $mBranch = $student['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
+        $mBranchName = '';
+        $mBranchCode = '';
+        try {
+            $brStmt = $db->prepare("SELECT name, code FROM branches WHERE institutionId = ? AND (id = ? OR code = ?) LIMIT 1");
+            $brStmt->execute([$instId, $mBranch, $mBranch]);
+            $brRow = $brStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            if ($brRow) {
+                $mBranchName = (string)($brRow['name'] ?? '');
+                $mBranchCode = (string)($brRow['code'] ?? '');
+            }
+        } catch (Throwable $e) {}
         $schStmt = $db->prepare("SELECT id, branchId, dayOfWeek, startTime, endTime, sessionTitle, programFocus, instructorName FROM training_schedules WHERE institutionId = ? AND isActive = 1 AND (branchId = 'all' OR branchId = ?) ORDER BY sortOrder ASC, startTime ASC");
         $schStmt->execute([$instId, $mBranch]);
         $schedules = $schStmt->fetchAll();
@@ -1128,6 +1138,8 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'memberCode' => $student['studentId'] ?? ($user['staffId'] ?? $user['username']),
                 'role' => $user['role'],
                 'branchId' => $mBranch,
+                'branchName' => $mBranchName !== '' ? $mBranchName : $mBranch,
+                'branchCode' => $mBranchCode,
                 'institutionName' => $instInfo['name'] ?? 'OxyFit',
                 'institutionLogo' => $instInfo['logoUrl'] ?? 'assets/oxyfit-logo.png',
                 'belt' => $student['belt'] ?? 'Member',
@@ -1141,7 +1153,7 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'isPendingApproval' => $isPendingApproval,
                 'isRejectedApproval' => $isRejectedApproval,
                 'approvalMessage' => $isPendingApproval
-                    ? 'Your member account is pending approval by a manager or receptionist.'
+                    ? 'Your member account is pending approval by an Administrator, Global Manager, Branch Manager or Front Desk.'
                     : ($isRejectedApproval ? 'Your member registration was rejected. Please contact the administration.' : '')
             ],
             'approvalStatus' => $approvalStatus,

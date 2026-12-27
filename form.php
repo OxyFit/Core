@@ -47,14 +47,14 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
     .brand img { height: 34px; width: auto; display: block; max-width: 220px; object-fit: contain; }
     .secure { font-size: 11px; color: var(--muted); }
-    .card { background: #fff; border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 10px 30px rgba(15,23,43,.06); overflow: hidden; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(15,23,43,.06); overflow: hidden; }
     .card-head { padding: 24px 24px 18px; border-bottom: 1px solid var(--border); background: linear-gradient(135deg, rgba(218,9,45,.06), rgba(15,23,43,.03)); }
     .card-head h1 { margin: 0; font-size: 22px; line-height: 1.25; }
     .card-head p { margin: 8px 0 0; color: #475569; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
     .card-body { padding: 22px 24px 24px; }
     .progress { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; font-size: 12px; color: var(--muted); }
-    .progress-bar { height: 5px; flex: 1; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
-    .progress-bar > span { display: block; height: 100%; background: var(--brand); border-radius: 999px; transition: width .2s ease; }
+    .progress-bar { height: 5px; flex: 1; background: #e2e8f0; border-radius: 10px; overflow: hidden; }
+    .progress-bar > span { display: block; height: 100%; background: var(--brand); border-radius: 10px; transition: width .2s ease; }
     .grid { display: grid; grid-template-columns: 1fr; gap: 15px; }
     .field { display: flex; flex-direction: column; gap: 6px; }
     .field.half { grid-column: span 1; }
@@ -80,18 +80,14 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     .field-error { display: none; font-size: 11.5px; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 6px 8px; }
     .field-error.show { display: block; }
     .field.has-error input, .field.has-error select, .field.has-error textarea { border-color: #dc2626; }
-    .captcha-box { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #f8fafc; }
-    .captcha-box .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .captcha-q { font-size: 13px; font-weight: 700; color: #1e293b; }
-    .captcha-box input { max-width: 120px; }
     .btn-link { border: 0; background: transparent; color: var(--brand); font-weight: 700; font-size: 12px; cursor: pointer; padding: 4px; }
     .actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
-    .btn { border: 0; border-radius: 11px; padding: 11px 20px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+    .btn { border: 0; border-radius: 10px; padding: 11px 20px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
     .btn-primary { background: var(--brand); color: #fff; }
     .btn-primary:hover { filter: brightness(.93); }
     .btn-secondary { background: #f1f5f9; color: #334155; }
     .btn:disabled { opacity: .55; cursor: not-allowed; }
-    .alert { border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
+    .alert { border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
     .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
     .alert-info { background: #f8fafc; border: 1px solid var(--border); color: #334155; }
     .alert-success { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
@@ -101,7 +97,7 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     .repeat-remove { border: 1px solid var(--border); background: #fff; color: #b91c1c; border-radius: 9px; padding: 8px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
     .repeat-add { border: 1px dashed #cbd5e1; background: #f8fafc; color: #334155; border-radius: 9px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
     .repeat-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
-    .terms-box { border: 1px solid var(--border); background: #f8fafc; border-radius: 12px; padding: 12px; grid-column: 1 / -1; }
+    .terms-box { border: 1px solid var(--border); background: #f8fafc; border-radius: 10px; padding: 12px; grid-column: 1 / -1; }
     .terms-box .choice { padding: 0; }
     .cover-image { width: 100%; height: 150px; object-fit: cover; display: block; }
     body.layout-minimal { background: #fff; }
@@ -136,14 +132,8 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         <form id="public-form" novalidate class="hidden">
           <div id="form-progress" class="progress hidden"><span id="form-progress-label"></span><div class="progress-bar"><span id="form-progress-fill" style="width:0%"></span></div></div>
           <div id="form-fields" class="grid"></div>
-          <div id="captcha-box" class="captcha-box <?= $serverAuthUser ? 'hidden' : '' ?>">
-            <div class="row">
-              <span class="captcha-q" id="captcha-question">Loading security check…</span>
-              <input type="text" id="captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Answer" aria-label="Security check answer" />
-              <button type="button" class="btn-link" id="captcha-refresh">New check</button>
-            </div>
-            <div class="field-error" id="captcha-error" style="margin-top:8px;"></div>
-          </div>
+          <input type="hidden" id="form-token" value="" />
+          <div class="hidden" aria-hidden="true"><input type="text" id="form-hp" name="website" tabindex="-1" autocomplete="off" /></div>
           <div class="actions">
             <button type="button" class="btn btn-secondary hidden" id="form-back">Back</button>
             <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
@@ -163,7 +153,7 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     var CSRF = <?= json_encode($csrfToken) ?>;
     var IS_AUTH = <?= $serverAuthUser ? 'true' : 'false' ?>;
     var slugFromServer = <?= json_encode($slug) ?>;
-    var state = { form: null, currentPage: 1, captchaToken: '', busy: false };
+    var state = { form: null, currentPage: 1, formToken: '', busy: false };
 
     function $(sel) { return document.querySelector(sel); }
     function esc(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
@@ -180,17 +170,16 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
 
     function loadCaptcha() {
       if (IS_AUTH) return;
-      var qEl = $('#captcha-question');
-      qEl.textContent = 'Loading security check…';
-      fetch(API + '/public/captcha', { credentials: 'same-origin', cache: 'no-store' })
+      var field = $('#form-token');
+      if (field) field.value = '';
+      fetch(API + '/public/form-token?scope=custom_form', { credentials: 'same-origin', cache: 'no-store' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
-          if (!d || !d.captchaToken) throw new Error('bad');
-          state.captchaToken = d.captchaToken;
-          qEl.textContent = d.question || 'Solve the security check';
-          var ans = $('#captcha-answer'); if (ans) ans.value = '';
+          if (!d || !d.formToken) throw new Error('bad');
+          state.formToken = d.formToken;
+          if (field) field.value = d.formToken;
         })
-        .catch(function () { qEl.textContent = 'Security check unavailable. Select "New check".'; });
+        .catch(function () { state.formToken = ''; });
     }
 
     function getValue(f) {
@@ -374,7 +363,6 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     function clearErrors() {
       document.querySelectorAll('[data-error-for]').forEach(function (e) { e.textContent = ''; e.classList.remove('show'); });
       document.querySelectorAll('.field.has-error').forEach(function (e) { e.classList.remove('has-error'); });
-      var ce = $('#captcha-error'); if (ce) { ce.textContent = ''; ce.classList.remove('show'); }
     }
 
     function validatePage(page) {
@@ -442,13 +430,8 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         }
       }
       if (!IS_AUTH) {
-        var ans = ($('#captcha-answer') && $('#captcha-answer').value || '').trim();
-        if (!/^\d+$/.test(ans)) {
-          var ce = $('#captcha-error'); ce.textContent = 'Please answer the security check with a number.'; ce.classList.add('show');
-          showAlert('Please complete the security check.', 'error');
-          return;
-        }
-        if (!state.captchaToken) { loadCaptcha(); showAlert('Security check refreshed. Please try again.', 'info'); return; }
+        if (!state.formToken) { await loadCaptcha(); }
+        if (!state.formToken) { showAlert('Your form session expired. Please try submitting again.', 'info'); return; }
       }
       state.busy = true;
       var submitBtn = $('#form-submit');
@@ -461,11 +444,10 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
           formId: state.form.id,
           slug: state.form.slug,
           data: data,
-          website: ''
+          website: ($('#form-hp') && $('#form-hp').value) || ''
         };
         if (!IS_AUTH) {
-          payload.captchaToken = state.captchaToken;
-          payload.captchaAnswer = ($('#captcha-answer').value || '').trim();
+          payload.formToken = state.formToken;
         }
         var headers = { 'Content-Type': 'application/json' };
         if (IS_AUTH) headers['X-CSRF-Token'] = CSRF;
@@ -480,15 +462,15 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
           var anyField = false;
           Object.keys(fe).forEach(function (k) {
             var m = Array.isArray(fe[k]) ? fe[k][0] : fe[k];
-            if (k === 'captcha') {
-              var ce2 = $('#captcha-error'); ce2.textContent = m || 'Incorrect security check answer.'; ce2.classList.add('show');
+            if (k === 'formToken') {
+              // Form session expired — quiet retry token fetch; message shown via alert.
             } else {
               showFieldError(k, String(m));
               anyField = true;
             }
           });
           showAlert(msg, 'error');
-          if (/security|verification|captcha/i.test(msg) && !IS_AUTH) loadCaptcha();
+          if ((fe.formToken || /security|verification|form session/i.test(msg)) && !IS_AUTH) loadCaptcha();
           if (anyField) {
             var firstErr = document.querySelector('.field.has-error');
             if (firstErr) firstErr.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -496,7 +478,6 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
           return;
         }
         form.classList.add('hidden');
-        $('#captcha-box').classList.add('hidden');
         $('#form-alert').classList.add('hidden');
         var successEl = $('#form-success');
         successEl.innerHTML = '<div class="icon">✓</div><h2>Response received</h2><p>' + esc(body.message || 'Thank you. Your response has been received.') + '</p>' + (body.reference ? '<div class="ref">Reference: ' + esc(body.reference) + '</div>' : '');
@@ -597,7 +578,6 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         $('#form-back').addEventListener('click', goBack);
         $('#form-next').addEventListener('click', goNext);
         $('#public-form').addEventListener('submit', submitForm);
-        $('#captcha-refresh').addEventListener('click', function () { $('#captcha-error').classList.remove('show'); loadCaptcha(); });
         $('#public-form').classList.remove('hidden');
         loadCaptcha();
         render();

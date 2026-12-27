@@ -97,12 +97,17 @@ function handlePublicRoutes($path, $method) {
         ]);
     }
 
-    // 2. Public CAPTCHA Challenge
-    if ($path === '/public/captcha' && $method === 'GET') {
-        if (!checkRateLimit('public_captcha:' . getClientIp(), 60, 300)) {
-            jsonError('Too many security check requests. Please wait a moment and try again.', 429);
+    // 2. Invisible Form Protection Token (signed, expiring; no visible puzzle)
+    if ($path === '/public/form-token' && $method === 'GET') {
+        if (!checkRateLimit('public_form_token:' . getClientIp(), 120, 300)) {
+            jsonError('Too many requests. Please wait a moment and try again.', 429);
         }
-        jsonResponse(generateCaptcha());
+        $scope = strtolower(trim((string)($_GET['scope'] ?? 'public')));
+        if (!in_array($scope, oxyfitAllowedFormTokenScopes(), true)) {
+            jsonError('Invalid form token scope.', 400);
+        }
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        jsonResponse(oxyfitIssueFormToken($scope));
     }
 
     // 2b. Public Branding Payload (safe subset for login/public pages — never includes secrets)
@@ -138,7 +143,7 @@ function handlePublicRoutes($path, $method) {
         $deepLinkScheme = preg_replace('/[^a-z0-9+.-]/', '', strtolower(trim((string)(getenv('OXYFIT_DEEP_LINK_SCHEME') ?: 'oxyfit'))));
         if ($deepLinkScheme === '') $deepLinkScheme = 'oxyfit';
         $tenantCode = $tenantRow ? (string)($tenantRow['code'] ?? $tenantInstId) : '';
-        $androidStoreReady = preg_match('#^https://play\.google\.com/store/apps/details\?id=com\.conzex\.oxyfit$#', (string)$domain['androidAppUrl']) === 1;
+        $androidStoreReady = preg_match('#^https://play\.google\.com/store/apps/details\?id=[A-Za-z0-9._]+$#', (string)$domain['androidAppUrl']) === 1;
         $iosStoreReady = $domain['iosAppUrl'] !== '' && preg_match('#^https://apps\.apple\.com/[^\s]+$#', (string)$domain['iosAppUrl']) === 1;
         jsonResponse([
             'success' => true,
@@ -152,6 +157,7 @@ function handlePublicRoutes($path, $method) {
                 'loginUrl' => $domain['loginUrl'],
                 'publicSiteUrl' => $domain['publicUrl'],
                 'docsUrl' => $domain['docsUrl'],
+                'legalUrl' => $domain['legalUrl'],
                 'contactEmail' => $domain['contactEmail'],
                 'enquiryEmail' => $domain['enquiryEmail'],
                 'androidAppUrl' => $domain['androidAppUrl'],
@@ -396,7 +402,7 @@ function handlePublicRoutes($path, $method) {
         }
 
         // Also support Staff / Employee verification by Staff ID (excluding Root/Super Admin accounts)
-        $uStmt = $db->prepare("SELECT u.id, u.institutionId, u.staffId, u.username, u.name, u.role, u.designation, u.branchId, u.status, u.joiningDate, u.avatar, i.name AS institutionName, i.logoUrl AS institutionLogo, {$branchCols} FROM users u LEFT JOIN institutions i ON i.id = u.institutionId LEFT JOIN branches b ON (b.code = u.branchId OR b.id = u.branchId) AND b.institutionId = u.institutionId WHERE LOWER(COALESCE(u.staffId, '')) = LOWER(?) AND u.institutionId = ? AND u.staffId IS NOT NULL AND u.staffId != '' AND LOWER(u.username) != 'root' AND LOWER(u.role) NOT IN ('root', 'super_admin', 'admin', 'tenant_admin', 'member') AND LOWER(COALESCE(u.status, 'active')) = 'active' LIMIT 1");
+        $uStmt = $db->prepare("SELECT u.id, u.institutionId, u.staffId, u.username, u.name, u.role, u.designation, u.branchId, u.status, u.joiningDate, u.avatar, i.name AS institutionName, i.logoUrl AS institutionLogo, {$branchCols} FROM users u LEFT JOIN institutions i ON i.id = u.institutionId LEFT JOIN branches b ON (b.code = u.branchId OR b.id = u.branchId) AND b.institutionId = u.institutionId WHERE LOWER(COALESCE(u.staffId, '')) = LOWER(?) AND u.institutionId = ? AND u.staffId IS NOT NULL AND u.staffId != '' AND LOWER(u.username) != 'root' AND LOWER(u.role) NOT IN ('root', 'super_admin', 'platform_admin', 'root_user', 'admin', 'tenant_admin', 'administrator', 'member', 'student', 'candidate') AND LOWER(COALESCE(u.status, 'active')) = 'active' LIMIT 1");
         $uStmt->execute([$id, $instId]);
         $staff = $uStmt->fetch();
         if ($staff) {
@@ -491,8 +497,9 @@ function handlePublicRoutes($path, $method) {
             jsonError('Too many submissions. Please wait a few minutes.', 429);
         }
         $body = getJsonBody();
-        if (!verifyCaptcha($body['captchaToken'] ?? '', $body['captchaAnswer'] ?? '')) {
-            jsonError('Security CAPTCHA verification failed.');
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'admission', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Form verification failed. Please refresh and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
         if (!$db) {
             jsonError('Database unavailable.', 503);
@@ -734,8 +741,9 @@ function handlePublicRoutes($path, $method) {
         if (!$gate['enabled']) {
             jsonError($gate['reason'] ?: 'Belt Examination Portal is disabled.', 403);
         }
-        if (!verifyCaptcha($body['captchaToken'] ?? '', $body['captchaAnswer'] ?? '')) {
-            jsonError('Security CAPTCHA verification failed.');
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'belt_exam', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Form verification failed. Please refresh and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
 
         $studentId = oxyfitSafeText($body['studentId'] ?? '', 64);
@@ -874,8 +882,9 @@ function handlePublicRoutes($path, $method) {
             jsonError('Too many submissions.', 429);
         }
         $body = getJsonBody();
-        if (!verifyCaptcha($body['captchaToken'] ?? '', $body['captchaAnswer'] ?? '')) {
-            jsonError('Security CAPTCHA verification failed.');
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'custom_form', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Form verification failed. Please refresh and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
         if (!$db) jsonError('Database unavailable.', 503);
 
@@ -991,12 +1000,9 @@ function handlePublicRoutes($path, $method) {
         $confirmPass = (string)($body['confirmPassword'] ?? '');
 
         if ($token === '') jsonError('Reset token is required.');
-        $resetCaptchaToken = (string)($body['captchaToken'] ?? '');
-        $resetCaptchaAnswer = $body['captchaAnswer'] ?? '';
-        if ($resetCaptchaToken !== '' || $resetCaptchaAnswer !== '') {
-            if (!verifyCaptcha($resetCaptchaToken, $resetCaptchaAnswer)) {
-                jsonError('Security verification failed. Please solve the new security check.', 400, ['fieldErrors' => ['captchaAnswer' => 'Incorrect security check answer.']]);
-            }
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'password_reset', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Form verification failed. Please refresh and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
         if ($confirmPass !== '' && $confirmPass !== $newPass) jsonError('Passwords do not match.', 400, ['fieldErrors' => ['confirmPassword' => 'Passwords do not match.']]);
 
@@ -1052,10 +1058,9 @@ function handlePublicRoutes($path, $method) {
         $body = getJsonBody();
         $identifier = trim((string)($body['identifier'] ?? $body['email'] ?? $body['username'] ?? ''));
         if ($identifier === '') jsonError('Please enter your username or email address.');
-        $captchaToken = trim((string)($body['captchaToken'] ?? ''));
-        $captchaAnswer = $body['captchaAnswer'] ?? ($body['captcha'] ?? '');
-        if ($captchaToken === '' || !verifyCaptcha($captchaToken, $captchaAnswer)) {
-            jsonError('Please solve the security check correctly before requesting a reset link.', 400);
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'password_reset', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Please refresh the page and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
 
         $generic = ['success' => true, 'message' => 'If an account with that information exists and has a valid email on file, a password reset link has been sent.'];
@@ -1128,11 +1133,12 @@ function handlePublicRoutes($path, $method) {
         $body = getJsonBody();
 
         // Honeypot: silently accept obvious bot submissions without storing them.
-        if (trim((string)($body['website'] ?? '')) !== '') {
+        if (oxyfitHoneypotTriggered($body)) {
             jsonResponse(['success' => true, 'reference' => '', 'message' => 'Thank you. Your report has been received.']);
         }
-        if (!verifyCaptcha((string)($body['captchaToken'] ?? ''), $body['captchaAnswer'] ?? '')) {
-            jsonError('Security verification failed. Please solve the arithmetic question and try again.', 400);
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'bug_report', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Verification failed. Please refresh and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
         if (!$db) jsonError('Database unavailable.', 503);
 
@@ -1232,12 +1238,13 @@ function handlePublicRoutes($path, $method) {
         $body = getJsonBody();
 
         // Honeypot: silently discard obvious bot submissions
-        if (trim((string)($body['website'] ?? '')) !== '') {
+        if (oxyfitHoneypotTriggered($body)) {
             jsonResponse(['success' => true, 'reference' => '', 'message' => 'Thank you. Your enquiry has been received.']);
         }
 
-        if (!verifyCaptcha((string)($body['captchaToken'] ?? ''), $body['captchaAnswer'] ?? '')) {
-            jsonError('Security verification failed. Please solve the arithmetic question and try again.', 400);
+        $protectErrors = [];
+        if (!oxyfitValidateFormProtection($body, 'contact', $protectErrors)) {
+            jsonError($protectErrors['formToken'] ?? 'Verification failed. Please refresh and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
 
         $name = oxyfitSafeText($body['name'] ?? ($body['contactPerson'] ?? ''), 120);

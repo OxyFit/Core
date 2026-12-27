@@ -259,17 +259,8 @@ if (!$beltExamEnabled) {
             <h3 class="font-extrabold text-sm text-slate-900 uppercase tracking-wider">3. Security Verification & Candidate Declaration</h3>
           </div>
 
-          <div class="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-            <div class="flex items-center gap-2 font-mono font-extrabold text-sm text-slate-900 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shrink-0 shadow-sm">
-              <span id="captcha-question">Loading CAPTCHA...</span>
-              <button type="button" id="btn-refresh-captcha" onclick="loadCaptcha()" class="text-slate-400 hover:text-red-600 transition" title="Reload CAPTCHA">
-                <span class="material-symbols-outlined text-base">refresh</span>
-              </button>
-            </div>
-            <input type="hidden" id="captcha-token" />
-            <input type="number" id="captcha-answer" required placeholder="Enter CAPTCHA sum"
-              class="w-full sm:w-48 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-slate-900 font-bold focus:ring-2 focus:ring-red-600 focus:outline-none text-xs" />
-          </div>
+          <input type="hidden" id="form-token" />
+          <div class="hidden" aria-hidden="true"><input type="text" id="exam-hp" name="website" tabindex="-1" autocomplete="off" /></div>
 
           <div class="p-4 bg-amber-50 rounded-2xl border border-amber-200 space-y-2">
             <span class="text-xs font-extrabold text-amber-900 block">Candidate Evaluation Terms</span>
@@ -364,20 +355,15 @@ if (!$beltExamEnabled) {
       return true;
     }
 
-    async function loadCaptcha() {
+    async function loadFormToken() {
       try {
-        const res = await fetch('api/public/captcha');
+        const res = await fetch('api/public/form-token?scope=belt_exam', { credentials: 'same-origin', cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
-          const tok = data.captchaToken || data.token;
-          if (tok && data.question) {
-            document.getElementById('captcha-question').textContent = `${data.question} = ?`;
-            document.getElementById('captcha-token').value = tok;
-            document.getElementById('captcha-answer').value = '';
-          }
+          if (data.formToken) document.getElementById('form-token').value = data.formToken;
         }
       } catch (e) {
-        document.getElementById('captcha-question').textContent = 'CAPTCHA unavailable (refresh)';
+        document.getElementById('form-token').value = '';
       }
     }
 
@@ -471,8 +457,8 @@ if (!$beltExamEnabled) {
       const targetBelt = document.getElementById('exam-target-belt').value;
       const instructorRec = document.getElementById('exam-instructor-rec').value;
       const notes = document.getElementById('exam-notes').value.trim();
-      const captchaToken = document.getElementById('captcha-token').value;
-      const captchaAnswer = document.getElementById('captcha-answer').value;
+      const formToken = document.getElementById('form-token').value;
+      const honeypot = document.getElementById('exam-hp')?.value || '';
 
       if (!studentId) {
         showError('Please enter Student ID and fetch candidate details.');
@@ -482,6 +468,11 @@ if (!$beltExamEnabled) {
       if (!activeStudentData) {
         await fetchCandidateDetails();
         if (!activeStudentData) return;
+      }
+      if (!formToken) {
+        await loadFormToken();
+        showError('Your session expired. Please try submitting again.');
+        return;
       }
 
       const btnSubmit = document.getElementById('btn-submit-exam');
@@ -497,8 +488,8 @@ if (!$beltExamEnabled) {
             targetBelt,
             instructorRec,
             notes,
-            captchaToken,
-            captchaAnswer
+            formToken: formToken,
+            website: honeypot
           })
         });
 
@@ -512,17 +503,19 @@ if (!$beltExamEnabled) {
           document.getElementById('success-modal').classList.remove('hidden');
         } else {
           showError(result.error || 'Failed to submit application.');
+          loadFormToken();
         }
       } catch (err) {
         btnSubmit.disabled = false;
         btnSubmit.innerHTML = `<span class="material-symbols-outlined text-base">military_tech</span><span>Submit Belt Examination Application</span>`;
         showError('Network error submitting application. Please try again.');
+        loadFormToken();
       }
     });
 
     document.addEventListener('DOMContentLoaded', async () => {
       await checkFormActivation();
-      await loadCaptcha();
+      await loadFormToken();
     });
   </script>
 </body>

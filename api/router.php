@@ -29,7 +29,7 @@ if ($originAllowed) {
     header("Vary: Origin");
 } elseif (oxyfitIsProductWebsiteRequest()) {
     // The product website may be hosted on its own domain; it only needs the public
-    // captcha and enquiry endpoints, and never sends cookies.
+    // form-token and enquiry endpoints, and never sends cookies.
     header("Access-Control-Allow-Origin: {$origin}");
     header("Vary: Origin");
 }
@@ -235,7 +235,7 @@ header('Expires: 0');
 // callers get a hard 401 before any route handler or data source is touched.
 $publicExactPaths = [
     '/version', '/public/version',
-    '/public/captcha', '/public/branding', '/public/form-config', '/public/mobile-config',
+    '/public/form-token', '/public/branding', '/public/form-config', '/public/mobile-config',
     '/public/admissions', '/admissions',
     '/public/belt-exam', '/belt-exam',
     '/public/applications/submit',
