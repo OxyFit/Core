@@ -4,6 +4,7 @@
 require_once __DIR__ . '/../../includes/services/workflows.php';
 require_once __DIR__ . '/../../includes/services/smtp.php';
 require_once __DIR__ . '/../../includes/services/payments.php';
+require_once __DIR__ . '/../../includes/services/referrals.php';
 
 
 // ==========================================================================
@@ -639,12 +640,13 @@ function handlePublicRoutes($path, $method) {
             jsonError('Please provide a valid pincode.', 400);
         }
 
+        $refFields = oxyfitNormalizeReferralFields($db, is_array($body) ? $body : [], [], $institutionId);
         $appId = generateAdmissionId($branchId, $institutionId);
         $now = date('c');
 
         try {
         $defaultLevel = oxyfitDefaultMemberLevel($db, $institutionId);
-        dbRunInTransaction(function (PDO $tx) use ($formId, $appId, $institutionId, $fullName, $firstName, $middleName, $lastName, $email, $phone, $branchId, $gender, $dob, $bloodGroup, $membershipPlan, $admissionDate, $medicalNotes, $parentName, $address, $city, $state, $pincode, $govIdType, $govIdNumber, $avatarClean, $docs, $now, $defaultLevel) {
+        dbRunInTransaction(function (PDO $tx) use ($formId, $appId, $institutionId, $fullName, $firstName, $middleName, $lastName, $email, $phone, $branchId, $gender, $dob, $bloodGroup, $membershipPlan, $admissionDate, $medicalNotes, $parentName, $address, $city, $state, $pincode, $govIdType, $govIdNumber, $avatarClean, $docs, $now, $defaultLevel, $refFields) {
             if ($formId) {
                 // Atomic quota enforcement: only increment while under the max limit.
                 $inc = $tx->prepare("UPDATE application_forms SET submissionCount = submissionCount + 1 WHERE id = ? AND (COALESCE(maxSubmissions, 0) = 0 OR submissionCount < maxSubmissions)");
@@ -653,7 +655,7 @@ function handlePublicRoutes($path, $method) {
                     throw new DomainException('MAX_SUBMISSIONS');
                 }
             }
-            $stmt = $tx->prepare("INSERT INTO pending_admissions (id, institutionId, formId, applicationId, name, firstName, middleName, lastName, email, phone, branchId, gender, dob, bloodGroup, belt, membershipPlan, admissionDate, medicalNotes, parentName, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, status, submittedAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)");
+            $stmt = $tx->prepare("INSERT INTO pending_admissions (id, institutionId, formId, applicationId, name, firstName, middleName, lastName, email, phone, branchId, gender, dob, bloodGroup, belt, membershipPlan, admissionDate, medicalNotes, parentName, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, status, submittedAt, createdAt, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)");
             $stmt->execute([
                 $appId,
                 $institutionId,
@@ -686,7 +688,13 @@ function handlePublicRoutes($path, $method) {
                 $avatarClean,
                 json_encode($docs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 $now,
-                $now
+                $now,
+                $refFields['referralCode'] !== '' ? $refFields['referralCode'] : null,
+                $refFields['referredByName'] !== '' ? $refFields['referredByName'] : null,
+                $refFields['referredByPhone'] !== '' ? $refFields['referredByPhone'] : null,
+                $refFields['referredByCode'] !== '' ? $refFields['referredByCode'] : null,
+                $refFields['salespersonId'] !== '' ? $refFields['salespersonId'] : null,
+                $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null
             ]);
         });
         } catch (DomainException $de) {

@@ -5,7 +5,7 @@
 ### Fixed
 - Local app: `./start.sh` / `start.bat` start the built-in server with the router (auto-picks a free port); `api/index.php` keeps `/api/*` working without the router.
 - Public website: pages are now PHP in `public/` using the app's branding; `.html` links redirect; logos resolve; mobile nav no longer overflows.
-- Install wizard: hidden-step validation no longer fails silently; ID prefix comes from the organisation; app title is the organisation name; the category's default fees apply on a fresh install; no sample training sessions are seeded.
+- First-run configuration: validation errors are surfaced clearly; ID prefix comes from the organisation; app title is the organisation name; the category's default fees apply on a fresh setup; no sample training sessions are seeded.
 - OIDC redirect URI derives from the site URL instead of a stale localhost value.
 - Version screen records the running release from `config/release_notes.json`.
 - Attendance status case normalised (migration `migration_attendance_status_case_v1`), so dashboard counts are correct.

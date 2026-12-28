@@ -536,6 +536,10 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">gavel</span>
               <span class="truncate">Tax &amp; Legal</span>
             </a>
+            <a href="#" data-tab="admin-settings" data-admin-sec="referrals" id="nav-admin-referrals-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">handshake</span>
+              <span class="truncate">Referrals &amp; Sales</span>
+            </a>
             <a href="#" data-tab="admin-settings" data-admin-sec="bank" id="nav-admin-bank-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">account_balance</span>
               <span class="truncate">Bank & Payment Details</span>
@@ -3521,6 +3525,52 @@ if ($isDemoHost) {
             </form>
           </div>
 
+          <div id="admin-sec-referrals" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
+            <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <h3 class="font-semibold text-base text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-slate-700">handshake</span><span>Referral Bonuses &amp; Sales Team</span></h3>
+                <p class="text-xs text-slate-500">Record who referred each customer and who onboarded them, configure referral bonus rules, and manage payouts.</p>
+              </div>
+              <select id="referral-inst-select" onchange="renderReferralSettingsForm()" class="bg-white border border-slate-300 text-xs font-medium w-full sm:w-60"></select>
+            </div>
+            <form id="referral-settings-form" class="space-y-4 text-xs" onsubmit="event.preventDefault(); saveReferralSettings();">
+              <label class="flex items-center gap-2 p-3 rounded-xl border border-slate-200 cursor-pointer"><input type="checkbox" id="referral-enabled" class="oxy-check" /><span class="font-semibold text-slate-800">Enable referral bonuses for new enrollments</span></label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div><label class="text-slate-700 block mb-1 font-semibold">Bonus Type</label><select id="referral-bonus-type" class="w-full"><option value="fixed">Fixed amount (₹)</option><option value="percentage">Percentage of fee (%)</option></select></div>
+                <div><label class="text-slate-700 block mb-1 font-semibold">Bonus Value</label><input type="number" id="referral-bonus-value" min="0" step="0.01" placeholder="e.g. 500" class="w-full font-mono" oninput="updateReferralPreview()" /></div>
+                <div><label class="text-slate-700 block mb-1 font-semibold">Minimum Fee Amount</label><input type="number" id="referral-min-fee" min="0" step="0.01" placeholder="e.g. 1000" class="w-full font-mono" oninput="updateReferralPreview()" /></div>
+                <div><label class="text-slate-700 block mb-1 font-semibold">Payout Note</label><input type="text" id="referral-description" maxlength="500" placeholder="e.g. Credited after 30 days" class="w-full" /></div>
+              </div>
+              <div id="referral-preview" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600"></div>
+              <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl">Save Referral Bonus Settings</button></div>
+            </form>
+            <div id="referral-summary-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+              <h4 class="font-extrabold text-sm text-slate-900">Referral Attribution &amp; Payouts</h4>
+              <div class="flex items-center gap-2">
+                <select id="referral-status-filter" onchange="renderAdminReferralsTable()" class="bg-white border border-slate-300 text-xs font-medium">
+                  <option value="all">All statuses</option><option value="pending">Pending</option><option value="qualified">Qualified</option><option value="paid">Paid</option><option value="void">Void</option>
+                </select>
+                <button type="button" onclick="loadAdminReferrals()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl inline-flex items-center gap-1.5"><span class="material-symbols-outlined text-sm">refresh</span>Refresh</button>
+              </div>
+            </div>
+            <div class="border border-slate-200 rounded-xl overflow-x-auto table-scroll-container">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-100 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Student</th><th class="py-2.5 px-3">Referrer</th><th class="py-2.5 px-3">Salesperson</th><th class="py-2.5 px-3">Fee</th><th class="py-2.5 px-3">Bonus</th><th class="py-2.5 px-3">Status</th><th class="py-2.5 px-3 text-right">Actions</th></tr></thead>
+                <tbody id="referral-table-body" class="divide-y divide-slate-100 font-medium"></tbody>
+              </table>
+            </div>
+            <div class="pt-4 border-t border-slate-100 space-y-2">
+              <h4 class="font-extrabold text-sm text-slate-900">Salesperson Summary</h4>
+              <div class="border border-slate-200 rounded-xl overflow-x-auto table-scroll-container">
+                <table class="w-full text-left text-xs">
+                  <thead class="bg-slate-100 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Salesperson</th><th class="py-2.5 px-3">Referrals</th><th class="py-2.5 px-3">Paid Referrals</th><th class="py-2.5 px-3">Bonus Paid</th><th class="py-2.5 px-3 text-right">Pending Bonus</th></tr></thead>
+                  <tbody id="salesperson-summary-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
           <div id="admin-sec-bank" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -4934,6 +4984,10 @@ if ($isDemoHost) {
           <div><label class="font-semibold text-slate-700 block mb-1">Monthly Fee</label><input type="number" id="edit-student-monthly-fee" class="w-full font-mono font-bold" /></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Account Status</label><select id="edit-student-status" class="w-full font-bold"><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Branch *</label><select id="edit-student-branch" required class="w-full font-bold"><option value="">Select branch</option></select></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Referral Code</label><input type="text" id="edit-student-referral-code" maxlength="50" class="w-full font-mono" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Salesperson / Onboarded By</label><select id="edit-student-salesperson" class="w-full"><option value="">— Select salesperson —</option></select></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Referrer Name</label><input type="text" id="edit-student-referrer-name" maxlength="150" class="w-full" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Referrer Phone</label><input type="tel" id="edit-student-referrer-phone" maxlength="50" class="w-full font-mono" /></div>
           <div class="sm:col-span-2"><label class="font-semibold text-slate-700 block mb-1">Photo URL</label><input type="url" id="edit-student-avatar" class="w-full" /></div>
         </div>
         <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
@@ -5131,6 +5185,16 @@ if ($isDemoHost) {
             <input type="text" id="new-student-emerg-name" placeholder="Emergency Name" class="w-full" />
             <input type="text" id="new-student-emerg-phone" placeholder="Emergency Phone" class="w-full" />
             <input type="text" id="new-student-emerg-rel" placeholder="Relation" class="w-full" />
+          </div>
+        </div>
+
+        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <h4 class="font-semibold text-slate-900 uppercase text-[11px]">Referral &amp; Salesperson Attribution</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="font-semibold text-slate-700 block mb-1">Referral Code</label><input type="text" id="new-student-referral-code" maxlength="50" placeholder="e.g. REF-101" class="w-full font-mono" /></div>
+            <div><label class="font-semibold text-slate-700 block mb-1">Salesperson / Onboarded By</label><select id="new-student-salesperson" class="w-full"><option value="">— Select salesperson —</option></select></div>
+            <div><label class="font-semibold text-slate-700 block mb-1">Referrer Name</label><input type="text" id="new-student-referrer-name" maxlength="150" placeholder="Who referred this member?" class="w-full" /></div>
+            <div><label class="font-semibold text-slate-700 block mb-1">Referrer Phone</label><input type="tel" id="new-student-referrer-phone" maxlength="50" placeholder="Referrer mobile number" class="w-full font-mono" /></div>
           </div>
         </div>
 
@@ -5390,13 +5454,41 @@ if ($isDemoHost) {
         <input type="hidden" id="staff-invoice-user-id" />
         <div><label class="font-semibold text-slate-700 block mb-1">Staff Member</label><input type="text" id="staff-invoice-name" readonly class="w-full bg-slate-100 font-bold" /></div>
         <div><label class="font-semibold text-slate-700 block mb-1">Staff ID</label><input type="text" id="staff-invoice-id" readonly class="w-full bg-slate-100 font-mono font-bold text-blue-600" /></div>
-        <div><label class="font-semibold text-slate-700 block mb-1">Payroll Month *</label><input type="text" id="staff-invoice-month" required class="w-full" /></div>
-        <div><label class="font-semibold text-slate-700 block mb-1">Salary Amount *</label><input type="number" id="staff-invoice-amount" required class="w-full font-mono font-bold" /></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div><label class="font-semibold text-slate-700 block mb-1">Payroll Month *</label><input type="text" id="staff-invoice-month" required class="w-full" placeholder="e.g. December 2026" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Payment Date *</label><input type="date" id="staff-invoice-payment-date" required class="w-full" /></div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div><label class="font-semibold text-slate-700 block mb-1">Base Salary *</label><input type="number" id="staff-invoice-amount" min="0" step="0.01" required class="w-full font-mono font-bold" oninput="updateStaffPayslipNet()" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Bonus / Incentive</label><input type="number" id="staff-invoice-bonus" min="0" step="0.01" value="0" class="w-full font-mono" oninput="updateStaffPayslipNet()" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Deductions</label><input type="number" id="staff-invoice-deductions" min="0" step="0.01" value="0" class="w-full font-mono" oninput="updateStaffPayslipNet()" /></div>
+        </div>
+        <div><label class="font-semibold text-slate-700 block mb-1">Payment Method</label><select id="staff-invoice-payment-method" class="w-full font-bold"><option value="Bank Direct Transfer">Bank Direct Transfer</option><option value="UPI / GPay">UPI / GPay / Paytm</option><option value="Cash">Cash</option><option value="Cheque">Cheque</option></select></div>
+        <div class="p-3 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between"><span class="font-bold text-blue-900">Net Pay</span><span id="staff-invoice-net" class="font-mono font-extrabold text-blue-700">₹0.00</span></div>
         <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" onclick="closeStaffInvoiceModal()" class="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl">Cancel</button>
-          <button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow">Generate & Post Ledger</button>
+          <button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow">Generate Payslip &amp; Post Ledger</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PAYSLIP PREVIEW -->
+  <div id="payslip-preview-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 modal-backdrop-container" data-dismissible="true" role="dialog" aria-modal="true">
+    <div class="bg-white w-full max-w-3xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[95vh] modal-box">
+      <div class="p-5 bg-slate-50 flex items-center justify-between border-b border-slate-200 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="material-symbols-outlined text-blue-600 text-xl">receipt_long</span>
+          <div><h3 class="font-semibold text-base text-slate-900">Employee Payslip</h3><p class="text-xs text-slate-500">Download, print or email this payslip to the staff member</p></div>
+        </div>
+        <button type="button" onclick="closeSpecificModal('payslip-preview-modal')" aria-label="Close" class="p-1.5 rounded-lg bg-slate-200/80 hover:bg-slate-300 text-slate-700"><span class="material-symbols-outlined">close</span></button>
+      </div>
+      <div id="payslip-card-wrapper" class="p-5 overflow-y-auto min-h-0"></div>
+      <div class="px-5 py-4 flex flex-wrap gap-2 border-t border-slate-100 text-xs font-medium shrink-0 [&>button]:flex-1 [&>button]:min-w-[120px]">
+        <button id="btn-download-payslip-pdf" class="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg flex items-center justify-center gap-1.5"><span class="material-symbols-outlined text-sm">download</span><span>Download PDF</span></button>
+        <button id="btn-print-payslip" class="py-2.5 px-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-lg flex items-center justify-center gap-1.5"><span class="material-symbols-outlined text-sm">print</span><span>Print</span></button>
+        <button id="btn-send-payslip-email" class="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg flex items-center justify-center gap-1.5"><span class="material-symbols-outlined text-sm">mail</span><span>Email Payslip</span></button>
+      </div>
     </div>
   </div>
 

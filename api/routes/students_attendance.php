@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../includes/services/workflows.php';
 require_once __DIR__ . '/../../includes/services/smtp.php';
 require_once __DIR__ . '/../../includes/services/queue.php';
 require_once __DIR__ . '/../../includes/services/ledger.php';
+require_once __DIR__ . '/../../includes/services/referrals.php';
 
 /**
  * Parse a numeric non-negative amount from a request body.
@@ -153,17 +154,24 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $notes = trim((string)($body['notes'] ?? ''));
             $membershipPlan = trim((string)($body['membershipPlan'] ?? '')) ?: 'Monthly';
             $paymentMethod = trim((string)($body['paymentMethod'] ?? '')) ?: 'Registration Enrolment';
+            $refFields = oxyfitNormalizeReferralFields($db, $body, [], $instId);
 
             try {
-                dbRunInTransaction(function (PDO $tx) use ($id, $instId, $studentId, $name, $firstName, $middleName, $lastName, $gender, $dob, $bloodGroup, $belt, $parentName, $phone, $emailCheck, $emergName, $emergPhone, $emergRelation, $address, $city, $state, $pincode, $avatarVal, $branchId, $admissionDate, $monthlyFee, $now, $medicalNotes, $membershipPlan, $govIdType, $govIdNumber, $documentsJson, $notes, $initialFee, $origAmount, $discount, $paymentMethod, $user) {
-                    $tx->prepare("INSERT INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, gender, dob, bloodGroup, belt, parentName, phone, email, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, accountStatus, branchId, joinDate, matHours, monthlyFee, status, createdAt, updatedAt, medicalNotes, notes, membershipPlan) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 0, ?, 'present', ?, ?, ?, ?, ?)")
+                dbRunInTransaction(function (PDO $tx) use ($id, $instId, $studentId, $name, $firstName, $middleName, $lastName, $gender, $dob, $bloodGroup, $belt, $parentName, $phone, $emailCheck, $emergName, $emergPhone, $emergRelation, $address, $city, $state, $pincode, $avatarVal, $branchId, $admissionDate, $monthlyFee, $now, $medicalNotes, $membershipPlan, $govIdType, $govIdNumber, $documentsJson, $notes, $initialFee, $origAmount, $discount, $paymentMethod, $user, $refFields) {
+                    $tx->prepare("INSERT INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, gender, dob, bloodGroup, belt, parentName, phone, email, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, accountStatus, branchId, joinDate, matHours, monthlyFee, status, createdAt, updatedAt, medicalNotes, notes, membershipPlan, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 0, ?, 'present', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                        ->execute([
                            $id, $instId, $studentId, $name, $firstName, $middleName, $lastName,
                            $gender, $dob, $bloodGroup, $belt, $parentName, $phone, $emailCheck['email'],
                            $emergName, $emergPhone, $emergRelation, $address, $city, $state, $pincode,
                            $govIdType, $govIdNumber, $avatarVal, $documentsJson,
                            $branchId, $admissionDate, $monthlyFee, $now, $now,
-                           $medicalNotes, $notes, $membershipPlan
+                           $medicalNotes, $notes, $membershipPlan,
+                           $refFields['referralCode'] !== '' ? $refFields['referralCode'] : null,
+                           $refFields['referredByName'] !== '' ? $refFields['referredByName'] : null,
+                           $refFields['referredByPhone'] !== '' ? $refFields['referredByPhone'] : null,
+                           $refFields['referredByCode'] !== '' ? $refFields['referredByCode'] : null,
+                           $refFields['salespersonId'] !== '' ? $refFields['salespersonId'] : null,
+                           $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null
                        ]);
 
                     if ($initialFee > 0) {
@@ -180,6 +188,23 @@ function handleStudentsAttendanceRoutes($path, $method) {
                             'paymentMethod' => $paymentMethod
                         ], $user);
                     }
+
+                    try {
+                        oxyfitRecordReferralForEnrollment($tx, [
+                            'institutionId' => $instId,
+                            'branchId' => $branchId,
+                            'referralCode' => $refFields['referralCode'],
+                            'referredByCode' => $refFields['referredByCode'],
+                            'referredByName' => $refFields['referredByName'],
+                            'referredByPhone' => $refFields['referredByPhone'],
+                            'salespersonId' => $refFields['salespersonId'],
+                            'salespersonName' => $refFields['salespersonName'],
+                            'referredStudentId' => $studentId,
+                            'referredStudentName' => $name,
+                            'sourceFeeAmount' => $initialFee > 0 ? $initialFee : 0,
+                            'createdBy' => $user['username'] ?? 'system',
+                        ]);
+                    } catch (Throwable $re) { error_log('[Referral] ' . $re->getMessage()); }
                 });
             } catch (Throwable $e) {
                 if ($e instanceof PDOException) {
@@ -278,7 +303,8 @@ function handleStudentsAttendanceRoutes($path, $method) {
                 $documentsJson = $docNorm['json'] ?? '[]';
             }
 
-            $db->prepare("UPDATE students SET name = ?, firstName = ?, middleName = ?, lastName = ?, gender = ?, dob = ?, belt = ?, phone = ?, email = ?, emergName = ?, emergPhone = ?, emergRelation = ?, address = ?, city = ?, state = ?, pincode = ?, govIdType = ?, govIdNumber = ?, documentsJson = ?, monthlyFee = ?, accountStatus = ?, branchId = ?, avatar = ?, notes = ?, medicalNotes = ?, membershipPlan = ?, joinDate = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
+            $refFields = oxyfitNormalizeReferralFields($db, $body, $existing, $instId);
+            $db->prepare("UPDATE students SET name = ?, firstName = ?, middleName = ?, lastName = ?, gender = ?, dob = ?, belt = ?, phone = ?, email = ?, emergName = ?, emergPhone = ?, emergRelation = ?, address = ?, city = ?, state = ?, pincode = ?, govIdType = ?, govIdNumber = ?, documentsJson = ?, monthlyFee = ?, accountStatus = ?, branchId = ?, avatar = ?, notes = ?, medicalNotes = ?, membershipPlan = ?, joinDate = ?, updatedAt = ?, referralCode = ?, referredByName = ?, referredByPhone = ?, referredByCode = ?, salespersonId = ?, salespersonName = ? WHERE id = ? AND institutionId = ?")
                ->execute([
                    $name,
                    $firstName,
@@ -308,9 +334,41 @@ function handleStudentsAttendanceRoutes($path, $method) {
                    trim((string)($body['membershipPlan'] ?? $existing['membershipPlan'] ?? '')) ?: 'Monthly',
                    $admissionDate,
                    $now,
+                   $refFields['referralCode'] !== '' ? $refFields['referralCode'] : null,
+                   $refFields['referredByName'] !== '' ? $refFields['referredByName'] : null,
+                   $refFields['referredByPhone'] !== '' ? $refFields['referredByPhone'] : null,
+                   $refFields['referredByCode'] !== '' ? $refFields['referredByCode'] : null,
+                   $refFields['salespersonId'] !== '' ? $refFields['salespersonId'] : null,
+                   $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null,
                    $existing['id'],
                    $existing['institutionId']
                ]);
+
+            try {
+                $linkedRef = oxyfitRecordReferralForEnrollment($db, [
+                    'institutionId' => $existing['institutionId'],
+                    'branchId' => $newBranchId,
+                    'referralCode' => $refFields['referralCode'],
+                    'referredByCode' => $refFields['referredByCode'],
+                    'referredByName' => $refFields['referredByName'],
+                    'referredByPhone' => $refFields['referredByPhone'],
+                    'salespersonId' => $refFields['salespersonId'],
+                    'salespersonName' => $refFields['salespersonName'],
+                    'referredStudentId' => $existing['studentId'],
+                    'referredStudentName' => $name,
+                    'sourceFeeAmount' => 0,
+                    'createdBy' => $user['username'] ?? 'system',
+                ]);
+                if ($linkedRef && !empty($linkedRef['id'])) {
+                    $db->prepare("UPDATE referrals SET salespersonId = ?, salespersonName = ?, updatedAt = ? WHERE id = ?")
+                       ->execute([
+                           $refFields['salespersonId'] !== '' ? $refFields['salespersonId'] : null,
+                           $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null,
+                           $now,
+                           $linkedRef['id']
+                       ]);
+                }
+            } catch (Throwable $re) { error_log('[Referral update] ' . $re->getMessage()); }
 
             logAudit('students', 'student_updated', 'student', $existing['studentId'], "Updated student {$name}.", [], $user, $existing['institutionId'], $newBranchId);
             jsonResponse(['success' => true, 'message' => 'Student profile updated successfully.']);
@@ -566,9 +624,10 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $admissionDate = oxyfitResolveAdmissionDate($body, false);
         }
         if ($admissionDate === null) $admissionDate = date('Y-m-d');
+        $refFields = oxyfitNormalizeReferralFields($db, $body, $admission, $instId);
 
         try {
-            $result = dbRunInTransaction(function (PDO $tx) use ($admission, $belt, $monthlyFee, $totalInitial, $branchId, $admissionDate, $instId, $user, $admissionDocsJson, $admissionAvatar) {
+            $result = dbRunInTransaction(function (PDO $tx) use ($admission, $belt, $monthlyFee, $totalInitial, $branchId, $admissionDate, $instId, $user, $admissionDocsJson, $admissionAvatar, $refFields) {
                 $now = date('c');
                 $studentId = generateStudentId($instId, $branchId);
                 $newId = generateUuid('std');
@@ -580,7 +639,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
                     throw new RuntimeException('This admission application is no longer pending.', 409);
                 }
 
-                $tx->prepare("INSERT INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, belt, dob, gender, bloodGroup, parentName, phone, email, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, monthlyFee, branchId, status, accountStatus, joinDate, matHours, medicalNotes, membershipPlan, admissionRef, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'present', 'active', ?, 0, ?, ?, ?, ?, ?)")
+                $tx->prepare("INSERT INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, belt, dob, gender, bloodGroup, parentName, phone, email, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, monthlyFee, branchId, status, accountStatus, joinDate, matHours, medicalNotes, membershipPlan, admissionRef, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'present', 'active', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                    ->execute([
                        $newId, $instId, $studentId, $admission['name'],
                        $admission['firstName'] ?? '', $admission['middleName'] ?? '', $admission['lastName'] ?? '',
@@ -592,7 +651,14 @@ function handleStudentsAttendanceRoutes($path, $method) {
                        $admissionAvatar, $admissionDocsJson,
                        $monthlyFee, $branchId, $admissionDate,
                        $admission['medicalNotes'] ?? '', $admission['membershipPlan'] ?? 'Monthly',
-                       $admission['applicationId'], $now, $now
+                       $admission['applicationId'],
+                       $refFields['referralCode'] !== '' ? $refFields['referralCode'] : null,
+                       $refFields['referredByName'] !== '' ? $refFields['referredByName'] : null,
+                       $refFields['referredByPhone'] !== '' ? $refFields['referredByPhone'] : null,
+                       $refFields['referredByCode'] !== '' ? $refFields['referredByCode'] : null,
+                       $refFields['salespersonId'] !== '' ? $refFields['salespersonId'] : null,
+                       $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null,
+                       $now, $now
                    ]);
 
                 $fin = recordFeePaymentTransaction([
@@ -609,6 +675,24 @@ function handleStudentsAttendanceRoutes($path, $method) {
                     'referenceKey' => "adm:{$admission['applicationId']}",
                     'notes' => "Admission approval for application {$admission['applicationId']}"
                 ], $user);
+
+                try {
+                    oxyfitRecordReferralForEnrollment($tx, [
+                        'institutionId' => $instId,
+                        'branchId' => $branchId,
+                        'referralCode' => $refFields['referralCode'],
+                        'referredByCode' => $refFields['referredByCode'],
+                        'referredByName' => $refFields['referredByName'],
+                        'referredByPhone' => $refFields['referredByPhone'],
+                        'salespersonId' => $refFields['salespersonId'],
+                        'salespersonName' => $refFields['salespersonName'],
+                        'referredStudentId' => $studentId,
+                        'referredStudentName' => $admission['name'],
+                        'referredAdmissionId' => $admission['applicationId'],
+                        'sourceFeeAmount' => $totalInitial,
+                        'createdBy' => $user['username'] ?? 'system',
+                    ]);
+                } catch (Throwable $re) { error_log('[Referral approval] ' . $re->getMessage()); }
 
                 return [
                     'student' => [

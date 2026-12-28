@@ -10,12 +10,17 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 - Added a server-validated branch pricing calculator with included branch, additional branch charges, configurable branch packages (3-branch 10% discount tier), tax breakdown and Enterprise enquiry handling.
 - Added authorised platform pricing management for root, tenant administrators and configured pricing managers, including pricing version history and audit logging.
 - Added immutable subscription pricing snapshots; issued subscriptions and invoices are not silently changed by later pricing configuration updates.
-- Added shared ecosystem release metadata, compatibility matrix and per-project version/changelog files, with Core, Public, Docs and Legal site software versions aligned at `2.1.0` (legal policy set remains independently versioned at `1.0`).
-- Restored the Public header navigation with Product and Services mega menus, Pricing, direct About/FAQ/Contact/Bug Tracker links and a Live Demo button — with no Company menu or grouping — plus the Product, Features, Services, Demo and FAQ pages.
+- Added shared ecosystem release metadata, compatibility matrix and per-project version/changelog files, with Core, Public, Docs and Legal site software versions aligned at `2.1.0` (legal policy set aligned at `2.1.0`, still a draft pending legal review).
+- Restored the Public header navigation with Product and Services mega menus, Pricing, a Company dropdown listing About, FAQ, Contact and Bug Tracker in that order, and a Contact Us header button linking to https://www.oxyfit.org/contact, plus the Product, Features, Services, Demo and FAQ pages.
 
+- Added professional customer invoice and payment receipt generation, with optional tax settings that render a GST-inclusive tax breakdown, GSTIN, payment details and amount in words when enabled.
+- Added professional staff payslips with admin/root payroll access, salary transaction records, duplicate/invalid guards and branded payslip email layout.
+- Added referral tracking with referral codes, referrer details, configurable bonus settings (percentage or fixed, tenant-scoped) and qualifying/payout lifecycle, plus salesperson attribution on students, admissions and enquiries.
 ### Improvements
 - Rebuilt the Public website header, footer and design tokens; footer logos enlarged approximately 40% with Documentation link, CONZEX copyright wording and CIN.
-- Unified Docs and Legal headers, footers, typography and components with the Public design language.
+- Unified Docs and Legal headers, footers, typography and components with the Public design language; Docs and Legal header CTA renamed to Contact Us and all Contact links made absolute.
+- Removed installation wizard and backend setup-guide references from documentation and public pages.
+- Aligned the displayed Legal site/policy version with Core, Public and Docs at `2.1.0` while preserving draft legal-review notices.
 - Updated restored Public marketing pages to the shared design, central contact details and current legal URLs; duplicate Public legal pages remain on legal.oxyfit.org.
 - Removed mobile-app promotional store badges from the Public footer while keeping Core mobile infrastructure intact.
 
@@ -35,7 +40,8 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 - Additional-branch quotes require an authorised pricing manager to configure the per-branch rate first.
 
 ### Migration
-- No destructive database schema migration. Existing schema, subscriptions, invoices and snapshots remain compatible.
+- Additive database schema migration only: tax settings and tax-inclusive fee breakdown snapshots, referral tables/settings and salesperson attribution fields on students, pending admissions and enquiries.
+- Existing schema, subscriptions, invoices, payments, students and staff records remain compatible.
 - Platform pricing configuration is normalised with branchPackages, pricingManagers, fixed cycle prices and version history defaults.
 
 ## [2.0.0] — 2026-12-25 — Ecosystem release 2026.12.25

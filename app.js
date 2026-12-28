@@ -73,6 +73,10 @@ let appState = {
   expenses: [],
   vendors: [],
   staffSalaries: [],
+  referrals: [],
+  referralBonusSettings: { enabled: false, bonusType: 'fixed', bonusValue: 0, minFeeAmount: 0, description: '' },
+  referralSettingInstitutions: [],
+  taxSettings: [],
   attendance: [],
   staffAttendance: [],
   pendingAdmissions: [],
@@ -2652,9 +2656,10 @@ function applyRolePermissions() {
   document.getElementById('global-search-input')?.closest('.modern-search-wrapper')?.classList.toggle('hidden', isMember);
   document.getElementById('mobile-search-input')?.closest('.relative')?.classList.toggle('hidden', isMember);
   document.getElementById('header-branch-switcher')?.classList.toggle('hidden', isRoot || isMember);
-  // Payslips disabled for Admin and Root
-  document.getElementById('sp-tab-btn-payslips')?.classList.toggle('hidden', isRoot || isTenantAdm);
-  document.getElementById('sp-btn-generate-payslip')?.classList.toggle('hidden', isRoot || isTenantAdm);
+  // Payslips are available to Admin/Root as well as operational finance roles.
+  const canUsePayslips = isRoot || isTenantAdm || canUserAccessModule('financials', 'create');
+  document.getElementById('sp-tab-btn-payslips')?.classList.toggle('hidden', !canUsePayslips);
+  document.getElementById('sp-btn-generate-payslip')?.classList.toggle('hidden', !canUsePayslips);
   // Root reviews bug reports in the Bug Tracker and no longer has a Report Bug option.
   // Every other authorised role (including members) keeps the reporting wizard.
   document.getElementById('sidebar-report-bug-btn')?.classList.toggle('hidden', isRoot);
@@ -3191,6 +3196,8 @@ function applyLoadedData(data) {
   appState.expenses = data.expenses || [];
   appState.vendors = data.vendors || [];
   appState.staffSalaries = data.staffSalaries || [];
+  appState.referrals = data.referrals || [];
+  if (data.referralBonusSettings) appState.referralBonusSettings = { ...appState.referralBonusSettings, ...data.referralBonusSettings };
   appState.attendance = data.attendance || [];
   appState.staffAttendance = data.staffAttendance || [];
   appState.pendingAdmissions = data.pendingAdmissions || [];
@@ -3823,6 +3830,7 @@ function switchAdminSection(secName, pushHistory = true) {
   if (secName === 'subscription') loadTenantSubscriptionSection();
   if (secName === 'payments') loadAdminPaymentGateway();
   if (secName === 'tax') loadTaxSettings();
+  if (secName === 'referrals') { loadReferralSettings(); loadAdminReferrals(); }
   if (secName === 'plans') loadPlanFees();
   if (secName === 'bank') loadTenantBankDetails();
   if (secName === 'orders') loadAdminPaymentOrders();
@@ -3875,6 +3883,7 @@ async function renderAllViews() {
       if (appState.activeAdminSec === 'orders') loadAdminPaymentOrders();
       if (appState.activeAdminSec === 'approvals') loadMemberApprovalsSection();
       if (appState.activeAdminSec === 'bug-tracker') loadBugTrackerSection();
+      if (appState.activeAdminSec === 'referrals') { loadReferralSettings(); loadAdminReferrals(); }
     }
     // Dashboard metric cards open read-only drill-down views of operational modules.
     if (appState.activeTab === 'forms') { try { await loadFormsSection(); } catch (e) {} }
@@ -5081,6 +5090,10 @@ window.openEditStudentModal = function (idStr) {
   document.getElementById('edit-student-monthly-fee').value = student.monthlyFee || orgMonthlyFee();
   document.getElementById('edit-student-status').value = student.accountStatus || 'active';
   document.getElementById('edit-student-avatar').value = student.avatar || '';
+  document.getElementById('edit-student-referral-code').value = student.referralCode || '';
+  document.getElementById('edit-student-referrer-name').value = student.referredByName || '';
+  document.getElementById('edit-student-referrer-phone').value = student.referredByPhone || '';
+  populateSalespersonSelect('edit-student-salesperson', student.salespersonId || '', student.salespersonName || '');
   const brSel = document.getElementById('edit-student-branch');
   if (brSel) {
     const permitted = getPermittedBranches();
@@ -6585,6 +6598,10 @@ window.selectAdmissionForReview = function (admissionId) {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div><label class="font-bold block mb-1">Confirm ${escHtml(tTerm('level', 'Level'))}</label><select id="adm-confirm-belt" class="w-full">${getMemberLevelOptions().map(v => `<option value="${escHtml(v)}"${v === a.belt ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}</select></div>
           <div><label class="font-bold block mb-1">Monthly Fee</label><input type="number" id="adm-confirm-fee" value="${escHtml(String(orgMonthlyFee() || ""))}" class="w-full font-mono font-bold" /></div>
+          <div><label class="font-bold block mb-1">Salesperson / Onboarded By</label><select id="adm-confirm-salesperson" class="w-full">${salespersonOptionsHtml(a.salespersonId || '', a.salespersonName || '')}</select></div>
+          <div><label class="font-bold block mb-1">Referral Code</label><input type="text" id="adm-confirm-referral-code" value="${escHtml(a.referralCode || a.referredByCode || '')}" maxlength="50" class="w-full font-mono" /></div>
+          <div><label class="font-bold block mb-1">Referrer Name</label><input type="text" id="adm-confirm-referrer-name" value="${escHtml(a.referredByName || '')}" maxlength="150" class="w-full" /></div>
+          <div><label class="font-bold block mb-1">Referrer Phone</label><input type="tel" id="adm-confirm-referrer-phone" value="${escHtml(a.referredByPhone || '')}" maxlength="50" class="w-full font-mono" /></div>
         </div>
         <div class="flex justify-between gap-2">
           <button onclick="rejectAdmission('${escHtmlJs(a.id)}')" class="px-4 py-2 bg-slate-100 text-red-600 font-bold rounded-xl">Reject</button>
@@ -6640,7 +6657,15 @@ window.approveAdmission = async function (admissionId) {
   const res = await apiFetch('/api/admissions/approve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ admissionId, assignedBelt, monthlyFee })
+    body: JSON.stringify({
+      admissionId,
+      assignedBelt,
+      monthlyFee,
+      salespersonId: document.getElementById('adm-confirm-salesperson')?.value || '',
+      referralCode: document.getElementById('adm-confirm-referral-code')?.value.trim() || '',
+      referredByName: document.getElementById('adm-confirm-referrer-name')?.value.trim() || '',
+      referredByPhone: document.getElementById('adm-confirm-referrer-phone')?.value.trim() || ''
+    })
   });
   const data = await res.json();
   if (res.ok && data.success) {
@@ -6977,7 +7002,7 @@ function renderManagerUsers() {
 
   const isTenantAdm = isTenantAdminRole(appState.userRole);
   const canChangeRoleOrStatus = isRoot || isTenantAdm;
-  const showPayslip = !isRoot && !isTenantAdm && canUserAccessModule('financials', 'create');
+  const showPayslip = isRoot || isTenantAdm || canUserAccessModule('financials', 'create');
   tbody.innerHTML = filtered.map(u => {
     const st = String(u.status || 'active').toLowerCase();
     const isInactive = st === 'disabled' || st === 'retired';
@@ -7754,7 +7779,7 @@ function staffAccountActionItems(u) {
   const isRoot = isSuperAdminRole(appState.userRole);
   const isTenantAdm = isTenantAdminRole(appState.userRole);
   const canChangeRoleOrStatus = isRoot || isTenantAdm;
-  const showPayslip = !isRoot && !isTenantAdm && canUserAccessModule('financials', 'create');
+  const showPayslip = isRoot || isTenantAdm || canUserAccessModule('financials', 'create');
   const st = String(u.status || 'active').toLowerCase();
   const unLow = String(u.username || '').toLowerCase();
   const isProtected = isProtectedPrivilegedAccountJs(u.username, u.role);
@@ -7763,8 +7788,8 @@ function staffAccountActionItems(u) {
   const id = escHtmlJs(u.id);
   const items = [];
   if (!isMemberPortalRole(u.role) && !isSuperAdminRole(u.role) && !isTenantAdminRole(u.role) && canUserAccessModule('idcards', 'view')) items.push({ icon: 'badge', label: 'ID Card', onclick: `openIdCardQuickView('${id}','staff')` });
-  if (rowLocked) return { items, locked: isProtected ? 'Reserved account — managed by the platform.' : 'Default administrator — protected from changes.' };
   if (showPayslip) items.push({ icon: 'receipt_long', label: 'Payslip', onclick: `openStaffInvoiceModal('${id}')` });
+  if (rowLocked) return { items, locked: isProtected ? 'Reserved account — managed by the platform.' : 'Default administrator — protected from changes.' };
   if (isRoot) {
     items.push({ icon: 'mail', label: 'Send Reset Link', onclick: `sendUserResetLink('${id}')` });
     items.push({ icon: 'notifications', label: 'Notify', onclick: `openIndividualNotificationModal('user', '${id}')` });
@@ -7827,6 +7852,9 @@ window.openStaffProfileModal = function (staffId) {
   const hist = (appState.staffSalaries || []).filter(s => s.staffId === staff.staffId);
   document.getElementById('sp-salary-table-body').innerHTML = hist.length === 0 ? `<tr><td colspan="6" class="py-4 text-center text-slate-400">No salary disbursements.</td></tr>` :
     hist.map(s => `<tr><td class="py-2 px-4 font-mono font-bold">${escHtml(s.invoiceId || s.id)}</td><td class="py-2 px-4">${escHtml(s.month)}</td><td class="py-2 px-4 font-mono font-bold text-emerald-700">${formatMoney(Number(s.paidAmount || 0))}</td><td class="py-2 px-4">${escHtml(s.paymentMethod)}</td><td class="py-2 px-4 font-mono">${escHtml(s.paymentDate)}</td><td class="py-2 px-4 text-right"><span class="status-badge status-paid">PAID</span></td></tr>`).join('');
+  const totalPaidEl = document.getElementById('sp-salary-total-paid');
+  if (totalPaidEl) totalPaidEl.textContent = hist.length ? `Total: ${formatMoney(hist.reduce((sum, s) => sum + (Number(s.paidAmount || 0) || 0), 0))}` : '';
+  renderStaffPayslipsList(staff);
 
   const activateSpTab = (target) => {
     document.querySelectorAll('#staff-profile-modal .sp-tab-btn').forEach(b => {
@@ -7845,18 +7873,171 @@ window.openStaffProfileModal = function (staffId) {
 };
 window.closeStaffProfileModal = () => closeSpecificModal('staff-profile-modal');
 
-window.openStaffInvoiceModal = function (userId) {
-  if (isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole)) {
-    showLightbox({ title: 'Feature Disabled', message: 'Payslips generation is disabled for Administrator accounts.', type: 'warning' });
+function getStaffSalaryRows(staff) {
+  const keys = new Set([staff?.staffId, staff?.id, staff?.username].filter(Boolean).map(String));
+  return (appState.staffSalaries || []).filter(s => {
+    const sid = String(s.staffId || '');
+    if (sid && keys.has(sid)) return true;
+    return staff?.name && s.staffName && String(s.staffName) === String(staff.name);
+  });
+}
+
+function buildPayslipHtml(sal, org = getDocumentOrg()) {
+  const paid = Number(sal.paidAmount ?? sal.amount ?? 0);
+  const base = Math.max(0, Number(sal.baseSalary ?? Math.max(0, paid + Number(sal.deductions || 0) - Number(sal.bonus || 0))));
+  const bonus = Math.max(0, Number(sal.bonus || 0));
+  const deductions = Math.max(0, Number(sal.deductions || 0));
+  const gross = base + bonus;
+  const net = Math.max(0, paid);
+  const row = (label, value, muted = false) => `<tr><td class="py-1.5 pr-3 ${muted ? 'text-slate-400' : 'text-slate-600'}">${escHtml(label)}</td><td class="py-1.5 text-right font-mono ${muted ? 'text-slate-400' : 'text-slate-800'}">${escHtml(formatMoney(value))}</td></tr>`;
+  const metaRow = (label, value) => `<div class="flex items-start justify-between gap-3 py-1"><span class="text-[10px] uppercase tracking-wider font-bold text-slate-400">${escHtml(label)}</span><span class="font-semibold text-slate-800 text-right">${escHtml(value || '—')}</span></div>`;
+  return `
+    <div id="payslip-printable-content" class="oxy-doc bg-white text-slate-800 text-xs">
+      <div class="flex items-start justify-between gap-4 pb-4 border-b-2 border-slate-900">
+        <div class="flex items-start gap-3 min-w-0">
+          ${org.logo ? `<img src="${escHtml(org.logo)}" alt="" class="w-12 h-12 object-contain rounded-lg border border-slate-200 bg-white p-1 shrink-0" onerror="this.remove()" />` : ''}
+          <div class="min-w-0">
+            <div class="font-extrabold text-base text-slate-900 leading-tight">${escHtml(org.name)}</div>
+            ${org.address ? `<div class="text-[10px] text-slate-500">${escHtml(org.address)}</div>` : ''}
+            ${(org.phone || org.email) ? `<div class="text-[10px] text-slate-500">${escHtml([org.phone, org.email].filter(Boolean).join(' • '))}</div>` : ''}
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <div class="text-[10px] uppercase tracking-wider font-bold text-slate-500">Employee Payslip</div>
+          <div class="font-mono font-bold text-sm text-slate-900">${escHtml(sal.invoiceId || sal.id)}</div>
+          <div class="text-[10px] text-slate-500">${escHtml(sal.month || '')}</div>
+          <span class="inline-block mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-600 text-emerald-700">PAID</span>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-4 py-4 border-b border-slate-200">
+        <div class="min-w-0">
+          <div class="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1">Employee Details</div>
+          ${metaRow('Name', sal.staffName || '—')}
+          ${metaRow('Employee ID', sal.staffId || '—')}
+          ${metaRow('Designation', sal.role || 'Staff')}
+          ${metaRow('Branch', oxyfitBranchOrDefault(sal.branchId || ''))}
+        </div>
+        <div class="min-w-0">
+          <div class="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1">Payment Details</div>
+          ${metaRow('Payment Method', sal.paymentMethod || 'Bank Direct Transfer')}
+          ${metaRow('Payment Date', sal.paymentDate || '—')}
+          ${metaRow('Payroll Month', sal.month || '—')}
+          ${metaRow('Status', 'PAID')}
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1">Earnings</div>
+          <table class="keep-grid w-full">
+            <tbody>
+              ${row('Basic Salary', base)}
+              ${bonus > 0 ? row('Bonus / Incentive', bonus) : ''}
+            </tbody>
+            <tfoot><tr class="border-t border-slate-300"><td class="py-2 font-bold text-slate-800">Gross Pay</td><td class="py-2 text-right font-mono font-bold">${escHtml(formatMoney(gross))}</td></tr></tfoot>
+          </table>
+        </div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1">Deductions</div>
+          <table class="keep-grid w-full">
+            <tbody>${row('Deductions', deductions, deductions > 0)}</tbody>
+            <tfoot><tr class="border-t border-slate-300"><td class="py-2 font-bold text-slate-800">Total Deductions</td><td class="py-2 text-right font-mono font-bold">${escHtml(formatMoney(deductions))}</td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+      <div class="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+        <span class="font-extrabold text-base text-slate-900">Net Pay</span>
+        <span class="font-mono font-extrabold text-base text-slate-900">${escHtml(formatMoney(net))}</span>
+      </div>
+      <div class="text-[10px] text-slate-500 italic mt-2">${escHtml(amountInWords(net))}</div>
+      <div class="mt-5 pt-3 border-t border-slate-200 flex items-end justify-between gap-4 text-[10px] text-slate-500">
+        <div class="min-w-0">${org.footer ? `<div class="text-slate-600">${escHtml(org.footer)}</div>` : ''}<div>This is a computer-generated payslip and does not require a signature.</div></div>
+        <div class="text-right shrink-0"><div class="font-semibold text-slate-700">${escHtml(org.name)}</div><div>Authorised Payroll</div></div>
+      </div>
+    </div>`;
+}
+
+function renderStaffPayslipsList(staff) {
+  const container = document.getElementById('sp-payslips-list-container');
+  if (!container) return;
+  const rows = getStaffSalaryRows(staff);
+  if (!rows.length) {
+    container.innerHTML = `<div class="p-6 text-center text-slate-400 border border-dashed border-slate-200 rounded-xl">No payslips generated yet. Use “Generate New Payslip” to create one.</div>`;
     return;
   }
-  const staff = (appState.users || []).find(u => String(u.id) === String(userId));
+  container.innerHTML = rows.map(s => {
+    const id = String(s.invoiceId || s.id || '');
+    return `<div class="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 flex-wrap"><span class="font-mono font-bold text-slate-900">${escHtml(id)}</span><span class="text-slate-500">•</span><span class="font-semibold text-slate-700">${escHtml(s.month || '')}</span><span class="status-badge status-paid text-[9px]">PAID</span></div>
+        <div class="text-[11px] text-slate-500 mt-1">Net Pay: <strong class="font-mono text-slate-800">${formatMoney(Number(s.paidAmount || 0))}</strong> • ${escHtml(s.paymentMethod || '')} • ${escHtml(s.paymentDate || '')}</div>
+      </div>
+      <div class="flex gap-2 shrink-0">
+        <button type="button" onclick="openPayslipPreview('${escHtmlJs(id)}')" class="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 font-bold rounded-xl inline-flex items-center gap-1"><span class="material-symbols-outlined text-sm">visibility</span>View</button>
+        <button type="button" onclick="emailPayslip('${escHtmlJs(id)}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl inline-flex items-center gap-1"><span class="material-symbols-outlined text-sm">mail</span>Email</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+window.openPayslipPreview = function (invoiceId) {
+  const sal = (appState.staffSalaries || []).find(s => String(s.invoiceId || s.id) === String(invoiceId));
+  if (!sal) { showToast('Payslip not found in the current view.'); return; }
+  const wrapper = document.getElementById('payslip-card-wrapper');
+  if (!wrapper) return;
+  wrapper.innerHTML = buildPayslipHtml(sal, getDocumentOrg());
+  const filename = `${sal.invoiceId || sal.id || 'payslip'}.pdf`;
+  const pdfBtn = document.getElementById('btn-download-payslip-pdf');
+  if (pdfBtn) pdfBtn.onclick = () => {
+    const el = document.getElementById('payslip-printable-content');
+    if (typeof html2pdf !== 'undefined') html2pdf().set({ margin: 10, filename, html2canvas: { scale: 2 }, jsPDF: { format: 'a4' } }).from(el).save();
+    else printDocumentHtml(filename, el.outerHTML);
+  };
+  const printBtn = document.getElementById('btn-print-payslip');
+  if (printBtn) printBtn.onclick = () => printDocumentHtml(sal.invoiceId || 'Payslip', document.getElementById('payslip-printable-content').outerHTML);
+  const emBtn = document.getElementById('btn-send-payslip-email');
+  if (emBtn) emBtn.onclick = () => emailPayslip(sal.invoiceId || sal.id);
+  pushModalStack('payslip-preview-modal');
+};
+
+window.emailPayslip = async function (invoiceId) {
+  try {
+    const res = await apiFetch('/api/email-payslip', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invoiceId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) showToast(data.message || 'Payslip emailed.');
+    else showLightbox({ title: 'Email Failed', message: data.error || 'Could not email this payslip.', type: 'error' });
+  } catch (_) { showToast('Network error — could not email payslip.'); }
+};
+
+window.updateStaffPayslipNet = function () {
+  const base = parseFloat(document.getElementById('staff-invoice-amount')?.value || '0') || 0;
+  const bonus = parseFloat(document.getElementById('staff-invoice-bonus')?.value || '0') || 0;
+  const ded = parseFloat(document.getElementById('staff-invoice-deductions')?.value || '0') || 0;
+  const net = Math.max(0, base + bonus - ded);
+  const el = document.getElementById('staff-invoice-net');
+  if (el) el.textContent = formatMoney(net);
+};
+
+window.openStaffInvoiceModal = function (userId) {
+  if (!isSuperAdminRole(appState.userRole) && !isTenantAdminRole(appState.userRole) && !canUserAccessModule('financials', 'create')) {
+    showLightbox({ title: 'Not Permitted', message: 'You do not have permission to generate payslips.', type: 'warning' });
+    return;
+  }
+  const staff = (appState.users || []).find(u => String(u.id) === String(userId) || String(u.staffId) === String(userId));
   if (!staff) return;
   document.getElementById('staff-invoice-user-id').value = staff.id;
   document.getElementById('staff-invoice-name').value = staff.name;
   document.getElementById('staff-invoice-id').value = staff.staffId || staff.id;
   document.getElementById('staff-invoice-month').value = new Date().toLocaleString('default', { month: 'long', year: 'numeric' });
-  document.getElementById('staff-invoice-amount').value = staff.monthlySalary || 15000;
+  document.getElementById('staff-invoice-payment-date').value = getTodayDateStr();
+  document.getElementById('staff-invoice-amount').value = staff.monthlySalary || 0;
+  document.getElementById('staff-invoice-bonus').value = '0';
+  document.getElementById('staff-invoice-deductions').value = '0';
+  const methodEl = document.getElementById('staff-invoice-payment-method');
+  if (methodEl) methodEl.value = 'Bank Direct Transfer';
+  updateStaffPayslipNet();
   pushModalStack('staff-invoice-modal');
 };
 window.closeStaffInvoiceModal = () => closeSpecificModal('staff-invoice-modal');
@@ -7866,11 +8047,15 @@ function setupStaffInvoiceFormHandler() {
     e.preventDefault();
     const staffId = document.getElementById('staff-invoice-id').value;
     const month = document.getElementById('staff-invoice-month').value.trim();
-    const amount = parseFloat(document.getElementById('staff-invoice-amount').value || '0');
+    const baseSalary = parseFloat(document.getElementById('staff-invoice-amount').value || '0');
+    const bonus = parseFloat(document.getElementById('staff-invoice-bonus')?.value || '0') || 0;
+    const deductions = parseFloat(document.getElementById('staff-invoice-deductions')?.value || '0') || 0;
+    const paymentDate = document.getElementById('staff-invoice-payment-date')?.value || '';
+    const paymentMethod = document.getElementById('staff-invoice-payment-method')?.value || 'Bank Direct Transfer';
     const res = await apiFetch('/api/staff/invoice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ staffId, month, amount })
+      body: JSON.stringify({ staffId, month, amount: baseSalary, baseSalary, bonus, deductions, paymentDate, paymentMethod })
     });
     const data = await res.json();
     if (res.ok && data.success) {
@@ -7878,6 +8063,8 @@ function setupStaffInvoiceFormHandler() {
       await loadDatabase();
       renderAllViews();
       showToast(data.message);
+      const newId = data.invoiceId || data.payslip?.invoiceId;
+      if (newId) openPayslipPreview(newId);
     } else {
       showLightbox({ title: 'Payroll Error', message: data.error || 'Failed to generate salary invoice.', type: 'error' });
     }
@@ -9886,6 +10073,7 @@ function refreshNewStudentBranchOptions() {
 function setupFormsAndCalculators() {
   document.querySelectorAll('.open-add-student-modal').forEach(b => b.addEventListener('click', () => {
     refreshNewStudentBranchOptions();
+    populateSalespersonSelect('new-student-salesperson');
     populateRegistrationPlans();
     if (typeof window.updateRegCalc === 'function') window.updateRegCalc();
     pushModalStack('add-student-modal');
@@ -9963,7 +10151,11 @@ function setupFormsAndCalculators() {
         monthlyFee: Math.round((plan / Math.max(1, parseInt(planSel?.selectedOptions?.[0]?.dataset.months || '1', 10))) * 100) / 100,
         origAmount: plan + reg + unif,
         discount: disc,
-        initialFeePaid: total
+        initialFeePaid: total,
+        referralCode: document.getElementById('new-student-referral-code')?.value.trim() || '',
+        referredByName: document.getElementById('new-student-referrer-name')?.value.trim() || '',
+        referredByPhone: document.getElementById('new-student-referrer-phone')?.value.trim() || '',
+        salespersonId: document.getElementById('new-student-salesperson')?.value || ''
       })
     });
     const data = await res.json();
@@ -10012,7 +10204,11 @@ function setupFormsAndCalculators() {
         monthlyFee: parseFloat(document.getElementById('edit-student-monthly-fee').value || 0),
         accountStatus: document.getElementById('edit-student-status').value,
         branchId: document.getElementById('edit-student-branch').value,
-        avatar: document.getElementById('edit-student-avatar').value.trim()
+        avatar: document.getElementById('edit-student-avatar').value.trim(),
+        referralCode: document.getElementById('edit-student-referral-code')?.value.trim() || '',
+        referredByName: document.getElementById('edit-student-referrer-name')?.value.trim() || '',
+        referredByPhone: document.getElementById('edit-student-referrer-phone')?.value.trim() || '',
+        salespersonId: document.getElementById('edit-student-salesperson')?.value || ''
       })
     });
     const data = await res.json();
@@ -12013,6 +12209,228 @@ window.saveTaxSettings = async function () {
     showToast(data.message || 'Tax settings saved.');
     await loadTaxSettings();
   } catch (_) { showToast('Network error — tax settings not saved.'); }
+};
+
+function salespersonOptionsHtml(selectedId = '', selectedName = '') {
+  const users = (appState.users || [])
+    .filter(u => !isMemberPortalRole(u.role) && String(u.status || 'active').toLowerCase() !== 'retired')
+    .slice()
+    .sort((a, b) => String(a.name || a.username || '').localeCompare(String(b.name || b.username || '')));
+  const selVal = String(selectedId || '');
+  const options = users.map(u => {
+    const label = `${u.name || u.username} (${roleDisplayLabel(u.role || 'staff')})`;
+    return `<option value="${escHtml(u.id)}" data-name="${escHtml(u.name || u.username || '')}"${String(u.id) === selVal ? ' selected' : ''}>${escHtml(label)}</option>`;
+  }).join('');
+  const hasSelected = selVal && users.some(u => String(u.id) === selVal);
+  const legacy = selVal && !hasSelected
+    ? `<option value="${escHtml(selVal)}" data-name="${escHtml(selectedName || '')}" selected>${escHtml(selectedName || selVal)}</option>`
+    : '';
+  return `<option value="">— Select salesperson —</option>${legacy}${options}`;
+}
+
+function populateSalespersonSelect(selectId, selectedId = '', selectedName = '') {
+  const el = document.getElementById(selectId);
+  if (!el) return;
+  el.innerHTML = salespersonOptionsHtml(selectedId, selectedName);
+}
+
+window.loadReferralSettings = async function () {
+  const sel = document.getElementById('referral-inst-select');
+  if (!sel) return;
+  try {
+    const res = await apiFetch('/api/admin/referral-settings');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { showToast(data.error || 'Could not load referral settings.'); return; }
+    appState.referralSettingInstitutions = data.institutions || [];
+    sel.classList.toggle('hidden', !isSuperAdminRole(appState.userRole));
+    const cur = sel.value;
+    sel.innerHTML = appState.referralSettingInstitutions.map(i => `<option value="${escHtml(i.institutionId)}">${escHtml(i.name)}</option>`).join('');
+    if (cur && appState.referralSettingInstitutions.some(i => i.institutionId === cur)) sel.value = cur;
+    renderReferralSettingsForm();
+  } catch (_) { showToast('Network error — could not load referral settings.'); }
+};
+
+window.renderReferralSettingsForm = function () {
+  const id = document.getElementById('referral-inst-select')?.value;
+  const s = (appState.referralSettingInstitutions || []).find(i => i.institutionId === id) || appState.referralBonusSettings || {};
+  const set = (el, v) => { const n = document.getElementById(el); if (n) n.value = v ?? ''; };
+  const en = document.getElementById('referral-enabled');
+  if (en) en.checked = !!s.enabled;
+  set('referral-bonus-type', s.bonusType === 'percentage' ? 'percentage' : 'fixed');
+  set('referral-bonus-value', Number(s.bonusValue || 0));
+  set('referral-min-fee', Number(s.minFeeAmount || 0));
+  set('referral-description', s.description || '');
+  updateReferralPreview();
+};
+
+window.updateReferralPreview = function () {
+  const box = document.getElementById('referral-preview');
+  if (!box) return;
+  const on = !!document.getElementById('referral-enabled')?.checked;
+  const type = document.getElementById('referral-bonus-type')?.value === 'percentage' ? 'percentage' : 'fixed';
+  const val = parseFloat(document.getElementById('referral-bonus-value')?.value || '0') || 0;
+  const minFee = parseFloat(document.getElementById('referral-min-fee')?.value || '0') || 0;
+  if (!on) { box.textContent = 'Referral bonuses are off — referrers are still recorded for attribution, but no bonus is calculated.'; return; }
+  if (val <= 0) { box.textContent = 'Set a bonus value above zero to calculate referral bonuses.'; return; }
+  const sampleFee = Math.max(1000, minFee);
+  const bonus = type === 'percentage' ? Math.round(sampleFee * val) / 100 : val;
+  box.textContent = `Example: a ${formatMoney(sampleFee)} fee${minFee > 0 ? ` (minimum ${formatMoney(minFee)})` : ''} earns ${formatMoney(bonus)} ${type === 'percentage' ? `(${val}%)` : 'fixed bonus'}.`;
+};
+['referral-enabled', 'referral-bonus-type', 'referral-bonus-value', 'referral-min-fee'].forEach(id => {
+  document.addEventListener('input', (e) => { if (e.target && e.target.id === id) updateReferralPreview(); });
+  document.addEventListener('change', (e) => { if (e.target && e.target.id === id) updateReferralPreview(); });
+});
+
+window.saveReferralSettings = async function () {
+  const body = {
+    institutionId: document.getElementById('referral-inst-select')?.value || '',
+    enabled: !!document.getElementById('referral-enabled')?.checked,
+    bonusType: document.getElementById('referral-bonus-type')?.value || 'fixed',
+    bonusValue: parseFloat(document.getElementById('referral-bonus-value')?.value || '0') || 0,
+    minFeeAmount: parseFloat(document.getElementById('referral-min-fee')?.value || '0') || 0,
+    description: document.getElementById('referral-description')?.value.trim() || ''
+  };
+  try {
+    const res = await apiFetch('/api/admin/referral-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { showLightbox({ title: 'Not Saved', message: data.error || 'Could not save referral settings.', type: 'error' }); return; }
+    if (body.institutionId === (appState.currentUser?.institutionId || appState.activeInstitutionId)) {
+      appState.referralBonusSettings = data.settings || appState.referralBonusSettings;
+    }
+    showToast(data.message || 'Referral settings saved.');
+    await loadReferralSettings();
+    await loadAdminReferrals();
+  } catch (_) { showToast('Network error — referral settings not saved.'); }
+};
+
+window.loadAdminReferrals = async function () {
+  const status = document.getElementById('referral-status-filter')?.value || 'all';
+  const branch = appState.activeBranchId || 'all';
+  try {
+    const res = await apiFetch(`/api/referrals?status=${encodeURIComponent(status === 'all' ? '' : status)}&branch=${encodeURIComponent(branch)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) return;
+    appState.referrals = data.referrals || [];
+    if (data.settings) appState.referralBonusSettings = data.settings;
+    renderAdminReferralsTable();
+    renderSalespersonSummary();
+    renderReferralSummaryCards();
+  } catch (_) {}
+};
+
+window.renderReferralSummaryCards = function () {
+  const box = document.getElementById('referral-summary-cards');
+  if (!box) return;
+  const rows = appState.referrals || [];
+  const pending = rows.filter(r => r.status === 'pending').length;
+  const qualified = rows.filter(r => r.status === 'qualified').length;
+  const paid = rows.filter(r => r.status === 'paid');
+  const paidAmt = paid.reduce((sum, r) => sum + (Number(r.bonusAmount || 0) || 0), 0);
+  const cards = [
+    ['Total Referrals', String(rows.length), 'handshake', 'text-violet-700 bg-violet-50 border-violet-200'],
+    ['Pending Review', String(pending), 'hourglass_top', 'text-amber-700 bg-amber-50 border-amber-200'],
+    ['Qualified', String(qualified), 'verified', 'text-sky-700 bg-sky-50 border-sky-200'],
+    ['Bonus Paid', formatMoney(paidAmt), 'payments', 'text-emerald-700 bg-emerald-50 border-emerald-200']
+  ];
+  box.innerHTML = cards.map(([label, value, icon, cls]) => `<div class="p-3 rounded-xl border ${cls}"><div class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider opacity-80"><span class="material-symbols-outlined text-sm">${icon}</span>${escHtml(label)}</div><div class="mt-1 font-mono font-extrabold text-lg">${escHtml(value)}</div></div>`).join('');
+};
+
+window.renderAdminReferralsTable = function () {
+  const body = document.getElementById('referral-table-body');
+  if (!body) return;
+  const status = document.getElementById('referral-status-filter')?.value || 'all';
+  let rows = appState.referrals || [];
+  if (status !== 'all') rows = rows.filter(r => r.status === status);
+  if (!rows.length) {
+    body.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">No referrals recorded yet. Referral attribution captured at member enrollment and admission approval will appear here.</td></tr>`;
+    return;
+  }
+  const canManage = isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole) || canUserAccessModule('financials', 'edit') || canUserAccessModule('financials', 'create');
+  body.innerHTML = rows.map(r => {
+    const st = String(r.status || 'pending');
+    const stCls = st === 'paid' ? 'status-paid' : (st === 'qualified' ? 'status-active' : (st === 'void' ? 'status-inactive' : 'status-pending'));
+    const refParts = [r.referrerName || '', r.referrerPhone || '', r.referralCode ? `Code ${r.referralCode}` : ''].filter(Boolean);
+    const bonusText = Number(r.bonusAmount || 0) > 0 ? formatMoney(Number(r.bonusAmount || 0)) : '—';
+    const bonusRule = r.bonusType === 'percentage' ? `${Number(r.bonusValue || 0)}%` : (Number(r.bonusValue || 0) > 0 ? formatMoney(Number(r.bonusValue || 0)) : '');
+    const actions = [];
+    if (canManage && st === 'pending') actions.push(`<button type="button" onclick="applyReferralAction('${escHtmlJs(r.id)}','qualify')" class="px-2 py-1 bg-sky-600 text-white rounded-lg font-bold">Qualify</button>`);
+    if (canManage && (st === 'pending' || st === 'qualified')) actions.push(`<button type="button" onclick="applyReferralAction('${escHtmlJs(r.id)}','pay')" class="px-2 py-1 bg-emerald-600 text-white rounded-lg font-bold">Pay</button>`);
+    if (canManage && (st === 'pending' || st === 'qualified')) actions.push(`<button type="button" onclick="applyReferralAction('${escHtmlJs(r.id)}','void')" class="px-2 py-1 bg-slate-200 text-slate-700 rounded-lg font-bold">Void</button>`);
+    return `<tr>
+      <td class="py-2.5 px-3"><div class="font-semibold text-slate-900">${escHtml(r.referredStudentName || r.referredStudentId || '—')}</div><div class="text-[10px] text-slate-400 font-mono">${escHtml(r.referredStudentId || '')}</div></td>
+      <td class="py-2.5 px-3 text-slate-600"><div class="text-[11px]">${escHtml(refParts.join(' • ') || '—')}</div></td>
+      <td class="py-2.5 px-3 text-slate-600">${escHtml(r.salespersonName || '—')}</td>
+      <td class="py-2.5 px-3 font-mono">${escHtml(formatMoney(Number(r.sourceFeeAmount || 0)))}</td>
+      <td class="py-2.5 px-3"><div class="font-mono font-bold">${escHtml(bonusText)}</div>${bonusRule ? `<div class="text-[10px] text-slate-400">${escHtml(bonusRule)}</div>` : ''}</td>
+      <td class="py-2.5 px-3"><span class="status-badge ${stCls}">${escHtml(st.toUpperCase())}</span>${r.payoutReference ? `<div class="text-[10px] text-slate-400 font-mono mt-0.5">${escHtml(r.payoutReference)}</div>` : ''}</td>
+      <td class="py-2.5 px-3 text-right"><div class="inline-flex gap-1.5 flex-wrap justify-end">${actions.join('') || '<span class="text-slate-400">—</span>'}</div></td>
+    </tr>`;
+  }).join('');
+};
+
+window.renderSalespersonSummary = function () {
+  const body = document.getElementById('salesperson-summary-body');
+  if (!body) return;
+  const byKey = new Map();
+  const ensure = (key, name) => {
+    if (!byKey.has(key)) byKey.set(key, { name: name || 'Unassigned', referrals: new Set(), paid: new Set(), bonusPaid: 0, pendingBonus: 0 });
+    const row = byKey.get(key);
+    if ((!row.name || row.name === 'Unassigned') && name) row.name = name;
+    return row;
+  };
+  (appState.referrals || []).forEach(r => {
+    const spKey = String(r.salespersonId || r.salespersonName || 'unassigned');
+    const row = ensure(spKey, r.salespersonName || 'Unassigned');
+    const studentKey = String(r.referredStudentId || r.referredAdmissionId || r.id);
+    row.referrals.add(studentKey);
+    if (r.status === 'paid') { row.paid.add(studentKey); row.bonusPaid += Number(r.bonusAmount || 0) || 0; }
+    if (r.status === 'qualified') row.pendingBonus += Number(r.bonusAmount || 0) || 0;
+  });
+  const seenStudents = new Set();
+  (appState.students || []).forEach(st => {
+    if (!st.salespersonId && !st.salespersonName) return;
+    const spKey = String(st.salespersonId || st.salespersonName);
+    const row = ensure(spKey, st.salespersonName || 'Unassigned');
+    const sk = String(st.studentId || st.id);
+    if (!seenStudents.has(sk)) { seenStudents.add(sk); row.referrals.add(sk); }
+  });
+  const rows = Array.from(byKey.values()).sort((a, b) => b.referrals.size - a.referrals.size || a.name.localeCompare(b.name));
+  if (!rows.length) {
+    body.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">No salesperson attribution recorded yet.</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map(r => `<tr>
+    <td class="py-2.5 px-3 font-semibold text-slate-900">${escHtml(r.name)}</td>
+    <td class="py-2.5 px-3 font-mono">${r.referrals.size}</td>
+    <td class="py-2.5 px-3 font-mono">${r.paid.size}</td>
+    <td class="py-2.5 px-3 font-mono font-bold text-emerald-700">${formatMoney(r.bonusPaid)}</td>
+    <td class="py-2.5 px-3 font-mono text-right">${formatMoney(r.pendingBonus)}</td>
+  </tr>`).join('');
+};
+
+window.applyReferralAction = async function (id, action) {
+  const body = { id, action };
+  if (action === 'pay') {
+    const res = await showCustomPrompt({
+      title: 'Mark Referral Bonus Paid',
+      message: 'Record the payout reference (optional) and confirm this bonus was paid.',
+      confirmText: 'Mark Paid',
+      fields: [{ name: 'payoutReference', label: 'Payout reference', value: '', required: false, placeholder: 'UTR / Cash voucher / Note' }]
+    });
+    if (!res) return;
+    body.payoutReference = String(res.payoutReference || '').trim();
+  } else if (action === 'void') {
+    const ok = await showCustomConfirm({ title: 'Void Referral', message: 'Void this referral so no bonus can be paid?', confirmText: 'Void', type: 'warning' });
+    if (!ok) return;
+  }
+  try {
+    const res = await apiFetch('/api/referrals/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { showLightbox({ title: 'Referral Update Failed', message: data.error || 'Could not update referral.', type: 'error' }); return; }
+    showToast(data.message || 'Referral updated.');
+    await loadDatabase();
+    await loadAdminReferrals();
+  } catch (_) { showToast('Network error — referral not updated.'); }
 };
 
 function applyPaymentVerificationTab() {
@@ -14349,6 +14767,10 @@ function openEnquiryCreateModal() {
             <select id="enq-new-assignee" class="${inputCls}"><option value="">Unassigned</option>${staffOpts}</select>
           </div>
           <div><label for="enq-new-followup" class="font-semibold">Follow-up date</label><input type="datetime-local" id="enq-new-followup" class="${inputCls}" /></div>
+          <div><label for="enq-new-referral-code" class="font-semibold">Referral code</label><input id="enq-new-referral-code" maxlength="50" class="${inputCls} font-mono" placeholder="e.g. REF-101" /></div>
+          <div><label for="enq-new-referrer-name" class="font-semibold">Referrer name</label><input id="enq-new-referrer-name" maxlength="150" class="${inputCls}" /></div>
+          <div><label for="enq-new-referrer-phone" class="font-semibold">Referrer phone</label><input id="enq-new-referrer-phone" maxlength="50" class="${inputCls} font-mono" /></div>
+          <div><label for="enq-new-salesperson" class="font-semibold">Salesperson</label><select id="enq-new-salesperson" class="${inputCls}">${salespersonOptionsHtml('')}</select></div>
           <div class="sm:col-span-2"><label for="enq-new-notes" class="font-semibold">Notes</label><textarea id="enq-new-notes" rows="2" class="${inputCls}"></textarea></div>
         </fieldset>
         <div id="enq-new-duplicate" class="hidden rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800"></div>
@@ -14378,7 +14800,11 @@ async function submitNewEnquiry(ev) {
     nextFollowUpAt: followUp ? new Date(followUp).toISOString() : null,
     notes: val('enq-new-notes'),
     confirmDuplicate: form?.dataset.confirmDuplicate === '1',
-    branchId: appState.activeBranchId === 'all' ? oxyfitBranchOrDefault(appState.currentUser?.branchId) : appState.activeBranchId
+    branchId: appState.activeBranchId === 'all' ? oxyfitBranchOrDefault(appState.currentUser?.branchId) : appState.activeBranchId,
+    referralCode: val('enq-new-referral-code'),
+    referredByName: val('enq-new-referrer-name'),
+    referredByPhone: val('enq-new-referrer-phone'),
+    salespersonId: val('enq-new-salesperson')
   };
   if (!body.phone && !body.email) {
     showToast('Enter a phone number or email address.', 'error');

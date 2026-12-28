@@ -136,24 +136,217 @@ function handleFinanceRoutes($path, $method) {
         $name = trim((string)($invRow['studentName'] ?? '')) ?: trim((string)($studentRow['name'] ?? 'Athlete'));
         $invId = trim((string)($invRow['invoiceId'] ?? '')) ?: (string)$invRow['id'];
         $amount = (float)($invRow['finalPaid'] ?? $invRow['amount'] ?? 0);
+        $origAmount = (float)($invRow['origAmount'] ?? $invRow['amount'] ?? $amount);
+        $discount = max(0.0, (float)($invRow['discount'] ?? 0));
         $method = trim((string)($invRow['paymentMethod'] ?? '')) ?: 'Online';
         $payDate = trim((string)($invRow['date'] ?? ''));
+        $category = trim((string)($invRow['category'] ?? '')) ?: 'Membership Fee';
+        $status = strtoupper(trim((string)($invRow['status'] ?? 'Paid'))) ?: 'PAID';
+        $branchId = $invRow['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
+        $taxRate = (float)($invRow['taxRate'] ?? 0);
+        $taxAmt = (float)($invRow['taxAmount'] ?? 0);
+        $hasTax = $taxRate > 0 && $taxAmt > 0;
+        $taxLabel = trim((string)($invRow['taxLabel'] ?? '')) ?: 'GST';
+        $taxId = trim((string)($invRow['taxId'] ?? ''));
+        $taxable = $hasTax ? (float)($invRow['taxableAmount'] ?? ($amount - $taxAmt)) : $amount;
+        $isGst = strcasecmp($taxLabel, 'GST') === 0;
 
-        $contentHtml = "<p>Payment received for Invoice <strong>#" . htmlspecialchars($invId, ENT_QUOTES, 'UTF-8') . "</strong>.</p>"
-            . "<p><strong>Student:</strong> " . htmlspecialchars($name, ENT_QUOTES, 'UTF-8')
-            . "<br/><strong>Amount Paid:</strong> ₹" . number_format($amount, 2)
-            . "<br/><strong>Method:</strong> " . htmlspecialchars($method, ENT_QUOTES, 'UTF-8')
-            . ($payDate !== '' ? "<br/><strong>Date:</strong> " . htmlspecialchars($payDate, ENT_QUOTES, 'UTF-8') : '')
-            . "</p>";
+        $orgStmt = $db->prepare("SELECT * FROM institutions WHERE id = ? LIMIT 1");
+        $orgStmt->execute([$instId]);
+        $org = $orgStmt->fetch() ?: [];
+        $brStmt = $db->prepare("SELECT * FROM branches WHERE (id = ? OR code = ?) AND institutionId = ? LIMIT 1");
+        $brStmt->execute([$branchId, $branchId, $instId]);
+        $branch = $brStmt->fetch() ?: [];
+        $orgName = trim((string)($org['receiptHeader'] ?? '')) ?: (trim((string)($org['name'] ?? '')) ?: 'OxyFit');
+        $legalName = trim((string)($org['legalName'] ?? ''));
+        $orgAddress = trim(implode(', ', array_filter([$org['address'] ?? '', $org['city'] ?? '', $org['state'] ?? ''])));
+        $orgContact = trim(implode(' • ', array_filter([$org['phone'] ?? '', $org['email'] ?? ''])));
+        $e = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+        $inr = static fn($v) => '₹' . number_format((float)$v, 2);
+
+        $rowsHtml = '<tr><td style="padding:8px 0;border-bottom:1px solid #e2e8f0;">' . $e($category) . '</td>'
+            . '<td style="padding:8px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;">' . $e($inr($origAmount)) . '</td></tr>';
+        if ($discount > 0) {
+            $rowsHtml .= '<tr><td style="padding:8px 0;border-bottom:1px solid #e2e8f0;color:#475569;">Discount</td>'
+                . '<td style="padding:8px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;color:#475569;">- ' . $e($inr($discount)) . '</td></tr>';
+        }
+        if ($hasTax) {
+            $rowsHtml .= '<tr><td style="padding:8px 0 4px;color:#475569;">Taxable value</td>'
+                . '<td style="padding:8px 0 4px;text-align:right;font-family:monospace;">' . $e($inr($taxable)) . '</td></tr>';
+            if ($isGst) {
+                $half = round($taxAmt / 2, 2);
+                $rowsHtml .= '<tr><td style="padding:2px 0;color:#475569;">CGST @ ' . $e($taxRate / 2) . '%</td><td style="padding:2px 0;text-align:right;font-family:monospace;">' . $e($inr($half)) . '</td></tr>'
+                    . '<tr><td style="padding:2px 0;color:#475569;">SGST @ ' . $e($taxRate / 2) . '%</td><td style="padding:2px 0;text-align:right;font-family:monospace;">' . $e($inr($taxAmt - $half)) . '</td></tr>';
+            } else {
+                $rowsHtml .= '<tr><td style="padding:2px 0;color:#475569;">' . $e($taxLabel) . ' @ ' . $e($taxRate) . '%</td><td style="padding:2px 0;text-align:right;font-family:monospace;">' . $e($inr($taxAmt)) . '</td></tr>';
+            }
+        }
+
+        $contentHtml = '<div style="font-family:Arial,Helvetica,sans-serif;color:#0f172b;max-width:680px;margin:0 auto;background:#ffffff;">'
+            . '<div style="border-bottom:3px solid #DA092D;padding-bottom:14px;margin-bottom:18px;">'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+            . '<td style="vertical-align:top;">'
+            . '<div style="font-size:20px;font-weight:800;color:#0f172b;">' . $e($orgName) . '</div>'
+            . ($legalName !== '' && $legalName !== $orgName ? '<div style="font-size:12px;color:#475569;margin-top:2px;">' . $e($legalName) . '</div>' : '')
+            . ($orgAddress !== '' ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . $e($orgAddress) . '</div>' : '')
+            . ($orgContact !== '' ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . $e($orgContact) . '</div>' : '')
+            . ($hasTax && $taxId !== '' ? '<div style="font-size:11px;color:#334155;margin-top:4px;font-weight:700;">' . $e($isGst ? 'GSTIN' : $taxLabel . ' No.') . ': ' . $e($taxId) . '</div>' : '')
+            . '</td><td style="text-align:right;vertical-align:top;">'
+            . '<div style="font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:#64748b;font-weight:700;">' . ($hasTax ? 'Tax Invoice' : 'Payment Receipt') . '</div>'
+            . '<div style="font-family:monospace;font-size:16px;font-weight:800;color:#0f172b;margin-top:2px;">' . $e($invId) . '</div>'
+            . ($payDate !== '' ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . $e($payDate) . '</div>' : '')
+            . '<div style="display:inline-block;margin-top:6px;padding:3px 8px;border:1px solid #059669;border-radius:6px;font-size:10px;font-weight:800;color:#047857;">' . $e($status) . '</div>'
+            . '</td></tr></table></div>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:16px;"><tr>'
+            . '<td style="vertical-align:top;width:55%;"><div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;font-weight:700;">Received from</div>'
+            . '<div style="font-size:15px;font-weight:800;color:#0f172b;margin-top:2px;">' . $e($name) . '</div>'
+            . '<div style="font-family:monospace;font-size:11px;color:#64748b;">' . $e($invRow['studentId'] ?? '') . '</div></td>'
+            . '<td style="vertical-align:top;text-align:right;width:45%;"><div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;font-weight:700;">Payment details</div>'
+            . '<div style="font-size:12px;font-weight:700;color:#0f172b;margin-top:2px;">' . $e($method) . '</div>'
+            . (!empty($invRow['transactionRef']) ? '<div style="font-family:monospace;font-size:11px;color:#64748b;">Ref ' . $e($invRow['transactionRef']) . '</div>' : '')
+            . (!empty($branch['name']) ? '<div style="font-size:11px;color:#64748b;">Branch ' . $e($branch['name']) . '</div>' : '')
+            . '</td></tr></table>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;">'
+            . '<thead><tr><th style="text-align:left;padding:6px 0;border-bottom:2px solid #0f172b;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Description</th>'
+            . '<th style="text-align:right;padding:6px 0;border-bottom:2px solid #0f172b;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Amount</th></tr></thead>'
+            . '<tbody>' . $rowsHtml . '</tbody>'
+            . '<tfoot><tr><td style="padding:12px 0 4px;font-size:14px;font-weight:800;">Total received</td>'
+            . '<td style="padding:12px 0 4px;text-align:right;font-size:14px;font-weight:800;font-family:monospace;">' . $e($inr($amount)) . '</td></tr></tfoot></table>'
+            . ($hasTax ? '<div style="font-size:11px;color:#64748b;margin-top:4px;">Amount inclusive of ' . $e($taxLabel) . '.</div>' : '')
+            . '<div style="border-top:1px solid #e2e8f0;margin-top:20px;padding-top:12px;font-size:11px;color:#64748b;">'
+            . (!empty($org['receiptFooter']) ? '<div style="margin-bottom:4px;">' . $e($org['receiptFooter']) . '</div>' : '')
+            . '<div>This is a computer-generated ' . ($hasTax ? 'tax invoice' : 'receipt') . ' and does not require a signature.</div>'
+            . '<div style="margin-top:8px;font-weight:700;color:#334155;">' . $e($orgName) . ' — Authorised</div>'
+            . '</div></div>';
 
         $res = dispatchAutomatedEmail([
             'institutionId' => $instId,
-            'branchId' => $invRow['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId)),
+            'branchId' => $branchId,
             'category' => 'receipt',
             'targetEmail' => $email,
             'targetName' => $name,
-            'subject' => "Official Payment Receipt #" . htmlspecialchars($invId, ENT_QUOTES, 'UTF-8') . " - OxyFit",
-            'subtitle' => 'Tuition Fee Payment Confirmation',
+            'subject' => ($hasTax ? 'Official Tax Invoice #' : 'Official Payment Receipt #') . $invId . ' - ' . $orgName,
+            'subtitle' => $category . ' payment confirmation',
+            'contentHtml' => $contentHtml,
+            'triggeredBy' => $user['username']
+        ]);
+        jsonResponse($res, !empty($res['success']) ? 200 : 400);
+    }
+
+    // 2b. Email Payslip Endpoint
+    if ($path === '/email-payslip' && $method === 'POST') {
+        $user = requirePermission('financials', 'view');
+        $body = getJsonBody();
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $salInput = is_array($body['payslip'] ?? null) ? $body['payslip'] : [];
+        $salKey = trim((string)($body['invoiceId'] ?? ($body['id'] ?? ($salInput['invoiceId'] ?? ($salInput['id'] ?? '')))));
+        if ($salKey === '') jsonError('Payslip ID is required.', 400);
+
+        $salStmt = $db->prepare("SELECT * FROM staff_salaries WHERE institutionId = ? AND (invoiceId = ? OR id = ?) LIMIT 1");
+        $salStmt->execute([$instId, $salKey, $salKey]);
+        $sal = $salStmt->fetch();
+        if (!$sal) jsonError('Payslip not found.', 404);
+        $branchId = $sal['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
+        assertBranchAccess($user, $branchId, $instId);
+
+        $staffRow = null;
+        $staffKey = trim((string)($sal['staffId'] ?? ''));
+        if ($staffKey !== '') {
+            $uStmt = $db->prepare("SELECT id, staffId, name, email, role, designation, department, branchId, joiningDate FROM users WHERE institutionId = ? AND (staffId = ? OR id = ? OR username = ?) LIMIT 1");
+            $uStmt->execute([$instId, $staffKey, $staffKey, $staffKey]);
+            $staffRow = $uStmt->fetch() ?: null;
+        }
+        $email = trim((string)($staffRow['email'] ?? ''));
+        if ($email === '') jsonError('No email address is on file for this staff member.', 400);
+        $name = trim((string)($sal['staffName'] ?? '')) ?: trim((string)($staffRow['name'] ?? 'Staff Member'));
+        $payslipNo = trim((string)($sal['invoiceId'] ?? '')) ?: (string)$sal['id'];
+        $month = trim((string)($sal['month'] ?? ''));
+        $base = round((float)($sal['baseSalary'] ?? 0), 2);
+        $bonus = round((float)($sal['bonus'] ?? 0), 2);
+        $deductions = round((float)($sal['deductions'] ?? 0), 2);
+        $gross = round($base + $bonus, 2);
+        $net = round((float)($sal['paidAmount'] ?? max(0, $gross - $deductions)), 2);
+        $method = trim((string)($sal['paymentMethod'] ?? '')) ?: 'Bank Direct Transfer';
+        $payDate = trim((string)($sal['paymentDate'] ?? ''));
+        $roleLabel = trim((string)($staffRow['designation'] ?? '')) ?: ucwords(str_replace('_', ' ', (string)($sal['role'] ?? 'Staff')));
+        $empCode = trim((string)($sal['staffId'] ?? '')) ?: trim((string)($staffRow['staffId'] ?? ''));
+
+        $orgStmt = $db->prepare("SELECT * FROM institutions WHERE id = ? LIMIT 1");
+        $orgStmt->execute([$instId]);
+        $org = $orgStmt->fetch() ?: [];
+        $brStmt = $db->prepare("SELECT * FROM branches WHERE (id = ? OR code = ?) AND institutionId = ? LIMIT 1");
+        $brStmt->execute([$branchId, $branchId, $instId]);
+        $branch = $brStmt->fetch() ?: [];
+        $orgName = trim((string)($org['receiptHeader'] ?? '')) ?: (trim((string)($org['name'] ?? '')) ?: 'OxyFit');
+        $orgAddress = trim(implode(', ', array_filter([$org['address'] ?? '', $org['city'] ?? '', $org['state'] ?? ''])));
+        $orgContact = trim(implode(' • ', array_filter([$org['phone'] ?? '', $org['email'] ?? ''])));
+        $e = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+        $inr = static fn($v) => '₹' . number_format((float)$v, 2);
+        $branchName = trim((string)($branch['name'] ?? '')) ?: $branchId;
+        $rowHtml = static function ($label, $value, $e, $inr, $muted = false) {
+            return '<tr><td style="padding:7px 0;border-bottom:1px solid #e2e8f0;color:' . ($muted ? '#64748b' : '#0f172b') . ';">' . $e($label) . '</td>'
+                . '<td style="padding:7px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;color:' . ($muted ? '#64748b' : '#0f172b') . ';">' . $e($inr($value)) . '</td></tr>';
+        };
+        $earnRows = $rowHtml('Basic Salary', $base, $e, $inr);
+        if ($bonus > 0) $earnRows .= $rowHtml('Bonus / Incentive', $bonus, $e, $inr);
+        $dedRows = $deductions > 0 ? $rowHtml('Deductions', $deductions, $e, $inr, true) : '<tr><td style="padding:7px 0;color:#64748b;">Deductions</td><td style="padding:7px 0;text-align:right;font-family:monospace;color:#64748b;">' . $e($inr(0)) . '</td></tr>';
+        $metaRow = static function ($label, $value, $e) {
+            return '<tr><td style="padding:3px 0;color:#94a3b8;font-size:10px;text-transform:uppercase;letter-spacing:1px;font-weight:700;width:38%;">' . $e($label) . '</td><td style="padding:3px 0;color:#0f172b;font-size:12px;font-weight:600;">' . $e($value) . '</td></tr>';
+        };
+
+        $contentHtml = '<div style="font-family:Arial,Helvetica,sans-serif;color:#0f172b;max-width:680px;margin:0 auto;background:#ffffff;">'
+            . '<div style="border-bottom:3px solid #DA092D;padding-bottom:14px;margin-bottom:18px;">'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+            . '<td style="vertical-align:top;">'
+            . '<div style="font-size:20px;font-weight:800;color:#0f172b;">' . $e($orgName) . '</div>'
+            . ($orgAddress !== '' ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . $e($orgAddress) . '</div>' : '')
+            . ($orgContact !== '' ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . $e($orgContact) . '</div>' : '')
+            . '</td><td style="text-align:right;vertical-align:top;">'
+            . '<div style="font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:#64748b;font-weight:700;">Employee Payslip</div>'
+            . '<div style="font-family:monospace;font-size:16px;font-weight:800;color:#0f172b;margin-top:2px;">' . $e($payslipNo) . '</div>'
+            . ($month !== '' ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">Payroll period: ' . $e($month) . '</div>' : '')
+            . '<div style="display:inline-block;margin-top:6px;padding:3px 8px;border:1px solid #059669;border-radius:6px;font-size:10px;font-weight:800;color:#047857;">PAID</div>'
+            . '</td></tr></table></div>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:18px;"><tr>'
+            . '<td style="vertical-align:top;width:50%;padding-right:12px;"><div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;font-weight:700;margin-bottom:4px;">Employee details</div>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+            . $metaRow('Name', $name, $e)
+            . $metaRow('Employee ID', $empCode !== '' ? $empCode : '—', $e)
+            . $metaRow('Designation', $roleLabel, $e)
+            . $metaRow('Branch', $branchName, $e)
+            . '</table></td>'
+            . '<td style="vertical-align:top;width:50%;padding-left:12px;"><div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;font-weight:700;margin-bottom:4px;">Payment details</div>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+            . $metaRow('Payment Method', $method, $e)
+            . $metaRow('Payment Date', $payDate !== '' ? $payDate : '—', $e)
+            . $metaRow('Payroll Month', $month !== '' ? $month : '—', $e)
+            . $metaRow('Status', 'PAID', $e)
+            . '</table></td></tr></table>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;margin-bottom:14px;">'
+            . '<thead><tr><th style="text-align:left;padding:6px 0;border-bottom:2px solid #0f172b;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Earnings</th>'
+            . '<th style="text-align:right;padding:6px 0;border-bottom:2px solid #0f172b;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Amount</th></tr></thead>'
+            . '<tbody>' . $earnRows . '</tbody>'
+            . '<tfoot><tr><td style="padding:8px 0 3px;font-weight:700;color:#334155;">Gross Pay</td><td style="padding:8px 0 3px;text-align:right;font-family:monospace;font-weight:700;">' . $e($inr($gross)) . '</td></tr></tfoot></table>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;">'
+            . '<thead><tr><th style="text-align:left;padding:6px 0;border-bottom:2px solid #0f172b;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Deductions</th>'
+            . '<th style="text-align:right;padding:6px 0;border-bottom:2px solid #0f172b;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Amount</th></tr></thead>'
+            . '<tbody>' . $dedRows . '</tbody>'
+            . '<tfoot><tr><td style="padding:12px 0 4px;font-size:14px;font-weight:800;">Net Pay</td>'
+            . '<td style="padding:12px 0 4px;text-align:right;font-size:14px;font-weight:800;font-family:monospace;">' . $e($inr($net)) . '</td></tr></tfoot></table>'
+            . '<div style="border-top:1px solid #e2e8f0;margin-top:20px;padding-top:12px;font-size:11px;color:#64748b;">'
+            . (!empty($org['receiptFooter']) ? '<div style="margin-bottom:4px;">' . $e($org['receiptFooter']) . '</div>' : '')
+            . '<div>This is a computer-generated payslip and does not require a signature.</div>'
+            . '<div style="margin-top:8px;font-weight:700;color:#334155;">' . $e($orgName) . ' — Authorised Payroll</div>'
+            . '</div></div>';
+
+        $res = dispatchAutomatedEmail([
+            'institutionId' => $instId,
+            'branchId' => $branchId,
+            'category' => 'payslip',
+            'targetEmail' => $email,
+            'targetName' => $name,
+            'subject' => 'Payslip ' . $payslipNo . ($month !== '' ? ' — ' . $month : '') . ' — ' . $orgName,
+            'subtitle' => 'Salary payslip for ' . ($month !== '' ? $month : 'this period'),
             'contentHtml' => $contentHtml,
             'triggeredBy' => $user['username']
         ]);

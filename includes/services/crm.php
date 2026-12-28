@@ -8,6 +8,7 @@ require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/identifiers.php';
 require_once __DIR__ . '/../business_categories.php';
+require_once __DIR__ . '/referrals.php';
 
 function generateEnquiryId(PDO $db, $institutionId, $branchId) {
     try {
@@ -91,7 +92,8 @@ function createEnquiry(PDO $db, array $data, array $actor = []) {
         $assignedName = (string)$assignee['name'];
     }
 
-    $stmt = $db->prepare("INSERT INTO enquiries (id, enquiryId, institutionId, branchId, name, phone, email, source, interest, status, priority, assignedTo, assignedName, ownerUserId, nextFollowUpAt, notes, tagsJson, customJson, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $ref = oxyfitNormalizeReferralFields($db, $data, [], $instId);
+    $stmt = $db->prepare("INSERT INTO enquiries (id, enquiryId, institutionId, branchId, name, phone, email, source, interest, status, priority, assignedTo, assignedName, ownerUserId, nextFollowUpAt, notes, tagsJson, customJson, createdBy, createdAt, updatedAt, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     $stmt->execute([
         $id,
         $enquiryId,
@@ -113,7 +115,13 @@ function createEnquiry(PDO $db, array $data, array $actor = []) {
         !empty($data['custom']) ? json_encode($data['custom']) : null,
         $actor['username'] ?? ($actor['name'] ?? 'system'),
         $now,
-        $now
+        $now,
+        $ref['referralCode'] !== '' ? $ref['referralCode'] : null,
+        $ref['referredByName'] !== '' ? $ref['referredByName'] : null,
+        $ref['referredByPhone'] !== '' ? $ref['referredByPhone'] : null,
+        $ref['referredByCode'] !== '' ? $ref['referredByCode'] : null,
+        $ref['salespersonId'] !== '' ? $ref['salespersonId'] : null,
+        $ref['salespersonName'] !== '' ? $ref['salespersonName'] : null
     ]);
 
     addEnquiryActivity($db, [
@@ -267,6 +275,16 @@ function updateEnquiry(PDO $db, $idOrCode, array $patch, array $actor = []) {
             $params[] = ($val === '' ? null : $val);
         }
     }
+    $refPatchKeys = ['referralCode', 'referredByCode', 'referredByName', 'referrerName', 'referredByPhone', 'referrerPhone', 'salespersonId', 'salespersonName'];
+    $hasRefPatch = false;
+    foreach ($refPatchKeys as $rk) { if (array_key_exists($rk, $patch)) { $hasRefPatch = true; break; } }
+    if ($hasRefPatch) {
+        $ref = oxyfitNormalizeReferralFields($db, $patch, $existing, (string)($existing['institutionId'] ?? ($actor['institutionId'] ?? 'inst_default')));
+        foreach (['referralCode', 'referredByName', 'referredByPhone', 'referredByCode', 'salespersonId', 'salespersonName'] as $rk) {
+            $fields[] = "{$rk} = ?";
+            $params[] = $ref[$rk] !== '' ? $ref[$rk] : null;
+        }
+    }
     if (isset($patch['tags'])) {
         $fields[] = 'tagsJson = ?';
         $params[] = json_encode($patch['tags']);
@@ -359,8 +377,9 @@ function convertEnquiryToAdmission(PDO $db, $enquiryId, array $actor = [], array
     $middleName = count($nameParts) === 3 ? $nameParts[1] : '';
 
     $id = 'padm_' . bin2hex(random_bytes(6));
+    $ref = oxyfitNormalizeReferralFields($db, $extra, $enq, (string)($enq['institutionId'] ?? ($actor['institutionId'] ?? 'inst_default')));
     // pending_admissions schema varies across installs — insert core columns only (no notes).
-    $stmt = $db->prepare("INSERT INTO pending_admissions (id, institutionId, applicationId, name, firstName, middleName, lastName, email, phone, branchId, membershipPlan, status, submittedAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)");
+    $stmt = $db->prepare("INSERT INTO pending_admissions (id, institutionId, applicationId, name, firstName, middleName, lastName, email, phone, branchId, membershipPlan, status, submittedAt, createdAt, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)");
     $stmt->execute([
         $id,
         $enq['institutionId'],
@@ -374,7 +393,13 @@ function convertEnquiryToAdmission(PDO $db, $enquiryId, array $actor = [], array
         $enq['branchId'],
         $extra['membershipPlan'] ?? 'Monthly',
         $now,
-        $now
+        $now,
+        $ref['referralCode'] !== '' ? $ref['referralCode'] : null,
+        $ref['referredByName'] !== '' ? $ref['referredByName'] : null,
+        $ref['referredByPhone'] !== '' ? $ref['referredByPhone'] : null,
+        $ref['referredByCode'] !== '' ? $ref['referredByCode'] : null,
+        $ref['salespersonId'] !== '' ? $ref['salespersonId'] : null,
+        $ref['salespersonName'] !== '' ? $ref['salespersonName'] : null
     ]);
 
     $updated = updateEnquiry($db, $enq['id'], [

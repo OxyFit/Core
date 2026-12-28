@@ -2,6 +2,7 @@
 // Core Authenticated Routes: Auth, Context Switching, /db Sync, Institutions, Branches, Staff, RBAC
 
 require_once __DIR__ . '/../../includes/services/smtp.php';
+require_once __DIR__ . '/../../includes/services/referrals.php';
 
 function oxyfitDeviceDto(array $row): array {
     return [
@@ -632,6 +633,19 @@ function handleCoreRoutes($path, $method) {
             $staffSalaries = [];
             $financialLedger = [];
             $vendors = [];
+            $referrals = [];
+            $referralBonusSettings = oxyfitLoadReferralBonusSettings($db, (string)($user['institutionId'] ?? 'inst_default'));
+            if (!$isMemberPortal && ($isTenantFull || hasPermission($user, 'financials', 'view') || hasPermission($user, 'enquiries', 'view'))) {
+                $rParams = [];
+                $rWhere = buildScopeWhere($user, '', $rParams, $requestedBranch);
+                try {
+                    $rStmt = $db->prepare("SELECT * FROM referrals WHERE {$rWhere} ORDER BY createdAt DESC LIMIT 1000");
+                    $rStmt->execute($rParams);
+                    $referrals = $rStmt->fetchAll();
+                } catch (Throwable $e) {
+                    $referrals = [];
+                }
+            }
 
             if (hasPermission($user, 'financials', 'view')) {
                 $fParams = [];
@@ -1111,6 +1125,8 @@ function handleCoreRoutes($path, $method) {
                 'vendors' => $vendors,
                 'staffSalaries' => $staffSalaries,
                 'financialLedger' => $financialLedger,
+                'referrals' => $referrals,
+                'referralBonusSettings' => $referralBonusSettings,
                 'pendingAdmissions' => $pendingAdmissions,
                 'pendingBeltExams' => $beltExams,
                 'beltExams' => $beltExams,
@@ -2762,17 +2778,33 @@ function handleCoreRoutes($path, $method) {
 
     if (($path === '/staff/invoice' || $path === '/staff-salary') && $method === 'POST') {
         $user = requirePermission('financials', 'create');
-        if (isRootUser($user) || isTenantAdmin($user['role'])) {
-            jsonError('403 Forbidden. Payslips feature is disabled for Administrator accounts.', 403);
-        }
         $body = getJsonBody();
-        $staffId = trim($body['staffId'] ?? '');
-        $stmt = $db->prepare("SELECT * FROM users WHERE staffId = ? OR id = ?");
-        $stmt->execute([$staffId, $staffId]);
+        $staffId = trim((string)($body['staffId'] ?? ''));
+        if ($staffId === '') jsonError('Staff member is required.', 400);
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $stmt = $db->prepare("SELECT * FROM users WHERE (staffId = ? OR id = ?) AND institutionId = ? LIMIT 1");
+        $stmt->execute([$staffId, $staffId, $instId]);
         $staffRow = $stmt->fetch();
+        if (!$staffRow) jsonError('Staff member not found in this organisation.', 404);
         $brId = $staffRow['branchId'] ?? ($body['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId)));
-        $instId = $staffRow['institutionId'] ?? ($user['institutionId'] ?? 'inst_default');
         assertBranchAccess($user, $brId, $instId);
+
+        $month = trim((string)($body['month'] ?? '')) ?: date('F Y');
+        if (mb_strlen($month) > 60) jsonError('Payroll month is too long.', 422);
+        $baseSalary = $body['amount'] ?? $body['baseSalary'] ?? $body['salary'] ?? ($staffRow['monthlySalary'] ?? 0);
+        if (!is_numeric($baseSalary) || (float)$baseSalary < 0) jsonError('Base salary must be a valid non-negative number.', 422);
+        $bonus = $body['bonus'] ?? 0;
+        if (!is_numeric($bonus) || (float)$bonus < 0) jsonError('Bonus must be a valid non-negative number.', 422);
+        $deductions = $body['deductions'] ?? 0;
+        if (!is_numeric($deductions) || (float)$deductions < 0) jsonError('Deductions must be a valid non-negative number.', 422);
+        $paymentDate = trim((string)($body['paymentDate'] ?? ''));
+        if ($paymentDate === '') $paymentDate = date('Y-m-d');
+        if (function_exists('oxyfitIsValidYmdDate') && !oxyfitIsValidYmdDate($paymentDate)) {
+            jsonError('Payment date must be a valid date (YYYY-MM-DD).', 422);
+        }
+        $paymentMethod = trim((string)($body['paymentMethod'] ?? '')) ?: 'Bank Direct Transfer';
+        $paidAmount = (float)$baseSalary + (float)$bonus - (float)$deductions;
+        if ($paidAmount < 0) $paidAmount = 0;
 
         try {
             $res = recordSalaryTransaction([
@@ -2781,13 +2813,23 @@ function handleCoreRoutes($path, $method) {
                 'staffId' => $staffRow['staffId'] ?? $staffId,
                 'staffName' => $staffRow['name'] ?? ($body['staffName'] ?? 'Staff Member'),
                 'role' => $staffRow['role'] ?? 'Staff',
-                'month' => $body['month'] ?? date('F Y'),
-                'baseSalary' => (float)($body['amount'] ?? $body['salary'] ?? $staffRow['monthlySalary'] ?? 15000),
-                'bonus' => (float)($body['bonus'] ?? 0),
-                'deductions' => (float)($body['deductions'] ?? 0),
-                'paymentMethod' => $body['paymentMethod'] ?? 'Bank Direct Transfer'
+                'month' => $month,
+                'baseSalary' => (float)$baseSalary,
+                'bonus' => (float)$bonus,
+                'deductions' => (float)$deductions,
+                'paidAmount' => $paidAmount,
+                'paymentDate' => $paymentDate,
+                'paymentMethod' => $paymentMethod
             ], $user);
-            jsonResponse(['success' => true, 'message' => "Salary invoice {$res['invoiceId']} generated successfully.", 'invoiceId' => $res['invoiceId']]);
+            $salStmt = $db->prepare("SELECT * FROM staff_salaries WHERE institutionId = ? AND invoiceId = ? LIMIT 1");
+            $salStmt->execute([$instId, $res['invoiceId']]);
+            $salary = $salStmt->fetch() ?: null;
+            jsonResponse([
+                'success' => true,
+                'message' => "Payslip {$res['invoiceId']} generated successfully.",
+                'invoiceId' => $res['invoiceId'],
+                'payslip' => $salary,
+            ]);
         } catch (Exception $e) {
             jsonError($e->getMessage(), 400);
         }
@@ -3099,6 +3141,101 @@ function handleCoreRoutes($path, $method) {
             jsonResponse(['success' => true, 'tax' => oxyfitLoadTaxSettings($db, $instId), 'message' => 'Tax settings saved.']);
         }
         jsonError('Method not allowed.', 405);
+    }
+
+    // Referral bonus configuration per organisation (platform operator: all; Administrator: own organisation).
+    if ($path === '/admin/referral-settings') {
+        $user = requireAuth();
+        $isRootRef = isRootUser($user);
+        if (!$isRootRef && !isTenantAdmin($user)) jsonError('403 Forbidden.', 403);
+        $ownRefInst = (string)($user['institutionId'] ?? 'inst_default');
+        if ($method === 'GET') {
+            if ($isRootRef) {
+                $rows = $db->query("SELECT id, name FROM institutions ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } else {
+                $ownStmt = $db->prepare("SELECT id, name FROM institutions WHERE id = ? LIMIT 1");
+                $ownStmt->execute([$ownRefInst]);
+                $rows = $ownStmt->fetchAll(PDO::FETCH_ASSOC);
+            }
+            $out = array_map(function ($r) use ($db) {
+                return ['institutionId' => $r['id'], 'name' => $r['name']] + oxyfitLoadReferralBonusSettings($db, $r['id']);
+            }, $rows);
+            jsonResponse(['success' => true, 'institutions' => $out]);
+        }
+        if ($method === 'POST') {
+            $body = getJsonBody();
+            $instId = trim((string)($body['institutionId'] ?? ''));
+            if (!$isRootRef) {
+                if ($instId !== '' && $instId !== $ownRefInst) {
+                    jsonError('403 Forbidden. Cross-tenant referral settings are not allowed.', 403);
+                }
+                $instId = $ownRefInst;
+            }
+            $chk = $db->prepare("SELECT id FROM institutions WHERE id = ?");
+            $chk->execute([$instId]);
+            if ($instId === '' || !$chk->fetchColumn()) jsonError('Organisation not found.', 404);
+            $v = oxyfitValidateReferralBonusInput($body);
+            if (!$v['ok']) jsonError($v['error'], 422);
+            $saved = oxyfitSaveReferralBonusSettings($db, $instId, $v['data'], (string)($user['username'] ?? 'system'));
+            logAudit('settings', 'referral_settings_updated', 'institution', $instId,
+                'Referral bonus settings updated (' . $saved['bonusType'] . ' ' . $saved['bonusValue'] . ', ' . ($saved['enabled'] ? 'enabled' : 'disabled') . ').', [], $user, $instId);
+            jsonResponse(['success' => true, 'settings' => $saved, 'message' => 'Referral bonus settings saved.']);
+        }
+        jsonError('Method not allowed.', 405);
+    }
+
+    // Referral attribution listing and lifecycle management.
+    if ($path === '/referrals' && $method === 'GET') {
+        $user = requireAuth();
+        if (isMemberPortalRole($user['role'] ?? '')) jsonError('403 Forbidden.', 403);
+        if (!isRootUser($user) && !isTenantAdmin($user) && !hasPermission($user, 'financials', 'view') && !hasPermission($user, 'enquiries', 'view')) {
+            jsonError('403 Forbidden.', 403);
+        }
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $filters = ['institutionId' => $instId];
+        $status = trim((string)($_GET['status'] ?? ''));
+        if ($status !== '') $filters['status'] = $status;
+        $branch = trim((string)($_GET['branch'] ?? 'all'));
+        if (!isRootUser($user) && !isTenantAdmin($user)) {
+            $scoped = getScopedBranchIds($user, $db);
+            if (is_array($scoped)) {
+                $filters['branchIds'] = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
+            } elseif ($branch !== '' && $branch !== 'all') {
+                $filters['branchId'] = $branch;
+            }
+        } elseif ($branch !== '' && $branch !== 'all') {
+            $filters['branchId'] = $branch;
+        }
+        jsonResponse([
+            'success' => true,
+            'referrals' => oxyfitListReferrals($db, $filters),
+            'settings' => oxyfitLoadReferralBonusSettings($db, $instId),
+        ]);
+    }
+
+    if ($path === '/referrals/action' && $method === 'POST') {
+        $user = requireAuth();
+        if (isMemberPortalRole($user['role'] ?? '')) jsonError('403 Forbidden.', 403);
+        if (!isRootUser($user) && !isTenantAdmin($user) && !hasPermission($user, 'financials', 'edit') && !hasPermission($user, 'financials', 'create')) {
+            jsonError('403 Forbidden.', 403);
+        }
+        $body = getJsonBody();
+        $refId = trim((string)($body['id'] ?? ''));
+        $action = trim((string)($body['action'] ?? ''));
+        if ($refId === '' || $action === '') jsonError('Referral id and action are required.', 400);
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $pre = getReferralById($db, $refId, isRootUser($user) ? null : $instId);
+        if (!$pre) jsonError('Referral not found.', 404);
+        assertBranchAccess($user, $pre['branchId'] ?? null, $pre['institutionId'] ?? $instId);
+        try {
+            $updated = oxyfitApplyReferralAction($db, $pre['id'], $action, $body, $user);
+            $label = ['qualify' => 'qualified', 'pay' => 'marked paid', 'void' => 'voided', 'update' => 'updated'][strtolower($action)] ?? strtolower($action);
+            logAudit('financials', 'referral_' . strtolower($action), 'referral', $updated['id'] ?? $pre['id'],
+                "Referral for " . ($pre['referredStudentName'] ?? $pre['referrerName'] ?? $pre['id']) . " {$label}.", [], $user, $pre['institutionId'] ?? $instId, $pre['branchId'] ?? null);
+            jsonResponse(['success' => true, 'referral' => $updated, 'message' => 'Referral ' . $label . '.']);
+        } catch (Throwable $e) {
+            jsonError($e->getMessage(), 400);
+        }
     }
 
     if ($path === '/tenant/fees') {

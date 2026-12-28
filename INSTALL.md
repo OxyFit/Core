@@ -1,4 +1,4 @@
-# OxyFit — First-Time Installation Guide
+# OxyFit — First-Time Deployment Notes
 
 Works on **cPanel**, **Hostinger**, **Apache**, **LiteSpeed / OpenLiteSpeed**, and conventional **PHP + MySQL/MariaDB** hosting.
 
@@ -18,7 +18,7 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
 2. Ensure these directories are writable by PHP: `config/`, `uploads/`, `backups/`.
 3. Create a MySQL database and user in cPanel (recommended for production).
 4. Open `https://your-domain.com/setup` (or `/setup.php`).
-5. Complete the wizard:
+5. Complete the first-run configuration:
    - Requirements check  
    - Database connection (MySQL or SQLite)  
    - Platform operator + Administrator accounts  
@@ -29,14 +29,14 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
 On every request after install, schema migrations run **incrementally and non-destructively** (`CREATE TABLE IF NOT EXISTS` + safe column adds). Existing customer data is preserved.
 
 ## Configuration templates
-- `config/database.php.example` → copy to `config/database.php` (or let the wizard create it)
+- `config/database.php.example` → copy to `config/database.php`
 - `.env.example` → optional environment overrides (`DB_*`, `OXYFIT_ENV`, `OXYFIT_APP_KEY`, `OXYFIT_CRON_SECRET`, `OXYFIT_SITE_URL`, `OXYFIT_ALLOWED_HOSTS`, `OXYFIT_ALLOWED_ORIGINS`, `OXYFIT_TRUSTED_PROXIES`, public-site URLs, purpose email identities, mobile app URLs)
 
 Never commit real `config/database.php`, `config/app_key.php`, `config/.bootstrap_credentials.json`, or `config/installed.lock`. Domain separation defaults are centralised in `public/_domains.php` (packaged as `_domains.php` with the public/docs/legal archives and `config/_domains.php` with the core archive).
 
 ## Security notes
 - Set `OXYFIT_ENV=production` on live hosts and serve over HTTPS.
-- The setup wizard's privileged actions require a valid setup session CSRF token; post-install privileged setup actions require an installed platform-operator session.
+- Privileged maintenance actions require an authenticated platform-operator session.
 - Migrations are additive/non-destructive. This release adds nullable `users.oauthIssuer` and `users.oauthSubject` columns for OIDC account binding, `public_bug_reports`, platform modules (dynamic forms, helpdesk comments/attachments, Personal Training, monthly BMI analytics), `email_identities`, new support ticket tracking columns and new RBAC permissions; existing member, staff, payment, CRM, admission, attendance, exam, audit, tenant, branch and historical data is untouched. Take a database backup before upgrading; rollback instructions are in `DEPLOYMENT.md` §9.
 - First boot after upgrade applies migrations automatically; keep `config/`, `uploads/`, and `backups/` writable by PHP, and block direct web access to `config/`, `includes/`, `tests/`, and database files (root `.htaccess` does this for Apache/LiteSpeed).
 
@@ -52,7 +52,7 @@ php tests/test_hardening_regressions.php
 ## Cron (recommended)
 Every 5 minutes, run either:
 - CLI: `php /path/to/api/cron.php`
-- Or URL cron with the secret printed by the setup wizard
+- Or URL cron with the cron secret from the application configuration
 
 ## Upgrade
 1. Take a backup (Admin → Database Health, or `mysqldump` / copy the SQLite file).

@@ -55,17 +55,17 @@ tenant pattern `https://{tenant}.oxyfit.app`, demo `https://demo.oxyfit.app`, AP
 ## 4. Background Queue & Cron Setup
 Asynchronous email retries, WhatsApp dispatches, and scheduled housekeeping are handled by `api/cron.php`.
 
-Two supported ways to run the worker (the setup wizard prints both commands ready to copy):
+Two supported ways to run the worker (the application configuration shows both commands ready to copy):
 
 **Option A — PHP CLI (cPanel "Add Cron Job", Plesk, system crontab).** Put the schedule in the schedule
 fields and the command in the Command field — never paste the `*/5 * * * *` prefix into the command box:
 - Schedule: `*/5 * * * *`
 - Command: `/usr/bin/php /home/USER/public_html/api/cron.php` (use the PHP path your host provides, e.g.
-  `php`, `/usr/local/bin/php`, or `/opt/cpanel/ea-php82/root/usr/bin/php`; the setup wizard writes the path
-  from the PHP binary that ran the installer).
+  `php`, `/usr/local/bin/php`, or `/opt/cpanel/ea-php82/root/usr/bin/php`; the application configuration writes the path
+  from the PHP binary that ran the setup).
 
 **Option B — URL cron (shared hosting without CLI).** Point the cron job at:
-`https://yourdomain.com/api/cron.php?secret=<cron_secret>` (the wizard generates and shows this URL), or
+`https://yourdomain.com/api/cron.php?secret=<cron_secret>` (the application configuration generates and shows this URL), or
 send the header `X-Cron-Secret: <cron_secret>` to `https://yourdomain.com/api/cron.php`. The secret is stored
 in the `config` table (`cron_secret`) and can be overridden with the `OXYFIT_CRON_SECRET` environment variable.
 

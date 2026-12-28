@@ -1,10 +1,10 @@
 # OxyFit — Hosting, Domains & Deployment
 
-This guide covers cPanel/Hostinger, Apache/LiteSpeed and Nginx deployments, the four release archives, the 10-step installation wizard, multi-domain/tenant routing, the documentation portal, the standalone legal policy site, demo-data cron jobs, HTTPS/canonical URLs and known limitations.
+This guide covers cPanel/Hostinger, Apache/LiteSpeed and Nginx deployments, the four release archives, deployment configuration, multi-domain/tenant routing, the documentation portal, the standalone legal policy site, demo-data cron jobs, HTTPS/canonical URLs and known limitations.
 
 ## What you are installing
 
-This project folder is the complete OxyFit application. Create release archives from it (excluding local config secrets, `config/installed.lock`, runtime uploads/backups, `*.sqlite*` and test/temp files) so a deployment ships **without** a database and without an install lock, and the **10-step Installation Wizard runs on first access**.
+This project folder is the complete OxyFit application. Create release archives from it (excluding local config secrets, `config/installed.lock`, runtime uploads/backups, `*.sqlite*` and test/temp files) so a deployment ships **without** a database and without an install lock, ready for first-run configuration.
 
 ### Release archives (same version for every package)
 
@@ -20,12 +20,12 @@ All four archives share the exact `version.txt` number. Keep hidden `.htaccess` 
 ## Requirements
 
 - PHP 7.4+ compatible, PHP 8.1+ recommended, with `pdo_sqlite` and/or `pdo_mysql`, `curl`, `mbstring`, `openssl`, `json` (GD recommended for images).
-- `config/`, `uploads/` and `backups/` must be **writable** by the web server. The wizard's **Create & Fix Permissions** action is POST + CSRF protected (and requires a platform-operator session on an installed site); otherwise `chmod 755` as appropriate for your host.
+- `config/`, `uploads/` and `backups/` must be **writable** by the web server. A platform-operator session is required for privileged maintenance actions; otherwise `chmod 755` as appropriate for your host.
 - Apache + `mod_rewrite` (or LiteSpeed equivalent) is recommended so the bundled `.htaccess` rules provide clean URLs, `/docs` routing, security headers and private-file blocking. cPanel/Hostinger enable this by default.
 - HTTPS in production. Set `OXYFIT_ENV=production`, `OXYFIT_SITE_URL`/`APP_URL` and, behind a CDN/proxy, `OXYFIT_TRUSTED_PROXIES`. Do not set `OXYFIT_LOCAL_DEV_PASSWORD` in production.
 - A cron facility (cPanel cron, system crontab or an external URL cron) for scheduled jobs and optional hourly demo-data restoration.
 
-## Installation wizard (10 steps)
+## First-run configuration
 
 On a fresh deployment, opening `/` redirects to the clean `/setup` URL (never exposed as `.php`).
 
@@ -40,14 +40,14 @@ On a fresh deployment, opening `/` redirects to the clean `/setup` URL (never ex
 9. **Review & Apply** — confirm all values and install.
 10. **Installation Complete** — download the one-time credentials/DB backup (`.txt`/`.json`) and launch the portal.
 
-Progress and non-secret draft values are stored in the browser session so a refresh does not lose entries; **passwords are never stored in the browser**. Each step validates before advancing and the server re-validates on submit. The install button locks while submitting and restores on failure, and database changes are migrations that are safe to retry. After success the wizard writes `config/installed.lock` and `config/database.php`, verifies the created accounts, and closes; reopening requires an authenticated platform administrator (`/setup?force=1`).
+Setup values are validated on submit and database changes are safe to retry. After successful configuration, `config/installed.lock` and `config/database.php` are written and the created accounts are verified. Privileged maintenance requires an authenticated platform administrator.
 
 ## cPanel / Hostinger steps
 
 1. Upload the release archive (or application files) in File Manager and extract into `public_html/` or the site's document root. Keep the app at a single document root; avoid leaving a nested wrapper folder in the URL path.
 2. For a separate public website, docs or legal host, upload `oxyfit-public-<version>.zip`, `oxyfit-docs-<version>.zip` or `oxyfit-legal-<version>.zip` to that host's document root instead.
 3. Keep hidden files such as `.htaccess` (enable "show hidden files" in the file manager/FTP client).
-4. Open the domain in a browser. The wizard appears on first access.
+4. Open the domain in a browser and complete the first-run configuration.
 5. Choose **MySQL/MariaDB** (create a DB + user in cPanel first) or **SQLite** (single local file, simplest for testing). Run the connection test.
 6. Complete all 10 steps. Sign in at the end with the administrator account you created.
 7. Set up cron (below) and confirm HTTPS is active for every hostname you use.
@@ -58,7 +58,7 @@ OxyFit resolves the active organisation from the validated request hostname, nev
 
 | Host pattern | Purpose | Behaviour |
 | --- | --- | --- |
-| `www.oxyfit.org` | Public website | Home, Product overview, Features, Services, Pricing (with branch calculator), About, FAQ, Contact, Demo booking and public Bug Tracker; Product/Services mega navigation and no Company grouping |
+| `www.oxyfit.org` | Public website | Home, Product overview, Features, Services, Pricing (with branch calculator), About, FAQ, Contact, Demo booking and public Bug Tracker; Product/Services mega menus and a Company dropdown (About, FAQ, Contact, Bug Tracker) with Contact Us header CTA |
 | `oxyfit.org` | Bare public domain | `301` redirect to `https://www.oxyfit.org/` |
 | `docs.oxyfit.org` | Documentation | Docs only; app/API/public paths return `421` |
 | `legal.oxyfit.org` | Legal policies | Standalone OxyFit legal site only; app/API/public paths return `421` |
@@ -224,7 +224,7 @@ Scheduled jobs and the queue worker run through `api/cron.php`. The hourly demo 
 
 Never paste the `*/5 * * * *` schedule into a cPanel **Command** field; cPanel has separate schedule fields.
 
-- **URL cron** — call `https://oxyfit.app/api/cron.php` with header `X-Cron-Secret: <secret>` (shown on the wizard completion screen and stored encrypted in config). Secrets are accepted only via the header, never the query string. Do not use `/api/cron/update` — that is the git self-updater, not the queue worker.
+- **URL cron** — call `https://oxyfit.app/api/cron.php` with header `X-Cron-Secret: <secret>` (stored encrypted in config). Secrets are accepted only via the header, never the query string. Do not use `/api/cron/update` — that is the git self-updater, not the queue worker.
 - **Demo restoration only** — `https://oxyfit.app/api/cron/demo-restore` accepts `GET`/`POST` with the same `X-Cron-Secret` header, CLI access, or an authenticated platform-operator session (the UI **Run Restoration Now** button uses the platform-operator API). Use `force=1` only when an immediate recreation is intended.
 - Restoration creates the demo batch only for organisations with an active demo batch and automatic restoration enabled. If no demo batch exists, or the next run is not yet due, the scheduler skips without creating data. Results, errors, timestamps and the next due time appear in **System → Demo Data Management** and the audit log.
 
@@ -264,7 +264,7 @@ The documentation portal is self-contained in `public/docs/` and has 31 sections
 
 ## Branding and white-label
 
-Default core product branding is centralised across the app, setup wizard, public website, docs, emails/notifications, documents and error screens, and legacy stored product defaults (`oxyfit@oxyfit.app`, old footer/support/privacy/terms links) are normalised to the central `oxyfit.org` URLs at render time. Custom branding is configured in **System & Admin → Branding & Application Configuration** (tenant-scoped when a custom domain/subdomain resolves a tenant). Tenant overrides apply only when configured and valid; missing custom logo/icon/background assets fall back to the central defaults. The **Website** tab supports a main banner and an Instagram gallery (up to 24 post links, no Instagram credentials or scraping).
+Default core product branding is centralised across the app, public website, docs, emails/notifications, documents and error screens, and legacy stored product defaults (`oxyfit@oxyfit.app`, old footer/support/privacy/terms links) are normalised to the central `oxyfit.org` URLs at render time. Custom branding is configured in **System & Admin → Branding & Application Configuration** (tenant-scoped when a custom domain/subdomain resolves a tenant). Tenant overrides apply only when configured and valid; missing custom logo/icon/background assets fall back to the central defaults. The **Website** tab supports a main banner and an Instagram gallery (up to 24 post links, no Instagram credentials or scraping).
 
 ## Post-install security and updates
 
@@ -272,18 +272,17 @@ Default core product branding is centralised across the app, setup wizard, publi
 - Keep `.htaccess` intact — it blocks direct web access to `config/`, `includes/`, `scripts/`, `tests/`, backups, archives, `.sqlite`, `db.json`, `version.txt`, `public/_*.php` and dotfiles, redirects legacy hosts, and sets CSP/security headers. `public/.htaccess` and `public/docs/.htaccess` protect the website/docs deployments and block `_domains.php`/`_layout.php`.
 - Built-in database exports (platform operator only) redact password/token/secret columns and `config` secret keys. For complete disaster recovery use `mysqldump` or a filesystem snapshot of the SQLite file.
 - First boot after an update runs additive, non-destructive migrations automatically (including demo-data marker columns/tables and session/auth columns). No existing business table is dropped or recreated.
-- Delete `config/.bootstrap_credentials.json` after recording the generated passwords safely; the wizard's one-time credential download expires after 15 minutes.
 - Normal sign-out clears the auth notice. Inactivity/expired/invalid/forced-sign-out reasons are classified by the backend and shown only when genuine.
 
-## Re-running the installer on a live deployment
+## Re-running maintenance configuration on a live deployment
 
-- Open `/setup?force=1` as an authenticated platform operator. The wizard re-verifies the schema and **overwrites the platform operator (`root`) / Administrator (`admin`) passwords with the values you enter**. After finishing, log in with those exact values.
+- Sign in as an authenticated platform operator to re-verify the schema and reset the platform operator (`root`) / Administrator (`admin`) passwords. Log in with the new values after finishing.
 - For a **true fresh install** (for example after uploading a new release over an old deployment), first delete stale runtime files from the domain root, or the old database/lock is reused:
   - `db.json` (legacy import source)
   - `oxyfit_manager.sqlite`, `oxyfit_manager.sqlite-wal`, `oxyfit_manager.sqlite-shm`
   - `config/installed.lock` and `config/database.php`
   - `config/.bootstrap_credentials.json`
-  Then run the wizard and choose fresh database mode when prompted.
+  Then configure a fresh database when prompted.
 
 ## Troubleshooting
 
@@ -302,8 +301,8 @@ Rewrite support (`mod_rewrite` or Nginx equivalent) is required for clean URLs. 
 ### Login redirects back with an expiry message
 Check HTTPS/proxy configuration (`OXYFIT_TRUSTED_PROXIES`, `X-Forwarded-Proto`) and server clock. Normal logout should not show "Your session expired due to inactivity"; that message is only for genuine inactivity expiry. Tenant-host logins for another organisation's account are intentionally rejected with a domain-authorization message.
 
-### Setup wizard shows "Invalid username or password" after install
-The installer verifies both accounts before finishing. Re-run `/setup?force=1` as a platform administrator and enter the desired passwords; the completion screen shows verified status. A reserved account left disabled/retired is reactivated by the installer.
+### First-run credentials are rejected after setup
+Both accounts are verified before setup finishes. As a platform administrator, reset the desired passwords and confirm their verified status; a reserved account left disabled/retired is reactivated.
 
 ### Demo data cron does not restore
 Automatic restoration requires an active demo batch, **Save Demo Settings → automatic restoration enabled**, and a working cron hitting `api/cron.php` or `/api/cron/demo-restore` with the secret header (or manual **Run Restoration Now**). Check the recent-runs table and audit log for lock/skip/failure reasons. A not-yet-due run is skipped by design.

@@ -295,6 +295,30 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
             </div>
           </div>
 
+          <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+            <div>
+              <span class="block text-xs font-extrabold text-slate-900">Referral Details (Optional)</span>
+              <p class="text-[11px] text-slate-500">If an existing member or salesperson referred you, share their details so we can credit them.</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Referral Code</label>
+                <input type="text" id="adm-referral-code" maxlength="50" placeholder="e.g. REF-101"
+                  class="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-red-600 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Referrer Name</label>
+                <input type="text" id="adm-referrer-name" maxlength="150" placeholder="Referrer full name"
+                  class="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-red-600 focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Referrer Phone</label>
+                <input type="tel" id="adm-referrer-phone" maxlength="50" placeholder="Referrer mobile"
+                  class="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-red-600 focus:outline-none" />
+              </div>
+            </div>
+          </div>
+
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Residential Address *</label>
             <input type="text" id="adm-address" required placeholder="Flat No., Building Name, Street / Area"
@@ -861,6 +885,9 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         city: document.getElementById('adm-city').value.trim(),
         state: document.getElementById('adm-state').value.trim(),
         pincode: document.getElementById('adm-pincode').value.trim(),
+        referralCode: document.getElementById('adm-referral-code')?.value.trim() || '',
+        referredByName: document.getElementById('adm-referrer-name')?.value.trim() || '',
+        referredByPhone: document.getElementById('adm-referrer-phone')?.value.trim() || '',
         govIdType: document.getElementById('adm-govid-type').value,
         govIdNumber: document.getElementById('adm-govid-num').value.trim(),
         avatar: currentPhotoBase64,

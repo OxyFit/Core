@@ -175,7 +175,14 @@ CREATE TABLE IF NOT EXISTS `students` (
   `notes` TEXT NULL,
   `membershipPlan` VARCHAR(50) DEFAULT 'Monthly',
   `admissionRef` VARCHAR(50) NULL,
+  `referralCode` VARCHAR(50) NULL,
+  `referredByName` VARCHAR(150) NULL,
+  `referredByPhone` VARCHAR(50) NULL,
+  `referredByCode` VARCHAR(50) NULL,
+  `salespersonId` VARCHAR(50) NULL,
+  `salespersonName` VARCHAR(150) NULL,
   INDEX `idx_students_inst_branch` (`institutionId`, `branchId`),
+  INDEX `idx_students_referral_code` (`institutionId`, `referralCode`),
   INDEX `idx_students_status` (`accountStatus`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -242,6 +249,11 @@ CREATE TABLE IF NOT EXISTS `financials` (
   `createdAt` VARCHAR(100) NULL,
   `origAmount` DECIMAL(10, 2) DEFAULT 0.00,
   `dueDate` VARCHAR(50) NULL,
+  `taxLabel` VARCHAR(30) NULL,
+  `taxId` VARCHAR(40) NULL,
+  `taxRate` DECIMAL(6, 2) DEFAULT 0.00,
+  `taxableAmount` DECIMAL(12, 2) NULL,
+  `taxAmount` DECIMAL(12, 2) DEFAULT 0.00,
   INDEX `idx_fin_inst_branch` (`institutionId`, `branchId`),
   INDEX `idx_fin_student` (`studentId`),
   INDEX `idx_fin_date` (`date`)
@@ -303,6 +315,54 @@ CREATE TABLE IF NOT EXISTS `staff_salaries` (
   `createdBy` VARCHAR(100) NULL,
   `createdAt` VARCHAR(100) NULL,
   INDEX `idx_sal_inst_branch` (`institutionId`, `branchId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `referral_bonus_settings` (
+  `id` VARCHAR(50) NOT NULL PRIMARY KEY,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `enabled` TINYINT(1) DEFAULT 0,
+  `bonusType` VARCHAR(20) DEFAULT 'fixed',
+  `bonusValue` DECIMAL(12, 2) DEFAULT 0.00,
+  `minFeeAmount` DECIMAL(12, 2) DEFAULT 0.00,
+  `description` TEXT NULL,
+  `updatedBy` VARCHAR(100) NULL,
+  `updatedAt` VARCHAR(100) NULL,
+  `createdAt` VARCHAR(100) NULL,
+  UNIQUE KEY `uniq_ref_bonus_inst` (`institutionId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `referrals` (
+  `id` VARCHAR(50) NOT NULL PRIMARY KEY,
+  `institutionId` VARCHAR(50) NOT NULL DEFAULT 'inst_default',
+  `branchId` VARCHAR(50) DEFAULT 'HQ',
+  `referralCode` VARCHAR(50) NULL,
+  `referrerName` VARCHAR(150) NULL,
+  `referrerPhone` VARCHAR(50) NULL,
+  `referrerEmail` VARCHAR(150) NULL,
+  `referredType` VARCHAR(30) DEFAULT 'student',
+  `referredStudentId` VARCHAR(50) NULL,
+  `referredStudentName` VARCHAR(150) NULL,
+  `referredAdmissionId` VARCHAR(50) NULL,
+  `salespersonId` VARCHAR(50) NULL,
+  `salespersonName` VARCHAR(150) NULL,
+  `sourceFeeAmount` DECIMAL(12, 2) DEFAULT 0.00,
+  `status` VARCHAR(30) DEFAULT 'pending',
+  `bonusType` VARCHAR(20) DEFAULT 'fixed',
+  `bonusValue` DECIMAL(12, 2) DEFAULT 0.00,
+  `bonusAmount` DECIMAL(12, 2) DEFAULT 0.00,
+  `currency` VARCHAR(10) DEFAULT 'INR',
+  `qualifiedAt` VARCHAR(100) NULL,
+  `paidAt` VARCHAR(100) NULL,
+  `paidBy` VARCHAR(100) NULL,
+  `payoutReference` VARCHAR(120) NULL,
+  `notes` TEXT NULL,
+  `createdBy` VARCHAR(100) NULL,
+  `createdAt` VARCHAR(100) NULL,
+  `updatedAt` VARCHAR(100) NULL,
+  INDEX `idx_referrals_inst_status` (`institutionId`, `status`),
+  INDEX `idx_referrals_inst_branch` (`institutionId`, `branchId`),
+  INDEX `idx_referrals_code` (`institutionId`, `referralCode`),
+  INDEX `idx_referrals_student` (`referredStudentId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `financial_ledger` (
@@ -407,6 +467,12 @@ CREATE TABLE IF NOT EXISTS `pending_admissions` (
   `rejectedAt` VARCHAR(100) NULL,
   `rejectedBy` VARCHAR(150) NULL,
   `rejectionReason` TEXT NULL,
+  `referralCode` VARCHAR(50) NULL,
+  `referredByName` VARCHAR(150) NULL,
+  `referredByPhone` VARCHAR(50) NULL,
+  `referredByCode` VARCHAR(50) NULL,
+  `salespersonId` VARCHAR(50) NULL,
+  `salespersonName` VARCHAR(150) NULL,
   INDEX `idx_padm_inst_branch` (`institutionId`, `branchId`),
   INDEX `idx_padm_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -945,6 +1011,12 @@ CREATE TABLE IF NOT EXISTS `enquiries` (
   `createdBy` VARCHAR(100) NULL,
   `createdAt` VARCHAR(100) NOT NULL,
   `updatedAt` VARCHAR(100) NOT NULL,
+  `referralCode` VARCHAR(50) NULL,
+  `referredByName` VARCHAR(150) NULL,
+  `referredByPhone` VARCHAR(50) NULL,
+  `referredByCode` VARCHAR(50) NULL,
+  `salespersonId` VARCHAR(50) NULL,
+  `salespersonName` VARCHAR(150) NULL,
   INDEX `idx_enquiries_inst_status` (`institutionId`, `status`),
   INDEX `idx_enquiries_followup` (`institutionId`, `nextFollowUpAt`),
   INDEX `idx_enquiries_branch` (`institutionId`, `branchId`)

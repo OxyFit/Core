@@ -170,10 +170,18 @@ function recordFeePaymentTransaction(array $opts, ?array $actor = null) {
 
         require_once __DIR__ . '/tax.php';
         $taxCfg = oxyfitLoadTaxSettings($db, $institutionId);
+        $taxSnapshot = ['label' => null, 'taxId' => null, 'rate' => 0.0, 'taxable' => $finalPaid, 'tax' => 0.0];
         if ($taxCfg['enabled']) {
             $split = oxyfitTaxBreakdown($finalPaid, $taxCfg);
+            $taxSnapshot = [
+                'label' => $taxCfg['label'],
+                'taxId' => $taxCfg['taxId'] !== '' ? $taxCfg['taxId'] : null,
+                'rate' => $taxCfg['rate'],
+                'taxable' => $split['taxable'],
+                'tax' => $split['tax']
+            ];
             $db->prepare("UPDATE financials SET taxLabel = ?, taxId = ?, taxRate = ?, taxableAmount = ?, taxAmount = ? WHERE id = ?")
-                ->execute([$taxCfg['label'], $taxCfg['taxId'], $taxCfg['rate'], $split['taxable'], $split['tax'], $finId]);
+                ->execute([$taxSnapshot['label'], $taxSnapshot['taxId'], $taxSnapshot['rate'], $taxSnapshot['taxable'], $taxSnapshot['tax'], $finId]);
         }
 
         // Post immutable credit ledger entry if paid > 0 and status is Paid
@@ -237,7 +245,12 @@ function recordFeePaymentTransaction(array $opts, ?array $actor = null) {
             'paymentMethod' => $paymentMethod,
             'date' => $txnDate,
             'dueDate' => $dueDate,
-            'status' => $status
+            'status' => $status,
+            'taxLabel' => $taxSnapshot['label'],
+            'taxId' => $taxSnapshot['taxId'],
+            'taxRate' => $taxSnapshot['rate'],
+            'taxableAmount' => $taxSnapshot['taxable'],
+            'taxAmount' => $taxSnapshot['tax']
         ];
     });
 }
