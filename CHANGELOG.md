@@ -16,7 +16,8 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 - Added professional customer invoice and payment receipt generation, with optional tax settings that render a GST-inclusive tax breakdown, GSTIN, payment details and amount in words when enabled.
 - Added professional staff payslips with admin/root payroll access, salary transaction records, duplicate/invalid guards and branded payslip email layout.
 - Added referral tracking with referral codes, referrer details, configurable bonus settings (percentage or fixed, tenant-scoped) and qualifying/payout lifecycle, plus salesperson attribution on students, admissions and enquiries.
-- Replaced all OxyFit brand assets across Core, Public, Docs and Legal with the supplied brandkit: new light/dark logo marks (SVG and PNG), transparent icon, 1024px app icon, favicon PNG/ICO, and refreshed dark social share card.
+- Replaced all OxyFit brand assets across Core, Public, Docs and Legal with the supplied Brandkit and bundled every official asset: light/dark logo marks (SVG and PNG), transparent icon, 1024px app icon, favicon PNG/ICO, refreshed dark social share card, brand background artwork (`bg.png`), default avatar (`user.jpg`), all four official photography backgrounds (Gym Wall, Strength Story, Strength, Studio), reference logo preview, Excel invoice/payslip templates, PowerPoint presentation template and Word proposal/letterhead templates.
+- Added a downloadable **Brand kit** page at `/branding` on the Public website and linked it from the footer Resources column and Docs branding guide; Core login defaults to the official OxyFit Studio background and brand ink `#0F172B` is aligned across Core, Public, Docs and Legal.
 
 ### Improvements
 - Rebuilt the Public website header, footer and design tokens; footer logos enlarged approximately 40% with Documentation link, CONZEX copyright wording and CIN.
@@ -27,7 +28,8 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 - Removed mobile-app promotional store badges from the Public footer while keeping Core mobile infrastructure intact.
 
 ### Fixes
-- Fixed `400 — Unrecognized host` on newly installed deployments hosted at `demo.oxyfit.app` (or any setup hostname): setup now binds the default organisation to the installation/base host, existing fresh installs on the demo host fall back to the unmapped default tenant, and demo-tenant provisioning claims the host for the isolated demo organisation.
+- Fixed `400 — Unrecognized host` on freshly installed deployments: setup now requires an explicit production FQDN (validated server-side by `oxyfitValidateSetupHost()`), rejects `demo.oxyfit.app`, reserved public/docs/legal/app hosts, localhost/IPs and non-production suffixes, persists and dynamically uses that FQDN for site/cron links, and binds the default organisation only to it — never to `HTTP_HOST`.
+- Removed the obsolete `demo.oxyfit.app` default-tenant fallback: `demo.oxyfit.app` is reserved exclusively for the live demo workspace with sample data, resolves only to the provisioned `demo` organisation managed by `scripts/setup_demo_tenant.php`, returns `400` until provisioned, and displays the exact demo sign-in note.
 - Fixed stale Public clean-URL tests, obsolete links and pricing FAQ references.
 - Fixed stale Docs call-to-action styles and links.
 - Removed duplicate ownership/CIN blocks outside the footer copyright section.

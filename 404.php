@@ -10,7 +10,7 @@ $home = function_exists('oxyfit_base_path') ? (oxyfit_base_path() . '/') : (rtri
   <meta name="robots" content="noindex">
   <title>Page not found</title>
   <style>
-    body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f8fafc;color:#0f172a;display:grid;place-items:center;min-height:100vh;margin:0}
+    body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f8fafc;color:#0F172B;display:grid;place-items:center;min-height:100vh;margin:0}
     main{text-align:center;padding:24px;max-width:420px}
     .code{font-size:12px;font-weight:700;letter-spacing:.12em;color:#DA092D;text-transform:uppercase}
     h1{font-size:22px;margin:8px 0}

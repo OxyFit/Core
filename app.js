@@ -5194,7 +5194,7 @@ function buildIdCardFace(item, qrSrc) {
   const contact = inst.showContact ? [inst.contactPhone, inst.contactEmail].filter(Boolean).join('  •  ') : '';
   return `
   <div class="oxy-idcard-face" style="width:340px;height:214px;border-radius:10px;overflow:hidden;background:#ffffff;border:1px solid #e2e8f0;box-shadow:0 10px 30px -12px rgba(15,23,42,.35);font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;box-sizing:border-box;">
-    <div style="height:46px;background:linear-gradient(120deg, ${accent} 0%, #0f172a 130%);display:flex;align-items:center;justify-content:space-between;padding:0 12px;gap:8px;">
+    <div style="height:46px;background:linear-gradient(120deg, ${accent} 0%, #0F172B 130%);display:flex;align-items:center;justify-content:space-between;padding:0 12px;gap:8px;">
       <div style="display:flex;align-items:center;gap:8px;min-width:0;">
         ${inst.showLogo && inst.logo ? `<div style="width:30px;height:30px;border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;"><img src="${escHtml(inst.logo)}" alt="" style="max-width:24px;max-height:24px;object-fit:contain;" crossorigin="anonymous"/></div>` : ''}
         ${inst.showTitle ? `<div style="color:#fff;font-weight:800;font-size:12px;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(inst.name)}</div>` : ''}
@@ -5204,7 +5204,7 @@ function buildIdCardFace(item, qrSrc) {
     <div style="flex:1;display:flex;gap:10px;padding:10px 12px 6px;min-height:0;">
       <img src="${escHtml(item.avatar || DEFAULT_AVATAR)}" alt="" style="width:70px;height:86px;border-radius:10px;object-fit:cover;border:2px solid ${accent};background:#f8fafc;flex-shrink:0;" crossorigin="anonymous"/>
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;">
-        <div style="font-size:14px;font-weight:800;color:#0f172a;line-height:1.15;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${escHtml(item.name || '')}</div>
+        <div style="font-size:14px;font-weight:800;color:#0F172B;line-height:1.15;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${escHtml(item.name || '')}</div>
         <div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;font-weight:700;color:${accent};">${escHtml(item.code || '')}</div>
         <div style="font-size:10px;color:#334155;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(item.subtitle || '')}</div>
         ${inst.showBranch && branch ? `<div style="font-size:9px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Branch: <b style="color:#334155">${escHtml(branch)}</b></div>` : ''}
@@ -9332,7 +9332,7 @@ window.openEmailPreviewModal = function (logId) {
   frame.setAttribute('title', 'Email preview');
   frame.className = 'bg-white rounded-2xl border border-slate-200 w-full max-w-lg text-xs';
   frame.style.minHeight = '420px';
-  frame.srcdoc = '<!DOCTYPE html><html><head><meta charset="UTF-8"><base target="_blank"></head><body style="margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#fff;color:#0f172a;">' + (log.contentHtml || '') + '</body></html>';
+  frame.srcdoc = '<!DOCTYPE html><html><head><meta charset="UTF-8"><base target="_blank"></head><body style="margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#fff;color:#0F172B;">' + (log.contentHtml || '') + '</body></html>';
   previewContainer.appendChild(frame);
   pushModalStack('email-preview-modal');
 };
@@ -16175,7 +16175,7 @@ window.previewCurrentForm = function () {
   const theme = payload.theme || {};
   const primary = theme.primaryColor || '#DA092D';
   const bg = theme.backgroundColor || '#f1f5f9';
-  const text = theme.textColor || '#0f172a';
+  const text = theme.textColor || '#0F172B';
   const font = theme.fontFamily || 'Plus Jakarta Sans';
   const pageBlocks = Array.from({ length: pages }, (_, i) => {
     const pg = i + 1;

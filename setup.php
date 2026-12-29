@@ -443,6 +443,11 @@ $appBaseUrl = trim((string)($_POST['app_url'] ?? ''));
 $postedModules = isset($_POST['enabled_modules']) && is_array($_POST['enabled_modules']) ? $_POST['enabled_modules'] : null;
 $demoImport = filter_var($_POST['demo_import'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
+// Domain validation helper for the required production FQDN.
+$setupDomainFile = is_file(__DIR__ . '/config/_domains.php') ? __DIR__ . '/config/_domains.php' : (is_file(__DIR__ . '/public/_domains.php') ? __DIR__ . '/public/_domains.php' : '');
+if ($setupDomainFile !== '') { require_once $setupDomainFile; }
+$appBaseUrlCheck = function_exists('oxyfitValidateSetupHost') ? oxyfitValidateSetupHost($appBaseUrl) : ['valid' => false, 'host' => '', 'url' => '', 'error' => 'Domain validation is unavailable. Restore config/_domains.php and retry.'];
+
 // Optional Branding step inputs (all skippable)
 $brandingInputs = [
     'logo' => ['data' => (string)($_POST['brand_logo_data'] ?? ''), 'url' => trim((string)($_POST['brand_logo_url'] ?? ''))],
@@ -476,9 +481,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Application title must be 120 characters or fewer.';
     } elseif ($appTimezone !== '' && !in_array($appTimezone, timezone_identifiers_list(), true)) {
         $error = 'Please choose a valid application timezone.';
-    } elseif ($appBaseUrl !== '' && !filter_var($appBaseUrl, FILTER_VALIDATE_URL)) {
-        $error = 'Please enter a valid application URL (or leave it blank to use the current host).';
+    } elseif (empty($appBaseUrlCheck['valid'])) {
+        $error = (string)($appBaseUrlCheck['error'] ?: 'Application Base URL is required. Enter the production FQDN where this OxyFit installation will run.');
     } else {
+        $appBaseUrl = (string)$appBaseUrlCheck['url'];
         // Validate optional branding inputs up front (before touching the database).
         require_once __DIR__ . '/includes/functions.php';
         $brandingAssets = [];
@@ -694,7 +700,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($orgCode !== '') {
                     $pdo->prepare("UPDATE institutions SET code = ? WHERE id = 'inst_default'")->execute([$orgCode]);
                 }
-                // Application configuration step: title, subtitle, timezone and optional base URL.
+                // Application configuration step: title, subtitle, timezone and required production FQDN.
                 $cfgUpsertApp = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
                     ? "INSERT INTO config (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
                     : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES (?, ?)";
@@ -759,10 +765,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 error_log('[Setup Category] ' . $catEx->getMessage());
             }
 
-            // Bind the default organisation to the host used during setup so a fresh
-            // deployment works immediately on its own hostname (including demo.oxyfit.app).
+            // Bind the default organisation to the explicit production FQDN supplied
+            // during setup so the fresh deployment works immediately on its own hostname.
+            // Reserved platform hosts (including demo.oxyfit.app) are never persisted.
             try {
-                oxyfitPersistDefaultTenantHost($pdo, (string)($_SERVER['HTTP_HOST'] ?? ''), $appBaseUrl);
+                oxyfitPersistDefaultTenantHost($pdo, '', $appBaseUrl);
             } catch (Throwable $hostEx) {
                 error_log('[Setup Host Binding] ' . $hostEx->getMessage());
             }
@@ -818,12 +825,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new Exception("Database initialized, but unable to write config/installed.lock. Check /config directory permissions before launching.");
             }
 
-            $scheme = function_exists('oxyfit_is_https') && oxyfit_is_https() ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-            $siteBase = function_exists('oxyfit_site_url') ? rtrim((string)oxyfit_site_url(), '/') : "{$scheme}://{$host}";
-            if ($appBaseUrl !== '' && filter_var($appBaseUrl, FILTER_VALIDATE_URL)) {
-                $siteBase = rtrim($appBaseUrl, '/');
-            }
+            // Post-install site and cron URLs always use the required production FQDN.
+            $siteBase = rtrim($appBaseUrl, '/');
             $cronCliPath = realpath(__DIR__ . '/api/cron.php') ?: (__DIR__ . '/api/cron.php');
 
             $installSummary = [
@@ -918,7 +921,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'title' => $appTitle !== '' ? $appTitle : ($orgName !== '' ? $orgName : 'OxyFit'),
                 'subtitle' => $appSubtitle,
                 'timezone' => $appTimezone !== '' ? $appTimezone : date_default_timezone_get(),
-                'url' => $appBaseUrl !== '' ? rtrim($appBaseUrl, '/') : $siteBase
+                'url' => $siteBase
             ];
 
             // Deliver full credentials only through a one-time, session-backed download.
@@ -1324,7 +1327,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <span class="material-symbols-outlined text-red-600 text-xl">palette</span>
                 <span>Step 4 of 10: Application Configuration</span>
               </h2>
-              <p class="text-xs text-slate-500">Set application identity, timezone and optional base URL. Branding assets are optional and can be configured later.</p>
+              <p class="text-xs text-slate-500">Set application identity, timezone and the required production FQDN. Branding assets are optional and can be configured later.</p>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
               <div>
@@ -1344,9 +1347,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </select>
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL <span class="text-slate-400 font-medium">(optional)</span></label>
-                <input type="url" name="app_url" id="app_url" value="<?= htmlspecialchars($appBaseUrl) ?>" placeholder="https://app.example.com" class="w-full font-mono" />
-                <p class="text-[11px] text-slate-500 mt-1">Leave blank to use the current host automatically. Used for links in emails and cron.</p>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL (Production FQDN) <span class="text-red-600">*</span></label>
+                <input type="url" name="app_url" id="app_url" value="<?= htmlspecialchars($appBaseUrl) ?>" placeholder="https://app.yourcompany.com" class="w-full font-mono" />
+                <p class="text-[11px] text-slate-500 mt-1">Required. Enter the explicit production FQDN where this installation will run. Used to bind the default organisation and for links in emails and cron. Reserved OxyFit platform hosts (including demo.oxyfit.app, www, docs, legal and app hosts), localhost and IP addresses are rejected.</p>
               </div>
             </div>
 
@@ -1408,7 +1411,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                   <input type="hidden" name="brand_bg_data" id="brand_bg_data" value="" />
                   <div>
                     <label class="block text-[11px] font-semibold text-slate-600 mb-1">Or Background URL / app path</label>
-                    <input type="text" name="brand_bg_url" id="brand_bg_url" value="" placeholder="assets/login-bg.jpg" class="w-full font-mono text-[11px]" />
+                    <input type="text" name="brand_bg_url" id="brand_bg_url" value="" placeholder="assets/brandkit/backgrounds/oxyfit-studio.jpg" class="w-full font-mono text-[11px]" />
                   </div>
                 </div>
               </div>
@@ -1811,11 +1814,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       } catch (e) {}
     }
 
+    function validateSetupProductionUrl(url) {
+      const raw = String(url || '').trim();
+      if (!raw) return 'Application Base URL is required. Enter the production FQDN where this installation will run.';
+      let parsed;
+      try { parsed = new URL(/^https?:\/\//i.test(raw) ? raw : ('https://' + raw)); } catch (_) { return 'Please enter a valid Application Base URL with a production FQDN.'; }
+      if (!/^https?:$/i.test(parsed.protocol)) return 'Application Base URL must start with http:// or https://.';
+      if (parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash) return 'Application Base URL must be a clean production FQDN without credentials, port, query string or fragment.';
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+      const ipLike = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':') || host.startsWith('[');
+      if (ipLike) return 'IP addresses and local hosts cannot be used. Enter a production FQDN such as app.yourcompany.com.';
+      if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(host)) return 'Enter a valid production FQDN with a public domain suffix (for example app.yourcompany.com).';
+      const tld = host.split('.').pop();
+      if (['localhost','local','localdomain','test','invalid','example','internal','lan','home','arpa','onion'].includes(tld)) return 'Local, test and reserved domains cannot be used. Enter a production FQDN.';
+      if (host === 'demo.oxyfit.app' || host === 'oxyfit.app' || host === 'oxyfit.org' || /\.oxyfit\.(app|org)$/.test(host)) return 'demo.oxyfit.app and reserved OxyFit platform hosts cannot be used for a new installation. Enter your own production FQDN.';
+      return '';
+    }
+
     function validateAppConfig(showAlert = true) {
       const title = setupVal('app_title');
       const url = setupVal('app_url');
       if (title.length > 120) { if (showAlert) alert('Application title must be 120 characters or fewer.'); return false; }
-      if (url !== '' && !/^https?:\/\/[^\s]+$/i.test(url)) { if (showAlert) alert('Please enter a valid Application Base URL starting with http:// or https:// (or leave it blank).'); return false; }
+      const urlError = validateSetupProductionUrl(url);
+      if (urlError) { if (showAlert) { alert(urlError); document.getElementById('app_url')?.focus(); } return false; }
       return true;
     }
 

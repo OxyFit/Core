@@ -65,7 +65,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
   <style>
     body {
       background: #f8fafc;
-      color: #0f172a;
+      color: #0F172B;
       font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
     }
   </style>

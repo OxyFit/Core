@@ -1754,25 +1754,20 @@ function oxyfitPlatformDomainList(): array {
  * public/docs/legal/app/local hosts are ignored.
  */
 function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', string $baseUrl = ''): string {
-    $candidate = '';
-    if ($baseUrl !== '') {
-        $parsedHost = parse_url($baseUrl, PHP_URL_HOST);
-        if (is_string($parsedHost) && trim($parsedHost) !== '') {
-            $candidate = $parsedHost;
-        }
-    }
-    if ($candidate === '') {
-        $candidate = $requestHost !== '' ? $requestHost : (string)($_SERVER['HTTP_HOST'] ?? '');
-    }
-    $host = oxyfitNormalizeRequestHost($candidate);
+    // Fresh installs must be bound to the explicit production FQDN supplied during
+    // setup — never to the request host, demo.oxyfit.app or a reserved platform host.
+    $validated = oxyfitValidateSetupHost($baseUrl);
+    if (empty($validated['valid'])) return '';
+    $host = oxyfitNormalizeRequestHost((string)($validated['host'] ?? ''));
     if ($host === '') return '';
 
     $domain = oxyfitDomainConfig();
     if (in_array($host, $domain['localHosts'], true)) return '';
+    if ($host === strtolower((string)($domain['demoHost'] ?? ''))) return '';
 
     $class = oxyfitDomainClassifyHost($host);
     $kind = (string)($class['kind'] ?? 'unknown');
-    if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app'], true)) {
+    if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app', 'tenant_candidate'], true)) {
         return '';
     }
     if (!$db) return '';
@@ -1790,7 +1785,7 @@ function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', stri
  * Resolve the HTTP host into a strict routing context.
  * - Reserved public (www.oxyfit.org) and docs (docs.oxyfit.org) hosts map to the platform default.
  * - Legacy public/docs hosts keep their routing kind but carry a canonical redirect target.
- * - Tenant subdomains (including demo.oxyfit.app) resolve to their institution and never redirect.
+ * - Tenant subdomains resolve to their institution and never redirect; demo.oxyfit.app resolves ONLY to the provisioned demo tenant (never the default tenant).
  * - Unknown hosts NEVER cross over to a tenant; institutionId stays null.
  */
 function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
@@ -1835,15 +1830,26 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
     $db = $db ?: (function_exists('getDB') ? getDB() : null);
     if ($db) {
         try {
+            // demo.oxyfit.app is reserved exclusively for the provisioned demo tenant
+            // (scripts/setup_demo_tenant.php). It must never resolve to another tenant.
+            $demoHost = strtolower((string)($domain['demoHost'] ?? ''));
+            $isDemoHost = ($demoHost !== '' && $normalized === $demoHost);
             // Custom tenant domains take priority over suffix heuristics.
-            $stmt = $db->prepare("SELECT id FROM institutions WHERE LOWER(TRIM(COALESCE(domain, ''))) = ? AND LOWER(COALESCE(status, 'active')) = 'active' LIMIT 1");
-            $stmt->execute([$normalized]);
+            if ($isDemoHost) {
+                $stmt = $db->prepare("SELECT id FROM institutions WHERE LOWER(TRIM(COALESCE(domain, ''))) = ? AND LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(id) = 'demo' OR LOWER(TRIM(COALESCE(code, ''))) = 'demo') LIMIT 1");
+                $stmt->execute([$normalized]);
+            } else {
+                $stmt = $db->prepare("SELECT id FROM institutions WHERE LOWER(TRIM(COALESCE(domain, ''))) = ? AND LOWER(COALESCE(status, 'active')) = 'active' LIMIT 1");
+                $stmt->execute([$normalized]);
+            }
             $id = $stmt->fetchColumn();
             if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
-            $alt = strpos($normalized, 'www.') === 0 ? substr($normalized, 4) : 'www.' . $normalized;
-            $stmt->execute([$alt]);
-            $id = $stmt->fetchColumn();
-            if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
+            if (!$isDemoHost) {
+                $alt = strpos($normalized, 'www.') === 0 ? substr($normalized, 4) : 'www.' . $normalized;
+                $stmt->execute([$alt]);
+                $id = $stmt->fetchColumn();
+                if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
+            }
 
             // Tenant subdomain / demo host of the SaaS base or configured platform domains.
             if ($reserved === 'tenant_candidate') {
@@ -1853,25 +1859,16 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
                     $label = substr($normalized, 0, -strlen($suffix));
                     if ($label === '' || strpos($label, '.') !== false) continue;
                     if (in_array($label, ['www', 'docs', 'legal', 'app', 'api', 'admin', 'static', 'cdn', 'mail'], true)) continue;
-                    $stmt2 = $db->prepare("SELECT id FROM institutions WHERE LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(TRIM(COALESCE(code, ''))) = ? OR LOWER(id) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ?) LIMIT 1");
-                    $stmt2->execute([$label, $label, $normalized, $label . '.' . $platform]);
+                    if ($label === 'demo') {
+                        // The demo subdomain is exclusive to the demo tenant id/code.
+                        $stmt2 = $db->prepare("SELECT id FROM institutions WHERE LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(id) = 'demo' OR LOWER(TRIM(COALESCE(code, ''))) = 'demo') LIMIT 1");
+                        $stmt2->execute();
+                    } else {
+                        $stmt2 = $db->prepare("SELECT id FROM institutions WHERE LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(TRIM(COALESCE(code, ''))) = ? OR LOWER(id) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ?) LIMIT 1");
+                        $stmt2->execute([$label, $label, $normalized, $label . '.' . $platform]);
+                    }
                     $id = $stmt2->fetchColumn();
                     if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
-                }
-            }
-
-            // Fresh deployments hosted on the configured demo host before an
-            // isolated demo tenant has been provisioned: serve the default tenant
-            // while it has no explicit domain mapping, so a new setup works on
-            // demo.oxyfit.app immediately. Once a demo tenant is provisioned or the
-            // default tenant gets its own host mapping, this fallback stops applying.
-            $demoHost = (string)($domain['demoHost'] ?? '');
-            if ($reserved === 'tenant_candidate' && $demoHost !== '' && $normalized === $demoHost) {
-                $stmtDefault = $db->prepare("SELECT id FROM institutions WHERE id = 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' AND (domain IS NULL OR TRIM(domain) = '') AND NOT EXISTS (SELECT 1 FROM institutions WHERE LOWER(id) = 'demo' OR LOWER(TRIM(COALESCE(code, ''))) = 'demo') LIMIT 1");
-                $stmtDefault->execute();
-                $defaultId = $stmtDefault->fetchColumn();
-                if ($defaultId) {
-                    return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$defaultId]);
                 }
             }
         } catch (Throwable $e) {}
@@ -1893,7 +1890,7 @@ function oxyfitFailHostPolicy(int $status = 400): void {
     http_response_code($status);
     header('Content-Type: text/html; charset=UTF-8');
     header('Cache-Control: no-store');
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Unrecognized host</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;color:#0f172a"><h1 style="margin:0 0 .5rem">' . ($status === 421 ? '421 Misdirected Request' : '400 — Unrecognized host') . '</h1><p style="margin:0;color:#475569">This domain is not configured for this OxyFit deployment. Contact the platform administrator to add it to the allowed domains.</p></body></html>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Unrecognized host</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;color:#0F172B"><h1 style="margin:0 0 .5rem">' . ($status === 421 ? '421 Misdirected Request' : '400 — Unrecognized host') . '</h1><p style="margin:0;color:#475569">This domain is not configured for this OxyFit deployment. Contact the platform administrator to add it to the allowed domains.</p></body></html>';
     exit;
 }
 
@@ -2152,7 +2149,7 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $supportUrl = sanitizeConfigUrl($pick('supportUrl', '', $productBase . '/support'));
     $privacyUrl = sanitizeConfigUrl($pick('privacyUrl', '', $productBase . '/privacy'));
     $termsUrl = sanitizeConfigUrl($pick('termsUrl', '', $productBase . '/terms'));
-    $loginBackground = sanitizeConfigUrl($pick('loginBackgroundUrl', 'loginBackgroundUrl', ''));
+    $loginBackground = sanitizeConfigUrl($pick('loginBackgroundUrl', 'loginBackgroundUrl', 'assets/brandkit/backgrounds/oxyfit-studio.jpg'));
     $legalContent = (string)($effectiveCfg['legalContent'] ?? '');
     if (mb_strlen($legalContent) > 20000) {
         $legalContent = mb_substr($legalContent, 0, 20000);

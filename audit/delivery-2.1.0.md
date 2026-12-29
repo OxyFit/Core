@@ -110,8 +110,9 @@ The public subscription presentation was restored from verified historical commi
 
 ## 7a. Brandkit update, professional finance documents and referral tracking
 
-- Fixed `400 — Unrecognized host` on newly installed servers hosted at `demo.oxyfit.app`: `oxyfitPersistDefaultTenantHost()` binds the default organisation to the installation/base host during setup; fresh installs on the demo host fall back to the unmapped default tenant until an isolated demo tenant is provisioned; `scripts/setup_demo_tenant.php` claims the demo host for the demo organisation. Docs (`HOSTING.md`, multi-tenant domains and demo-data management) updated accordingly.
-- Replaced all existing OxyFit brand assets with the supplied Brandkit across Core, Public, Docs and Legal: new light/dark logo marks (SVG and 1184×384 PNG), transparent red-C icon (SVG and 512px PNG), 1024px app icon, 64px favicon PNG plus multi-size ICO, and a refreshed 1200×630 dark social share card. `bg.png` and `user.jpg` match the supplied Brandkit copies.
+- **Required production FQDN for fresh installs:** `setup.php` now requires an explicit production FQDN (`Application Base URL (Production FQDN)`), validated server-side by `oxyfitValidateSetupHost()` and in the wizard JS (`validateSetupProductionUrl`). Blank values, localhost/IPs, non-production suffixes and reserved hosts — `demo.oxyfit.app`, `www.oxyfit.org`, `docs.oxyfit.org`, `legal.oxyfit.org`, `oxyfit.app`, `app.oxyfit.app` and other `*.oxyfit.app`/`*.oxyfit.org` platform hosts — are rejected. The validated FQDN is persisted as `appBaseUrl`, used dynamically by `oxyfit_site_url()` for post-install/email/cron links, and binds `inst_default` through `oxyfitPersistDefaultTenantHost()` — never from `HTTP_HOST`. The setup summary no longer uses the optional-base-URL/current-host fallback and all four project software versions remain `2.1.0`.
+- **Demo host exclusivity:** removed the obsolete `demo.oxyfit.app` default-tenant fallback from `oxyfitResolveHostContext()`. `demo.oxyfit.app` now resolves only to the provisioned `demo` tenant managed by `scripts/setup_demo_tenant.php`, returns `400` until that tenant exists (with public/doc/legal/app separation intact), never serves the public site (`421` on public paths), and displays the exact login note `Demo workspace with sample data only. Sign in with the demo account shared by the OxyFit team, or request access at oxyfit.org/demo.` (also documented in `HOSTING.md`, multi-tenant domains and demo-data management).
+- **Complete Brandkit integration:** replaced existing OxyFit assets with the official Brandkit and bundled every remaining official asset in Core, Public, Docs and Legal (`assets/brandkit/` groups: logos light/dark SVG+PNG, transparent icon SVG, 1024px app icon, favicon PNG+ICO, brand artwork `bg.png`, default avatar `user.jpg`, all four official photography backgrounds — Gym Wall, Strength Story, Strength, Studio — reference logo preview PNG, Excel invoice/payslip templates, PowerPoint template and Word fitness proposal/letterhead templates). Added a downloadable Public **Brand kit** page at `/branding` (linked from footer Resources), linked downloads from the Docs branding guide, applied official brand backgrounds to Core login (Studio default) and Public/Docs/Legal heroes, unified brand tokens (`#DA092D`, `#0F172B`, Plus Jakarta Sans, max 10px UI radius), and published all assets to `OxyFit/Branding`.
 
 
 - **Invoices and receipts:** customer invoices are generated automatically and issued snapshots stay immutable. Optional tax settings enable a tax-inclusive breakdown (taxable value, CGST/SGST or configured components, tax identifier, total received, payment details, amount in words and signatory footer) in both the Core UI and the `/email-receipt` email layout. When tax is disabled, documents render as a standard professional receipt/invoice without a tax breakdown.
@@ -158,7 +159,7 @@ Full details in `audit/vapt-report.md` (v2.0.0 findings V-01..V-20 plus **v2.1.0
 
 | Suite / check | Result |
 |---|---|
-| `php tests/run_tests.php` | **276 passed, 0 failed** |
+| `php tests/run_tests.php` | **278 passed, 0 failed** |
 | `php tests/test_hardening_regressions.php` | **128 passed, 0 failed** |
 | `php tests/test_fitness_platform.php` | **29 passed, 0 failed** |
 | `php tests/test_security_policy.php` | **16 passed, 0 failed** |
@@ -179,16 +180,16 @@ Built by `./scripts/package-release.sh` with independent project versions and ec
 
 | Archive | Size | SHA-256 | Contents / exclusions verified |
 |---|---|---|---|
-| `oxyfit-core-2.1.0.zip` | 14 MB | `d949da7de5f03c2c8d00f5e7a39b8f24193d1cd9449d8099f78492bc7fc0d818` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
-| `oxyfit-public-2.1.0.zip` | 7.4 MB | `b61624d800a9bfe835bc7b8072a0451ad526f73556cb86e5bf8ad854e8d19da9` | Public site + restored Product/Features/Services/FAQ/Demo pages and `/solutions` redirect, `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; duplicate legal/unused public routes absent |
-| `oxyfit-docs-2.1.0.zip` | 4.0 MB | `9e6311012d64cc17544d67f2dc1458215c421b572adfcd3b4a57cfa0fb6cc897` | Docs app, manifest, 33 content files incl. `release-compatibility.md` (all four software versions and policy set 2.1.0), `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php`; installation-wizard topic absent |
-| `oxyfit-legal-2.1.0.zip` | 236 KB | `047a5a93c7fa24ec4d8276442674c69191debd0bbce6199c1f2c51753171697b` | Legal site, manifest (siteVersion 2.1.0, policy 2.1.0, draft status), Contact Us header CTA, content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
+| `oxyfit-core-2.1.0.zip` | 27 MB | `a65dbbff2961b23370a68bc7b92f561069ba99d9e7c30e00eaf8f4477b3ce25b` | Core app + complete `assets/brandkit/` (logos/icons/backgrounds/photography/finance/presentation/documents/references), required-FQDN setup validation, strict demo-host resolution, `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
+| `oxyfit-public-2.1.0.zip` | 60 MB | `01038974fbd10de125c99fedec35466a27f665d6e62fdc30e38c9ff2b658cfe8` | Public site + downloadable `/branding` Brand kit page, complete `assets/brandkit/`, Product/Features/Services/FAQ/Demo pages, `/solutions` redirect, `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; duplicate legal/unused public routes absent |
+| `oxyfit-docs-2.1.0.zip` | 30 MB | `331cc4f6d913fe6546cfd8ee49c2c7f95b890f3dbfb51b71819c93c99af3f828` | Docs app, complete `assets/brandkit/`, manifest, 33 content files incl. `release-compatibility.md` and updated Branding/Multi-tenant/Demo data topics (all four software versions and policy set 2.1.0), `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php`; installation-wizard topic absent |
+| `oxyfit-legal-2.1.0.zip` | 26 MB | `8cddaed91f7e63b561a066caaae03b568e87b7d76b5638ce81e6ad7585487c55` | Legal site, complete `assets/brandkit/`, manifest (siteVersion 2.1.0, policy 2.1.0, draft status), Contact Us header CTA, Brand kit footer link, content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
 
 Final updated archives are stored only in the project root `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS/` as `oxyfit-core-2.1.0.zip`, `oxyfit-public-2.1.0.zip`, `oxyfit-docs-2.1.0.zip` and `oxyfit-legal-2.1.0.zip`; superseded `oxyfit-legal-1.1.0.zip` and temporary test copies were removed. Archives are gitignored and must not be web-served from a docroot.
 
 ## 13. Repositories, commits and tags
 
-Sanitized mirrors at `/private/var/folders/1c/kn3qmd4j1x7cx8_s2z7wcd580000gn/T/opencode/oxyfit_repos/{core,public,docs,legal}` were synced from the workspace and pushed (fast-forward, no force-push) to the exact remotes:
+Sanitized mirrors at `/private/var/folders/1c/kn3qmd4j1x7cx8_s2z7wcd580000gn/T/opencode/oxyfit_repos/{core,public,docs,legal,branding}` were synced from the workspace and pushed (fast-forward, no force-push) to the exact remotes:
 
 | Repository | Previous verified `main` | 2.1.0 `main` | Tags |
 |---|---|---|---|
@@ -196,6 +197,7 @@ Sanitized mirrors at `/private/var/folders/1c/kn3qmd4j1x7cx8_s2z7wcd580000gn/T/o
 | https://github.com/OxyFit/WWW | `d35f7757b6386e91a293288307be88177d914afe` | Reported in final delivery response | `v2.1.0`, `release-2026.12.27` |
 | https://github.com/OxyFit/Docs | `5cb290c6b77cc8e3b6d5ffad507bc160c89f3c81` | Reported in final delivery response | `v2.1.0`, `release-2026.12.27` |
 | https://github.com/OxyFit/Legal | `dbe78f02afccd6d1aea54cb422775ca6d8b38b6f` | Reported in final delivery response | `v2.1.0`, `release-2026.12.27` |
+| https://github.com/OxyFit/Branding | `c673f7b` | Reported in final delivery response | Brand assets only (complete Brandkit incl. backgrounds and templates) |
 
 Sanitization preserved: Core repository excludes `public/`, `legal/`, `tests/` and local secrets/runtime data; Public mirror is `public/`; Docs mirror is `public/docs/` + `_domains.php`; Legal mirror is `legal/` + `_domains.php`. Core `audit/` reports are included internally and HTTP-blocked in the app.
 
@@ -203,7 +205,7 @@ Sanitization preserved: Core repository excludes `public/`, `legal/`, `tests/` a
 
 1. **Backup first:** snapshot DB (MySQL dump or SQLite copy/verified backup) and `config/`, `uploads/`, `backups/`; verify restore works.
 2. **Build archives:** `./scripts/package-release.sh [out-dir]` creates the four archives above using each project's VERSION and ecosystem release from `config/release_metadata.json`.
-3. **Core (`oxyfit.app`, `*.oxyfit.app`, `demo.oxyfit.app`):** deploy `oxyfit-core-2.1.0.zip` to app docroot preserving production `config/database.php`, `config/app_key.php`, `config/installed.lock`, `uploads/`, `backups/`; ensure `config/_domains.php` present; set production env (`OXYFIT_ENV=production`, DB, strong bootstrap credentials, SMTP/etc.); keep `display_errors=0`; run migration/setup per existing instructions; verify host policy and tenant isolation.
+3. **Core (`oxyfit.app`, `*.oxyfit.app`, `demo.oxyfit.app`):** deploy `oxyfit-core-2.1.0.zip` to app docroot preserving production `config/database.php`, `config/app_key.php`, `config/installed.lock`, `uploads/`, `backups/`; ensure `config/_domains.php` present; set production env (`OXYFIT_ENV=production`, DB, strong bootstrap credentials, SMTP/etc.); keep `display_errors=0`; on fresh install complete setup with an explicit production FQDN (never `demo.oxyfit.app` or a reserved platform/local host) and provision the live demo workspace separately with `php scripts/setup_demo_tenant.php --show`; verify host policy, demo exclusivity and tenant isolation.
 4. **Public (`www.oxyfit.org`, apex 301 → www):** deploy `oxyfit-public-2.1.0.zip`; keep `.htaccess`; configure central domain overrides only if needed. Historical pricing presentation works immediately; multi-branch quotes remain tailored-quote/enquiry until an authorised pricing manager configures an approved branch rate.
 5. **Docs (`docs.oxyfit.org`):** deploy `oxyfit-docs-2.1.0.zip`; no database required; `.htaccess` blocks markdown/manifest/content sources; verify `/release-compatibility`.
 6. **Legal (`legal.oxyfit.org`):** deploy `oxyfit-legal-2.1.0.zip`; `.htaccess` blocks sources; retain draft legal-review banner until qualified legal review approves policies; update manifest policy dates/version only on approval.

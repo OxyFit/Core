@@ -6,7 +6,7 @@
 :root {
   --oxyfit-red: #DA092D;
   --oxyfit-red-hover: #a80722;
-  --oxyfit-dark: #0f172a;
+  --oxyfit-dark: #0F172B;
   --surface: #f8fafc;
   --border-light: rgba(226, 232, 240, 0.9);
   --glass-bg: rgba(255, 255, 255, 0.88);
@@ -92,7 +92,7 @@ html {
 
 html, body {
   background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 55%, #fef2f2 100%);
-  color: #0f172a;
+  color: #0F172B;
   font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -167,8 +167,8 @@ h1, h2, h3, h4, strong, b {
    Uses CSS variables so uploaded/URL branding can override the default gradient.
    Do NOT use !important on background-image — inline styles and JS must win. */
 #view-login {
-  --login-bg-image: url('assets/login-bg.jpg');
-  background-color: #0f172a;
+  --login-bg-image: url('assets/brandkit/backgrounds/oxyfit-studio.jpg');
+  background-color: #0F172B;
   background-image:
     linear-gradient(135deg, rgba(15, 23, 42, 0.82) 0%, rgba(15, 23, 42, 0.70) 50%, rgba(15, 23, 42, 0.88) 100%),
     var(--login-bg-image);
@@ -281,10 +281,10 @@ h1, h2, h3, h4, strong, b {
 }
 .sidebar-nav-inactive:hover {
   background-color: rgba(241, 245, 249, 0.95);
-  color: #0f172a;
+  color: #0F172B;
 }
 .sidebar-nav-inactive:hover .sidebar-nav-icon {
-  color: #0f172a;
+  color: #0F172B;
 }
 
 .sidebar-nav-active,
@@ -419,7 +419,7 @@ input:not([type]),
 select,
 textarea {
   background-color: rgba(255, 255, 255, 0.98) !important;
-  color: #0f172a !important;
+  color: #0F172B !important;
   border: 1px solid #cbd5e1 !important;
   border-radius: 10px !important;
   min-height: 2.5rem;
@@ -454,7 +454,7 @@ select {
 
 select option {
   background-color: #ffffff !important;
-  color: #0f172a !important;
+  color: #0F172B !important;
   font-weight: 500;
   padding: 8px 12px;
 }
@@ -467,7 +467,7 @@ textarea::placeholder {
 
 select option {
   background-color: #ffffff !important;
-  color: #0f172a !important;
+  color: #0F172B !important;
   font-weight: 500;
   padding: 8px 12px;
 }
@@ -484,7 +484,7 @@ input:focus,
 select:focus,
 textarea:focus {
   background-color: #ffffff !important;
-  color: #0f172a !important;
+  color: #0F172B !important;
   border-color: #DA092D !important;
   box-shadow: 0 0 0 3px rgba(218, 9, 45, 0.15) !important;
   outline: none !important;
@@ -646,14 +646,14 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   line-height: 1.1;
 }
 
-.belt-white { background-color: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+.belt-white { background-color: #f1f5f9; color: #0F172B; border: 1px solid #cbd5e1; }
 .belt-yellow { background-color: #fef3c7; color: #78350f; border: 1px solid #fcd34d; }
 .belt-orange { background-color: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
 .belt-green { background-color: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
 .belt-blue { background-color: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
 .belt-purple { background-color: #f3e8ff; color: #6b21a8; border: 1px solid #d8b4fe; }
 .belt-brown { background-color: #78350f; color: #ffffff; border: 1px solid #451a03; }
-.belt-black { background-color: #0f172a; color: #ffffff; border: 1px solid #000000; }
+.belt-black { background-color: #0F172B; color: #ffffff; border: 1px solid #000000; }
 
 /* Status Badges */
 .status-badge {
@@ -786,7 +786,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   padding: 0.6rem 0.65rem;
   vertical-align: middle;
   border-bottom: 1px solid #f1f5f9;
-  color: #0f172a;
+  color: #0F172B;
   max-width: none;
   white-space: normal;
   word-break: break-word;
@@ -884,7 +884,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   border-radius: 10px !important;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #0f172a;
+  color: #0F172B;
 }
 .modern-search-wrapper:focus-within .modern-search-input {
   border-color: transparent;
@@ -919,7 +919,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.08);
-  color: #0f172a;
+  color: #0F172B;
 }
 .oxyfit-idcard-light .card-header-bar {
   border-bottom: 2px solid #fee2e2;
@@ -946,7 +946,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 .student-id-card-header {
   background: #f8fafc;
-  color: #0f172a;
+  color: #0F172B;
   padding: 1.25rem 1rem;
   text-align: center;
   border-bottom: 3px solid #DA092D;
@@ -1352,7 +1352,7 @@ body.mobile-sheet-open {
   font-size: 1rem !important;
   font-weight: 600 !important;
   letter-spacing: -0.01em;
-  color: #0f172a;
+  color: #0F172B;
 }
 #app-main-scroll .tab-content p.text-xs,
 #app-main-scroll .tab-content .text-\[11px\],
@@ -1401,9 +1401,9 @@ body.mobile-sheet-open {
 .oxy-row-actions-btn:hover,
 .oxy-row-actions.is-open .oxy-row-actions-btn,
 tr.oxy-row-highlight .oxy-row-actions-btn {
-  background: #0f172a;
+  background: #0F172B;
   color: #fff;
-  border-color: #0f172a;
+  border-color: #0F172B;
 }
 tr.oxy-row-highlight {
   background: #f8fafc !important;
@@ -1549,7 +1549,7 @@ html.oxy-busy, html.oxy-busy * { cursor: progress !important; }
   border: 0;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
-.oxy-btn-refresh:hover { background: #0f172a; }
+.oxy-btn-refresh:hover { background: #0F172B; }
 .oxy-btn-refresh .material-symbols-outlined { font-size: 0.95rem; }
 
 /* Fill-parent table panels: scroll table body only, not the whole page */
@@ -1617,7 +1617,7 @@ html.oxy-busy, html.oxy-busy * { cursor: progress !important; }
 #nav-staff-attendance-link.nav-merged { display: none !important; }
 .oxy-seg { display: inline-flex; padding: 3px; gap: 2px; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 10px; }
 .oxy-seg > button { padding: 0.4rem 0.85rem; font-size: 0.75rem; font-weight: 600; color: #475569; border-radius: 9px !important; background: transparent; }
-.oxy-seg > button.active, .oxy-seg > button[aria-selected="true"] { background: #fff; color: #0f172a; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12); }
+.oxy-seg > button.active, .oxy-seg > button[aria-selected="true"] { background: #fff; color: #0F172B; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12); }
 /* Attendance lists grow with the page instead of scrolling inside a second scrollbar. */
 #view-attendance .table-scroll-container,
 #view-staff-attendance .table-scroll-container { max-height: none !important; overflow-y: visible !important; }
@@ -1684,7 +1684,7 @@ html.oxy-busy, html.oxy-busy * { cursor: progress !important; }
 .oxy-btn-success { background: #059669; color: #fff; }
 .oxy-btn-success:hover { background: #047857; }
 .oxy-btn-dark { background: #1e293b; color: #fff; }
-.oxy-btn-dark:hover { background: #0f172a; }
+.oxy-btn-dark:hover { background: #0F172B; }
 .oxy-btn-secondary { background: #f1f5f9; color: #334155; }
 .oxy-btn-secondary:hover { background: #e2e8f0; }
 .oxy-btn-outline { background: #fff; color: #334155; border-color: #e2e8f0; }
@@ -1716,7 +1716,7 @@ tr.oxy-rec-row:hover { background: #f8fafc; }
   border-radius: 10px; border: 1px solid #e2e8f0; background: #fff; color: #475569;
   cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
-.oxy-icon-btn:hover:not(:disabled) { background: #0f172a; color: #fff; border-color: #0f172a; }
+.oxy-icon-btn:hover:not(:disabled) { background: #0F172B; color: #fff; border-color: #0F172B; }
 .oxy-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .oxy-icon-btn .material-symbols-outlined { font-size: 1rem; }
 .oxy-icon-btn.is-danger:hover:not(:disabled),
@@ -1724,13 +1724,13 @@ tr.oxy-rec-row:hover { background: #f8fafc; }
 .oxy-rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; }
 .oxy-rec-field { padding: 0.75rem 0.875rem; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; min-width: 0; }
 .oxy-rec-field dt { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; margin-bottom: 0.3rem; }
-.oxy-rec-field dd { font-size: 0.8125rem; color: #0f172a; overflow-wrap: anywhere; }
+.oxy-rec-field dd { font-size: 0.8125rem; color: #0F172B; overflow-wrap: anywhere; }
 .oxy-rec-field dd .truncate { white-space: normal; overflow: visible; }
 .oxy-rec-field dd [class*="max-w-"] { max-width: none !important; }
 
 /* Standard modal chrome (matches Create User Account) */
 .modal-backdrop-container .modal-box > div:first-child.border-b:not(.oxy-modal-head) { padding: 1.25rem; background: #f8fafc; border-color: #e2e8f0; }
-.modal-backdrop-container .modal-box > div:first-child.border-b h3 { font-size: 1rem; line-height: 1.5rem; font-weight: 600; color: #0f172a; letter-spacing: 0; }
+.modal-backdrop-container .modal-box > div:first-child.border-b h3 { font-size: 1rem; line-height: 1.5rem; font-weight: 600; color: #0F172B; letter-spacing: 0; }
 .modal-backdrop-container .modal-box > div:first-child.border-b h3 + p,
 .modal-backdrop-container .modal-box > div:first-child.border-b h3 ~ p { font-size: 0.75rem; line-height: 1rem; color: #64748b; font-weight: 400; }
 .modal-backdrop-container .modal-box > div:first-child.border-b > button:last-child { padding: 0.375rem; border-radius: 8px; background: rgba(226, 232, 240, 0.8); color: #334155; }
@@ -1753,10 +1753,10 @@ tr.oxy-rec-row:hover { background: #f8fafc; }
 .oxy-cfg-panel.hidden { display: none; }
 .oxy-cfg-panel-head { display: flex; align-items: flex-start; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid #f1f5f9; }
 .oxy-cfg-panel-head > .material-symbols-outlined { width: 2.25rem; height: 2.25rem; border-radius: 10px; background: #fef2f2; color: #dc2626; display: inline-flex; align-items: center; justify-content: center; font-size: 1.2rem; flex-shrink: 0; }
-.oxy-cfg-panel-head h4 { font-size: 0.9375rem; font-weight: 600; color: #0f172a; }
+.oxy-cfg-panel-head h4 { font-size: 0.9375rem; font-weight: 600; color: #0F172B; }
 .oxy-cfg-panel-head p { font-size: 0.75rem; color: #64748b; }
 .oxy-cfg-group { border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem; background: #fff; display: flex; flex-direction: column; gap: 0.875rem; }
-.oxy-cfg-group-head h5 { font-size: 0.8125rem; font-weight: 600; color: #0f172a; }
+.oxy-cfg-group-head h5 { font-size: 0.8125rem; font-weight: 600; color: #0F172B; }
 .oxy-cfg-group-head p { font-size: 0.6875rem; color: #64748b; margin-top: 0.125rem; }
 .oxy-cfg-upload { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.75rem; border: 1px dashed #cbd5e1; border-radius: 10px; background: #f8fafc; }
 .oxy-cfg-thumb { width: 3.25rem; height: 3.25rem; border-radius: 10px; border: 1px solid #e2e8f0; background: #fff; object-fit: contain; padding: 0.25rem; flex-shrink: 0; }
@@ -1783,7 +1783,7 @@ tr.oxy-txn-highlight { outline: 2px solid #f59e0b; outline-offset: -2px; }
 .oxy-plan-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.875rem; display: flex; flex-direction: column; gap: 0.625rem; background: #fff; transition: border-color 0.15s, background 0.15s; }
 .oxy-plan-card:focus-within { border-color: #fca5a5; }
 .oxy-plan-card.is-off { background: #f8fafc; }
-.oxy-plan-card h5 { font-size: 0.8125rem; font-weight: 600; color: #0f172a; }
+.oxy-plan-card h5 { font-size: 0.8125rem; font-weight: 600; color: #0F172B; }
 .oxy-plan-card p { font-size: 0.6875rem; color: #64748b; }
 .oxy-plan-state { font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 0.15rem 0.5rem; border-radius: 10px; background: #e2e8f0; color: #475569; }
 .oxy-plan-state.is-on { background: #dcfce7; color: #166534; }
@@ -1800,7 +1800,7 @@ tr.oxy-txn-highlight { outline: 2px solid #f59e0b; outline-offset: -2px; }
   transition: background .15s, border-color .15s, color .15s;
 }
 .oxy-role-chip:hover { background: #f8fafc; border-color: #cbd5e1; }
-.oxy-role-chip.is-active { background: #0f172a; border-color: #0f172a; color: #fff; }
+.oxy-role-chip.is-active { background: #0F172B; border-color: #0F172B; color: #fff; }
 .oxy-role-chip-dot {
   width: 24px; height: 24px; flex-shrink: 0; border-radius: 10px;
   display: inline-grid; place-items: center;
@@ -1833,7 +1833,7 @@ tr.oxy-txn-highlight { outline: 2px solid #f59e0b; outline-offset: -2px; }
   z-index: 10000;
   padding: 0.6rem 1rem;
   border-radius: 10px;
-  background: #0f172a;
+  background: #0F172B;
   color: #fff;
   font-size: 0.8rem;
   font-weight: 600;
@@ -1866,7 +1866,7 @@ textarea:focus-visible {
 .oxy-banner-preview.is-disabled { opacity: 0.65; }
 .oxy-banner-preview img { max-width: 180px; max-height: 76px; width: auto; height: auto; border-radius: 10px; border: 1px solid #e2e8f0; background: #fff; object-fit: cover; flex-shrink: 0; }
 .oxy-banner-preview > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.oxy-banner-preview strong { font-size: 0.75rem; color: #0f172a; }
+.oxy-banner-preview strong { font-size: 0.75rem; color: #0F172B; }
 .oxy-banner-preview small { font-size: 0.6875rem; color: #64748b; }
 .oxy-gallery-row { border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.75rem; background: #f8fafc; display: flex; flex-direction: column; gap: 0.625rem; }
 .oxy-gallery-row-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; }
@@ -1937,7 +1937,7 @@ body:has(#app-wrapper:not(.hidden)) {
   word-break: break-word;
 }
 .oxy-card > * { min-width: 0; }
-.oxy-card-title { font-size: 0.9375rem; font-weight: 600; line-height: 1.35; color: #0f172a; overflow-wrap: anywhere; }
+.oxy-card-title { font-size: 0.9375rem; font-weight: 600; line-height: 1.35; color: #0F172B; overflow-wrap: anywhere; }
 .oxy-card-sub { font-size: 0.75rem; line-height: 1.45; color: #64748b; overflow-wrap: anywhere; }
 .oxy-card-grid {
   display: grid;
@@ -1996,7 +1996,7 @@ body:has(#app-wrapper:not(.hidden)) {
   border-bottom: 1px solid #f1f5f9;
 }
 .oxy-section-head h3,
-.oxy-section-head h4 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
+.oxy-section-head h4 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: #0F172B; overflow-wrap: anywhere; }
 .oxy-section-head p,
 .oxy-section-desc { margin: 0; font-size: 0.75rem; line-height: 1.45; color: #64748b; overflow-wrap: anywhere; }
 .oxy-section-body { min-width: 0; display: flex; flex-direction: column; gap: 0.875rem; }
@@ -2012,7 +2012,7 @@ body:has(#app-wrapper:not(.hidden)) {
 #view-admin-settings .admin-tab-area > .border-b:first-child h3 {
   font-size: 1rem;
   font-weight: 600;
-  color: #0f172a;
+  color: #0F172B;
 }
 #view-admin-settings .admin-tab-area > .border-b:first-child p {
   font-size: 0.75rem;

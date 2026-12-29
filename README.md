@@ -54,6 +54,7 @@ Release archives for the core app, public website, docs and legal site are built
 - **Public website:** `https://github.com/OxyFit/WWW`
 - **Documentation:** `https://github.com/OxyFit/Docs`
 - **Legal:** `https://github.com/OxyFit/Legal`
+- **Branding assets:** `https://github.com/OxyFit/Branding`
 
 Each project is deployed independently: `www.oxyfit.org` (public), `docs.oxyfit.org` (docs), `legal.oxyfit.org` (legal) and `oxyfit.app` / `*.oxyfit.app` (Core SaaS and tenants, including `demo.oxyfit.app`).
 

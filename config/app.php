@@ -109,6 +109,18 @@ function oxyfit_site_url() {
             if ($normalized !== '') return $normalized;
         }
     }
+    // Fresh installs persist the required production FQDN in the config table.
+    // Prefer it dynamically for links/emails/cron over request headers.
+    if (function_exists('getDB')) {
+        try {
+            $cfgDb = getDB();
+            if ($cfgDb instanceof PDO) {
+                $persisted = $cfgDb->query("SELECT `value` FROM config WHERE `key` = 'appBaseUrl' LIMIT 1")->fetchColumn();
+                $normalized = oxyfit_normalize_canonical_url($persisted);
+                if ($normalized !== '') return $normalized;
+            }
+        } catch (Throwable $e) {}
+    }
     $host = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
     if (!preg_match('/^[A-Za-z0-9.\-:\[\]]+$/', $host)) $host = '';
     $hostLower = strtolower($host);

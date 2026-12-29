@@ -42,7 +42,7 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
   <style>
     :root { --brand: <?= $esc($brand['primaryColor']) ?>; --dark: #0F172B; --border: #e2e8f0; --muted: #64748b; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; background: #f1f5f9; color: #0f172a; min-height: 100vh; }
+    body { margin: 0; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; background: #f1f5f9; color: #0F172B; min-height: 100vh; }
     .wrap { max-width: 820px; margin: 0 auto; padding: 28px 16px 64px; }
     .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
     .brand img { height: 34px; width: auto; display: block; max-width: 220px; object-fit: contain; }
@@ -68,7 +68,7 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     label.lbl .req { color: var(--brand); }
     .desc { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
     input[type=text], input[type=email], input[type=tel], input[type=number], input[type=date], input[type=time], input[type=url], select, textarea {
-      width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; font-size: 13.5px; color: #0f172a; background: #fff; outline: none;
+      width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; font-size: 13.5px; color: #0F172B; background: #fff; outline: none;
     }
     input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(218,9,45,.12); }
     input[type=checkbox], input[type=radio] { accent-color: var(--brand); width: 15px; height: 15px; }

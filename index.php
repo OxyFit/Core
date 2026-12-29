@@ -96,7 +96,7 @@ if ($isDemoHost) {
           colors: {
             "oxyfit-red": "#DA092D",
             "oxyfit-red-hover": "#b90322",
-            "oxyfit-dark": "#0f172a",
+            "oxyfit-dark": "#0F172B",
             "surface": "#f8fafc",
             "border-light": "#e2e8f0"
           },
@@ -1816,7 +1816,7 @@ if ($isDemoHost) {
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-primary">Primary colour</label><input id="fb-theme-primary" type="text" class="w-full font-mono" placeholder="#DA092D" maxlength="9" /></div>
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-bg">Background colour</label><input id="fb-theme-bg" type="text" class="w-full font-mono" placeholder="#f1f5f9" maxlength="9" /></div>
-                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-text">Text colour</label><input id="fb-theme-text" type="text" class="w-full font-mono" placeholder="#0f172a" maxlength="9" /></div>
+                <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-text">Text colour</label><input id="fb-theme-text" type="text" class="w-full font-mono" placeholder="#0F172B" maxlength="9" /></div>
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-font">Font family</label><input id="fb-theme-font" type="text" class="w-full" placeholder="Plus Jakarta Sans" maxlength="80" /></div>
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-layout">Layout</label><select id="fb-theme-layout" class="w-full"><option value="card">Centered card</option><option value="wide">Wide card</option><option value="minimal">Minimal</option></select></div>
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-theme-logo">Logo URL (https)</label><input id="fb-theme-logo" type="url" class="w-full" placeholder="https://…" maxlength="300" /></div>
@@ -2538,7 +2538,7 @@ if ($isDemoHost) {
                       <img id="cfg-login-background-preview" class="oxy-cfg-thumb" alt="" src="" onerror="this.style.visibility='hidden'" onload="this.style.visibility='visible'" />
                       <div class="min-w-0 flex-1 space-y-1.5">
                         <label for="cfg-login-background-url" class="font-semibold text-slate-700 block">Login background</label>
-                        <input type="text" id="cfg-login-background-url" class="w-full" placeholder="assets/login-bg.jpg" />
+                        <input type="text" id="cfg-login-background-url" class="w-full" placeholder="assets/brandkit/backgrounds/oxyfit-studio.jpg" />
                         <div class="flex items-center gap-2 flex-wrap">
                           <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
                             <span class="material-symbols-outlined text-sm">upload</span> Upload
