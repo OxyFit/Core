@@ -1753,22 +1753,28 @@ function oxyfitPlatformDomainList(): array {
  * an allowlist entry. Existing tenant mappings are never overwritten and reserved
  * public/docs/legal/app/local hosts are ignored.
  */
-function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', string $baseUrl = ''): string {
-    // Fresh installs must be bound to the explicit production FQDN supplied during
-    // setup — never to the request host, demo.oxyfit.app or a reserved platform host.
-    $validated = oxyfitValidateSetupHost($baseUrl);
+function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', string $baseUrl = '', bool $demoConfirmed = false): string {
+    // Fresh installs must be bound to the explicit Application Base URL supplied
+    // during setup — never to the request host or a reserved platform host.
+    // demo.oxyfit.app is only accepted when the administrator explicitly confirms
+    // the "Is this a demo?" checkbox; the exact URL is enforced by the validator.
+    $validated = oxyfitValidateSetupHost($baseUrl, $demoConfirmed);
     if (empty($validated['valid'])) return '';
     $host = oxyfitNormalizeRequestHost((string)($validated['host'] ?? ''));
     if ($host === '') return '';
 
     $domain = oxyfitDomainConfig();
     if (in_array($host, $domain['localHosts'], true)) return '';
-    if ($host === strtolower((string)($domain['demoHost'] ?? ''))) return '';
+    $demoHost = strtolower((string)($domain['demoHost'] ?? ''));
+    $isDemoHost = ($demoHost !== '' && $host === $demoHost);
+    if ($isDemoHost && !$demoConfirmed) return '';
 
-    $class = oxyfitDomainClassifyHost($host);
-    $kind = (string)($class['kind'] ?? 'unknown');
-    if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app', 'tenant_candidate'], true)) {
-        return '';
+    if (!$isDemoHost) {
+        $class = oxyfitDomainClassifyHost($host);
+        $kind = (string)($class['kind'] ?? 'unknown');
+        if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app', 'tenant_candidate'], true)) {
+            return '';
+        }
     }
     if (!$db) return '';
 
@@ -1785,7 +1791,7 @@ function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', stri
  * Resolve the HTTP host into a strict routing context.
  * - Reserved public (www.oxyfit.org) and docs (docs.oxyfit.org) hosts map to the platform default.
  * - Legacy public/docs hosts keep their routing kind but carry a canonical redirect target.
- * - Tenant subdomains resolve to their institution and never redirect; demo.oxyfit.app resolves ONLY to the provisioned demo tenant (never the default tenant).
+ * - Tenant subdomains resolve to their institution and never redirect; demo.oxyfit.app resolves to the provisioned demo tenant, or to the default tenant only for an explicitly confirmed demo setup (never an unconditional fallback).
  * - Unknown hosts NEVER cross over to a tenant; institutionId stays null.
  */
 function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
@@ -1830,19 +1836,32 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
     $db = $db ?: (function_exists('getDB') ? getDB() : null);
     if ($db) {
         try {
-            // demo.oxyfit.app is reserved exclusively for the provisioned demo tenant
-            // (scripts/setup_demo_tenant.php). It must never resolve to another tenant.
+            // demo.oxyfit.app is reserved for the provisioned demo tenant
+            // (scripts/setup_demo_tenant.php) or an explicitly confirmed
+            // "Is this a demo?" setup (appBaseUrl = https://demo.oxyfit.app with
+            // the default tenant bound to the demo host). It never resolves to
+            // another customer tenant.
             $demoHost = strtolower((string)($domain['demoHost'] ?? ''));
             $isDemoHost = ($demoHost !== '' && $normalized === $demoHost);
             // Custom tenant domains take priority over suffix heuristics.
             if ($isDemoHost) {
                 $stmt = $db->prepare("SELECT id FROM institutions WHERE LOWER(TRIM(COALESCE(domain, ''))) = ? AND LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(id) = 'demo' OR LOWER(TRIM(COALESCE(code, ''))) = 'demo') LIMIT 1");
                 $stmt->execute([$normalized]);
+                $id = $stmt->fetchColumn();
+                if (!$id) {
+                    try {
+                        $stmtDemoInstall = $db->prepare("SELECT i.id FROM institutions i WHERE i.id = 'inst_default' AND LOWER(COALESCE(i.status, 'active')) = 'active' AND LOWER(TRIM(COALESCE(i.domain, ''))) = ? AND EXISTS (SELECT 1 FROM config c WHERE c.`key` = 'appBaseUrl' AND TRIM(c.`value`) = ?) LIMIT 1");
+                        $stmtDemoInstall->execute([$normalized, 'https://' . $demoHost]);
+                        $id = $stmtDemoInstall->fetchColumn();
+                    } catch (Throwable $ignoredDemoLookup) {
+                        $id = false;
+                    }
+                }
             } else {
                 $stmt = $db->prepare("SELECT id FROM institutions WHERE LOWER(TRIM(COALESCE(domain, ''))) = ? AND LOWER(COALESCE(status, 'active')) = 'active' LIMIT 1");
                 $stmt->execute([$normalized]);
+                $id = $stmt->fetchColumn();
             }
-            $id = $stmt->fetchColumn();
             if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
             if (!$isDemoHost) {
                 $alt = strpos($normalized, 'www.') === 0 ? substr($normalized, 4) : 'www.' . $normalized;

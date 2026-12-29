@@ -21,6 +21,7 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
 5. Complete the first-run configuration:
    - Requirements check  
    - Database connection (MySQL or SQLite)  
+   - **Application Base URL** — auto-detected from the current domain and prefilled; a production FQDN is required. If the detected/entered host is not a valid production FQDN, tick **Is this a demo?** to install only at exactly `https://demo.oxyfit.app`
    - Platform operator + Administrator accounts  
    - **Organisation name** and **Business category** (Gym, Yoga, Martial Arts, Cricket, etc.)  
    - Optional branding (logo / icon / login background)
@@ -32,7 +33,7 @@ On every request after install, schema migrations run **incrementally and non-de
 - `config/database.php.example` → copy to `config/database.php`
 - `.env.example` → optional environment overrides (`DB_*`, `OXYFIT_ENV`, `OXYFIT_APP_KEY`, `OXYFIT_CRON_SECRET`, `OXYFIT_SITE_URL`, `OXYFIT_ALLOWED_HOSTS`, `OXYFIT_ALLOWED_ORIGINS`, `OXYFIT_TRUSTED_PROXIES`, public-site URLs, purpose email identities, mobile app URLs)
 
-Never commit real `config/database.php`, `config/app_key.php`, `config/.bootstrap_credentials.json`, or `config/installed.lock`. Domain separation defaults are centralised in `public/_domains.php` (packaged as `_domains.php` with the public/docs/legal archives and `config/_domains.php` with the core archive).
+Never commit real `config/database.php`, `config/app_key.php`, `config/.bootstrap_credentials.json`, or `config/installed.lock`. Domain separation defaults are centralised in `public/_domains.php` (packaged as `_domains.php` with the public/docs/legal archives and `config/_domains.php` with the core archive). Branding assets come exclusively from the 17 source files in the official OxyFit Brandkit, bundled under `assets/brandkit/` in each project.
 
 ## Security notes
 - Set `OXYFIT_ENV=production` on live hosts and serve over HTTPS.

@@ -517,13 +517,23 @@ $appTitle = trim((string)($_POST['app_title'] ?? ''));
 $appSubtitle = trim((string)($_POST['app_subtitle'] ?? ''));
 $appTimezone = trim((string)($_POST['app_timezone'] ?? ''));
 $appBaseUrl = trim((string)($_POST['app_url'] ?? ''));
+$isDemoSetup = filter_var($_POST['is_demo'] ?? false, FILTER_VALIDATE_BOOLEAN);
 $postedModules = isset($_POST['enabled_modules']) && is_array($_POST['enabled_modules']) ? $_POST['enabled_modules'] : null;
 $demoImport = filter_var($_POST['demo_import'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
-// Domain validation helper for the required production FQDN.
+// Domain validation helper for the required Application Base URL.
 $setupDomainFile = is_file(__DIR__ . '/config/_domains.php') ? __DIR__ . '/config/_domains.php' : (is_file(__DIR__ . '/public/_domains.php') ? __DIR__ . '/public/_domains.php' : '');
 if ($setupDomainFile !== '') { require_once $setupDomainFile; }
-$appBaseUrlCheck = function_exists('oxyfitValidateSetupHost') ? oxyfitValidateSetupHost($appBaseUrl) : ['valid' => false, 'host' => '', 'url' => '', 'error' => 'Domain validation is unavailable. Restore config/_domains.php and retry.'];
+// Auto-detect the current installation origin for the initial field value; the
+// submitted value is always validated independently below.
+$detectedAppBaseUrl = function_exists('oxyfitDetectSetupBaseUrl') ? oxyfitDetectSetupBaseUrl() : '';
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' && $appBaseUrl === '' && $detectedAppBaseUrl !== '') {
+    $appBaseUrl = $detectedAppBaseUrl;
+}
+$appBaseUrlCheck = function_exists('oxyfitValidateSetupHost')
+    ? oxyfitValidateSetupHost($appBaseUrl, $isDemoSetup)
+    : ['valid' => false, 'host' => '', 'url' => '', 'error' => 'Domain validation is unavailable. Restore config/_domains.php and retry.'];
+$showDemoOption = $isDemoSetup || empty($appBaseUrlCheck['valid']);
 
 // Optional Branding step inputs (all skippable)
 $brandingInputs = [
@@ -562,6 +572,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please choose a valid application timezone.';
     } elseif (empty($appBaseUrlCheck['valid'])) {
         $error = (string)($appBaseUrlCheck['error'] ?: 'Application Base URL is required. Enter the production FQDN where this OxyFit installation will run.');
+        if (stripos($error, 'Is this a demo?') === false) {
+            $error .= ' If this is the demo workspace hosted at https://demo.oxyfit.app, tick "Is this a demo?".';
+        }
     } else {
         $appBaseUrl = (string)$appBaseUrlCheck['url'];
         // Validate optional branding inputs up front (before touching the database).
@@ -875,11 +888,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 error_log('[Setup Category] ' . $catEx->getMessage());
             }
 
-            // Bind the default organisation to the explicit production FQDN supplied
+            // Bind the default organisation to the explicit Application Base URL supplied
             // during setup so the fresh deployment works immediately on its own hostname.
-            // Reserved platform hosts (including demo.oxyfit.app) are never persisted.
+            // demo.oxyfit.app is only persisted when the administrator explicitly ticked
+            // "Is this a demo?" and supplied exactly https://demo.oxyfit.app.
             try {
-                oxyfitPersistDefaultTenantHost($pdo, '', $appBaseUrl);
+                oxyfitPersistDefaultTenantHost($pdo, '', $appBaseUrl, $isDemoSetup);
             } catch (Throwable $hostEx) {
                 error_log('[Setup Host Binding] ' . $hostEx->getMessage());
             }
@@ -1049,7 +1063,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $displaySummary['cron']['secret'] = $installSummary['cron']['secret'] !== '' ? '••••••••' : '';
             $installSummary = $displaySummary;
 
-            $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready), ROOT account initialized, and both reserved logins (root + admin) were verified against the passwords you provided." . ($demoImport ? ' ' . $demoSummary['message'] : '');
+            $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready), ROOT account initialized, and both reserved logins (root + admin) were verified against the passwords you provided." . ($isDemoSetup ? ' Explicit demo installation confirmed for https://demo.oxyfit.app.' : '') . ($demoImport ? ' ' . $demoSummary['message'] : '');
         } catch (Throwable $t) {
             $error = "Installation Error: " . $t->getMessage();
         }
@@ -1199,6 +1213,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="space-y-1.5">
               <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Installation Summary</div>
               <div>Application: <strong><?= htmlspecialchars($installSummary['application']['title'] ?? 'OxyFit') ?></strong></div>
+              <div>Application Base URL: <strong class="font-mono"><?= htmlspecialchars($installSummary['application']['url'] ?? '') ?></strong><?= $isDemoSetup ? ' <span class="text-amber-700">(demo)</span>' : '' ?></div>
               <div>Organisation: <strong><?= htmlspecialchars($orgName !== '' ? $orgName : 'Default Organisation') ?></strong></div>
               <div>Modules: <strong><?= !empty($installSummary['modules']['admissions']) ? 'Admissions' : '' ?><?= !empty($installSummary['modules']['admissions']) && !empty($installSummary['modules']['exams']) ? ' • ' : '' ?><?= !empty($installSummary['modules']['exams']) ? 'Belt Exams' : '' ?><?= empty($installSummary['modules']['admissions']) && empty($installSummary['modules']['exams']) ? 'Core only' : '' ?></strong></div>
               <div>Database: <strong class="uppercase"><?= htmlspecialchars($installSummary['database']['driver']) ?></strong> — <strong class="font-mono"><?= htmlspecialchars($installSummary['database']['host']) ?> / <?= htmlspecialchars($installSummary['database']['name']) ?></strong></div>
@@ -1488,10 +1503,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                   <?php endforeach; ?>
                 </select>
               </div>
-              <div>
+              <div class="md:col-span-2">
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL (Production FQDN) <span class="text-red-600">*</span></label>
-                <input type="url" name="app_url" id="app_url" value="<?= htmlspecialchars($appBaseUrl) ?>" placeholder="https://app.yourcompany.com" class="w-full font-mono" />
-                <p class="text-[11px] text-slate-500 mt-1">Required. Enter the explicit production FQDN where this installation will run. Used to bind the default organisation and for links in emails and cron. Reserved OxyFit platform hosts (including demo.oxyfit.app, www, docs, legal and app hosts), localhost and IP addresses are rejected.</p>
+                <input type="url" name="app_url" id="app_url" value="<?= htmlspecialchars($appBaseUrl) ?>" placeholder="https://app.yourcompany.com" class="w-full font-mono"<?= $isDemoSetup ? ' readonly' : '' ?> />
+                <p class="text-[11px] text-slate-500 mt-1">Auto-detected from the current address and prefilled. Use the explicit production FQDN where this installation will run. Used to bind the default organisation and for links in emails and cron. Localhost, IP addresses and reserved OxyFit platform hosts are rejected unless this is the demo workspace confirmed below.</p>
+                <div id="app-url-detected-note" class="text-[11px] mt-2 text-slate-600"></div>
+                <label id="demo-url-option" class="mt-3 flex items-start gap-3 p-3.5 rounded-[12px] bg-amber-50 border border-amber-200 cursor-pointer text-xs<?= $showDemoOption ? '' : ' hidden' ?>">
+                  <input type="checkbox" name="is_demo" value="1" id="is_demo" class="mt-0.5 text-red-600"<?= $isDemoSetup ? ' checked' : '' ?> />
+                  <div>
+                    <strong class="block text-amber-950">Is this a demo?</strong>
+                    <span class="block text-amber-800 text-[11px] mt-1">Tick only when this installation is the OxyFit demo workspace hosted at <span class="font-mono">https://demo.oxyfit.app</span>. This locks the Application Base URL to exactly <span class="font-mono">https://demo.oxyfit.app</span>. Otherwise leave unticked and enter your own production FQDN.</span>
+                  </div>
+                </label>
               </div>
             </div>
 
@@ -1756,6 +1779,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   <script>
     const __OxyFit_SETUP_CSRF = <?= json_encode($csrfToken, JSON_UNESCAPED_SLASHES) ?>;
+    const SETUP_DETECTED_URL = <?= json_encode($detectedAppBaseUrl, JSON_UNESCAPED_SLASHES) ?>;
+    const SETUP_DEMO_URL = 'https://demo.oxyfit.app';
     const SETUP_DRAFT_KEY = 'oxyfit_setup_draft_v2';
     const SETUP_TOTAL_STEPS = 10;
     let currentStep = <?= (int)$initialStep ?>;
@@ -1792,6 +1817,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         app_subtitle: setupVal('app_subtitle'),
         app_timezone: setupVal('app_timezone'),
         app_url: setupVal('app_url'),
+        is_demo: !!document.getElementById('is_demo')?.checked,
         brand_logo_url: setupVal('brand_logo_url'),
         brand_icon_url: setupVal('brand_icon_url'),
         brand_bg_url: setupVal('brand_bg_url'),
@@ -1822,7 +1848,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (radio) radio.checked = true;
       }
       setVal('db_host', d.db_host); setVal('db_port', d.db_port); setVal('db_name', d.db_name); setVal('db_user', d.db_user); setVal('sqlite_file', d.sqlite_file);
-      setVal('app_title', d.app_title); setVal('app_subtitle', d.app_subtitle); setVal('app_url', d.app_url);
+      setVal('app_title', d.app_title); setVal('app_subtitle', d.app_subtitle);
+      const appUrlEl = document.getElementById('app_url');
+      if (appUrlEl && d.app_url && (!appUrlEl.value || appUrlEl.value === SETUP_DETECTED_URL)) appUrlEl.value = String(d.app_url);
+      if (typeof d.is_demo === 'boolean' && document.getElementById('is_demo')) document.getElementById('is_demo').checked = d.is_demo;
       if (d.app_timezone && document.getElementById('app_timezone')) document.getElementById('app_timezone').value = d.app_timezone;
       setVal('brand_logo_url', d.brand_logo_url); setVal('brand_icon_url', d.brand_icon_url); setVal('brand_bg_url', d.brand_bg_url);
       setVal('org_name', d.org_name); setVal('org_code', d.org_code);
@@ -1910,7 +1939,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       setText('summary-db-mode', 'Verified fresh installation (existing data protected; no tables are dropped)');
       const appTitle = setupVal('app_title') || setupVal('org_name') || 'OxyFit';
       const tz = setupVal('app_timezone') || 'Default';
-      setText('summary-app', `${appTitle} • ${tz}${setupVal('app_url') ? ' • ' + setupVal('app_url') : ''}`);
+      const appUrlSummary = setupVal('app_url') ? (setupVal('app_url') + (document.getElementById('is_demo')?.checked ? ' (demo)' : '')) : '';
+      setText('summary-app', `${appTitle} • ${tz}${appUrlSummary ? ' • ' + appUrlSummary : ''}`);
       const orgCat = document.getElementById('business_category');
       const catLabel = orgCat && orgCat.selectedOptions && orgCat.selectedOptions[0] ? orgCat.selectedOptions[0].textContent.split(' — ')[0] : '';
       setText('summary-org', `${setupVal('org_name') || '—'} (${setupVal('org_code') || 'no code'}) • ${catLabel || 'Category'}`);
@@ -1956,7 +1986,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       } catch (e) {}
     }
 
-    function validateSetupProductionUrl(url) {
+    function setupIsDemoChecked() {
+      return !!document.getElementById('is_demo')?.checked;
+    }
+
+    function setupIsExactDemoUrl(raw) {
+      const value = String(raw || '').trim();
+      if (!/^https:\/\/demo\.oxyfit\.app\/?$/i.test(value)) return false;
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'demo.oxyfit.app' && !parsed.port && !parsed.username && !parsed.password && !parsed.search && !parsed.hash && (parsed.pathname === '/' || parsed.pathname === '');
+      } catch (_) { return false; }
+    }
+
+    function validateSetupProductionHost(url) {
       const raw = String(url || '').trim();
       if (!raw) return 'Application Base URL is required. Enter the production FQDN where this installation will run.';
       let parsed;
@@ -1966,11 +2009,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
       const ipLike = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':') || host.startsWith('[');
       if (ipLike) return 'IP addresses and local hosts cannot be used. Enter a production FQDN such as app.yourcompany.com.';
+      if (host === 'demo.oxyfit.app') return 'demo.oxyfit.app is only allowed for a demo installation. Tick "Is this a demo?" to use https://demo.oxyfit.app, or enter your own production FQDN.';
       if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(host)) return 'Enter a valid production FQDN with a public domain suffix (for example app.yourcompany.com).';
       const tld = host.split('.').pop();
       if (['localhost','local','localdomain','test','invalid','example','internal','lan','home','arpa','onion'].includes(tld)) return 'Local, test and reserved domains cannot be used. Enter a production FQDN.';
-      if (host === 'demo.oxyfit.app' || host === 'oxyfit.app' || host === 'oxyfit.org' || /\.oxyfit\.(app|org)$/.test(host)) return 'demo.oxyfit.app and reserved OxyFit platform hosts cannot be used for a new installation. Enter your own production FQDN.';
+      if (host === 'oxyfit.app' || host === 'oxyfit.org' || /\.oxyfit\.(app|org)$/.test(host)) return 'Reserved OxyFit platform hosts cannot be used for a new installation. Enter your own production FQDN.';
+      if (['demo','www','docs','legal','app','api','admin','static','cdn','mail'].includes(host.split('.')[0]) && host.split('.').length <= 2) return 'Reserved host labels cannot be used. Enter a production FQDN such as app.yourcompany.com.';
       return '';
+    }
+
+    function validateSetupProductionUrl(url) {
+      const raw = String(url || '').trim();
+      if (setupIsDemoChecked()) {
+        return setupIsExactDemoUrl(raw) ? '' : 'When "Is this a demo?" is checked, Application Base URL must be exactly https://demo.oxyfit.app.';
+      }
+      return validateSetupProductionHost(raw);
+    }
+
+    function updateSetupUrlDetection() {
+      const input = document.getElementById('app_url');
+      const option = document.getElementById('demo-url-option');
+      const note = document.getElementById('app-url-detected-note');
+      const demo = document.getElementById('is_demo');
+      if (!input || !option || !note || !demo) return;
+      if (demo.checked) {
+        if (input.value !== SETUP_DEMO_URL) input.value = SETUP_DEMO_URL;
+        input.readOnly = true;
+        option.classList.remove('hidden');
+        note.className = 'text-[11px] mt-2 text-red-700 font-medium';
+        note.textContent = 'Demo installation confirmed: Application Base URL is locked to https://demo.oxyfit.app. Untick to enter your own production FQDN.';
+        return;
+      }
+      input.readOnly = false;
+      const raw = String(input.value || '').trim();
+      const productionOk = raw !== '' && validateSetupProductionHost(raw) === '';
+      if (productionOk) {
+        option.classList.add('hidden');
+        note.className = 'text-[11px] mt-2 text-emerald-700 font-medium';
+        note.textContent = raw === SETUP_DETECTED_URL
+          ? 'Detected the current domain and prefilled a valid production FQDN. You can edit it if needed.'
+          : 'This looks like a valid production FQDN.';
+      } else {
+        option.classList.remove('hidden');
+        note.className = 'text-[11px] mt-2 text-amber-800 font-medium';
+        if (raw && raw.toLowerCase().replace(/\/$/, '') === 'https://demo.oxyfit.app') {
+          note.textContent = 'demo.oxyfit.app is only accepted when "Is this a demo?" is ticked.';
+        } else {
+          note.textContent = (raw ? 'The detected/entered address is not a valid production FQDN. ' : 'Enter your own production FQDN. ') + 'Tick "Is this a demo?" only to install the demo at https://demo.oxyfit.app.';
+        }
+      }
     }
 
     function validateAppConfig(showAlert = true) {
@@ -2247,7 +2334,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     });
 
     document.addEventListener('DOMContentLoaded', () => {
+      if (document.getElementById('app_url') && !setupVal('app_url') && SETUP_DETECTED_URL) {
+        document.getElementById('app_url').value = SETUP_DETECTED_URL;
+      }
       applySetupDraft();
+      const initialDemo = document.getElementById('is_demo');
+      const initialAppUrl = document.getElementById('app_url');
+      if (initialDemo && initialAppUrl && initialDemo.checked) {
+        initialAppUrl.value = SETUP_DEMO_URL;
+        initialAppUrl.readOnly = true;
+      }
+      updateSetupUrlDetection();
       ['db_host', 'db_port', 'db_name', 'db_user', 'db_pass', 'sqlite_file'].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
@@ -2264,7 +2361,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       });
       ['app_title', 'app_subtitle', 'app_url', 'org_name', 'org_code', 'root_name', 'root_email', 'admin_name', 'admin_email', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('input', saveSetupDraft);
+        if (el) el.addEventListener('input', () => { if (id === 'app_url') updateSetupUrlDetection(); saveSetupDraft(); });
+      });
+      document.getElementById('is_demo')?.addEventListener('change', () => {
+        const input = document.getElementById('app_url');
+        const demo = document.getElementById('is_demo');
+        if (input && demo) {
+          if (demo.checked) {
+            input.value = SETUP_DEMO_URL;
+            input.readOnly = true;
+          } else {
+            input.readOnly = false;
+            if (input.value === SETUP_DEMO_URL) input.value = SETUP_DETECTED_URL || '';
+          }
+        }
+        updateSetupUrlDetection();
+        saveSetupDraft();
       });
       ['app_timezone', 'business_category'].forEach(id => {
         const el = document.getElementById(id);

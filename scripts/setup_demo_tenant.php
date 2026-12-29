@@ -99,8 +99,9 @@ if (!$instCols) {
 }
 
 // The reserved demo host belongs exclusively to the isolated demo tenant. If a
-// fresh single-organisation install claimed it on the default tenant, release
-// that mapping now so demo.oxyfit.app deterministically resolves to the demo org.
+// fresh single-organisation install (including an explicitly confirmed demo
+// setup) claimed it on the default tenant, release that mapping now so
+// demo.oxyfit.app deterministically resolves to the provisioned demo org.
 try {
     $demoHostNorm = strtolower(trim((string)(parse_url(strpos($demoHost, '://') === false ? 'https://' . $demoHost : $demoHost, PHP_URL_HOST) ?: $demoHost)));
     if ($demoHostNorm !== '') {

@@ -129,9 +129,9 @@ An existing production database/installation is never treated as a fresh install
 
 ### 6.4 First-time installation
 1. Upload/extract the Core release package to the target document root (or use the Deployment panel on a clean target directory).
-2. Open `/setup`. The wizard requires an explicit production FQDN, database settings and a strong platform administrator account.
-3. The wizard creates the database schema, records baseline deployment migrations and writes `config/database.php`, `config/app_key.php` and `config/installed.lock`.
-4. For `demo.oxyfit.app`, provision the isolated demo workspace with `php scripts/setup_demo_tenant.php` as documented in `HOSTING.md`.
+2. Open `/setup`. The Application Base URL is auto-detected from the current domain and prefilled. A production FQDN is required; when the detected or entered address is not a valid production FQDN, tick the explicit **Is this a demo?** checkbox, which accepts only exactly `https://demo.oxyfit.app`. Enter database settings and a strong platform administrator account.
+3. The wizard creates the database schema, records baseline deployment migrations and writes `config/database.php`, `config/app_key.php` and `config/installed.lock`, and persists the validated `appBaseUrl` binding the default organisation (for a confirmed demo setup, only the exact demo origin is bound).
+4. For the isolated sample-data demo workspace at `demo.oxyfit.app`, provision the `demo` organisation with `php scripts/setup_demo_tenant.php` as documented in `HOSTING.md` (it releases any default-tenant demo-host claim).
 
 A fresh package deployment through the Deployment panel installs validated release files only; it never creates a database, fake credentials or an install lock.
 
