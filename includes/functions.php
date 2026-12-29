@@ -1748,6 +1748,45 @@ function oxyfitPlatformDomainList(): array {
 }
 
 /**
+ * Bind a freshly installed single-organisation deployment to the host used during
+ * setup, so the default tenant works immediately on that hostname without needing
+ * an allowlist entry. Existing tenant mappings are never overwritten and reserved
+ * public/docs/legal/app/local hosts are ignored.
+ */
+function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', string $baseUrl = ''): string {
+    $candidate = '';
+    if ($baseUrl !== '') {
+        $parsedHost = parse_url($baseUrl, PHP_URL_HOST);
+        if (is_string($parsedHost) && trim($parsedHost) !== '') {
+            $candidate = $parsedHost;
+        }
+    }
+    if ($candidate === '') {
+        $candidate = $requestHost !== '' ? $requestHost : (string)($_SERVER['HTTP_HOST'] ?? '');
+    }
+    $host = oxyfitNormalizeRequestHost($candidate);
+    if ($host === '') return '';
+
+    $domain = oxyfitDomainConfig();
+    if (in_array($host, $domain['localHosts'], true)) return '';
+
+    $class = oxyfitDomainClassifyHost($host);
+    $kind = (string)($class['kind'] ?? 'unknown');
+    if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app'], true)) {
+        return '';
+    }
+    if (!$db) return '';
+
+    try {
+        $stmt = $db->prepare("UPDATE institutions SET domain = ?, updatedAt = ? WHERE id = 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' AND (domain IS NULL OR TRIM(domain) = '')");
+        $stmt->execute([$host, date('c')]);
+        return $stmt->rowCount() > 0 ? $host : '';
+    } catch (Throwable $e) {
+        return '';
+    }
+}
+
+/**
  * Resolve the HTTP host into a strict routing context.
  * - Reserved public (www.oxyfit.org) and docs (docs.oxyfit.org) hosts map to the platform default.
  * - Legacy public/docs hosts keep their routing kind but carry a canonical redirect target.
@@ -1818,6 +1857,21 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
                     $stmt2->execute([$label, $label, $normalized, $label . '.' . $platform]);
                     $id = $stmt2->fetchColumn();
                     if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
+                }
+            }
+
+            // Fresh deployments hosted on the configured demo host before an
+            // isolated demo tenant has been provisioned: serve the default tenant
+            // while it has no explicit domain mapping, so a new setup works on
+            // demo.oxyfit.app immediately. Once a demo tenant is provisioned or the
+            // default tenant gets its own host mapping, this fallback stops applying.
+            $demoHost = (string)($domain['demoHost'] ?? '');
+            if ($reserved === 'tenant_candidate' && $demoHost !== '' && $normalized === $demoHost) {
+                $stmtDefault = $db->prepare("SELECT id FROM institutions WHERE id = 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' AND (domain IS NULL OR TRIM(domain) = '') AND NOT EXISTS (SELECT 1 FROM institutions WHERE LOWER(id) = 'demo' OR LOWER(TRIM(COALESCE(code, ''))) = 'demo') LIMIT 1");
+                $stmtDefault->execute();
+                $defaultId = $stmtDefault->fetchColumn();
+                if ($defaultId) {
+                    return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$defaultId]);
                 }
             }
         } catch (Throwable $e) {}

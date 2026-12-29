@@ -27,6 +27,7 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 - Removed mobile-app promotional store badges from the Public footer while keeping Core mobile infrastructure intact.
 
 ### Fixes
+- Fixed `400 — Unrecognized host` on newly installed deployments hosted at `demo.oxyfit.app` (or any setup hostname): setup now binds the default organisation to the installation/base host, existing fresh installs on the demo host fall back to the unmapped default tenant, and demo-tenant provisioning claims the host for the isolated demo organisation.
 - Fixed stale Public clean-URL tests, obsolete links and pricing FAQ references.
 - Fixed stale Docs call-to-action styles and links.
 - Removed duplicate ownership/CIN blocks outside the footer copyright section.

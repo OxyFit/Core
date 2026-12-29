@@ -759,6 +759,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 error_log('[Setup Category] ' . $catEx->getMessage());
             }
 
+            // Bind the default organisation to the host used during setup so a fresh
+            // deployment works immediately on its own hostname (including demo.oxyfit.app).
+            try {
+                oxyfitPersistDefaultTenantHost($pdo, (string)($_SERVER['HTTP_HOST'] ?? ''), $appBaseUrl);
+            } catch (Throwable $hostEx) {
+                error_log('[Setup Host Binding] ' . $hostEx->getMessage());
+            }
+
             // Post-install credential verification: prove the form-provided passwords actually work now
             $credChecks = [];
             foreach ([

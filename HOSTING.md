@@ -49,7 +49,7 @@ Setup values are validated on submit and database changes are safe to retry. Aft
 3. Keep hidden files such as `.htaccess` (enable "show hidden files" in the file manager/FTP client).
 4. Open the domain in a browser and complete the first-run configuration.
 5. Choose **MySQL/MariaDB** (create a DB + user in cPanel first) or **SQLite** (single local file, simplest for testing). Run the connection test.
-6. Complete all 10 steps. Sign in at the end with the administrator account you created.
+6. Complete all 10 steps. Sign in at the end with the administrator account you created. The installer binds the default organisation to the installation host (or the optional Application URL host), including `demo.oxyfit.app`, so the freshly configured app opens immediately without extra allowlist changes.
 7. Set up cron (below) and confirm HTTPS is active for every hostname you use.
 
 ## Domains, DNS and HTTPS
@@ -287,7 +287,7 @@ Default core product branding is centralised across the app, public website, doc
 ## Troubleshooting
 
 ### HTTP 400 "Unrecognized host" on a new domain or tenant subdomain
-The host is not in the configured platform domains, tenant mappings or allowlist. Add the DNS record, set the tenant's `domain` (or code/subdomain label) in the database, and include it in `OXYFIT_ALLOWED_HOSTS` if it is not under the configured platform domains. Never enable `OXYFIT_ALLOW_UNKNOWN_HOSTS` in production. Confirm the proxy/web server passes the original `Host` header.
+A new installation automatically binds the default organisation (`inst_default`) to the host used during setup (or the optional Application URL host), including `demo.oxyfit.app`, so a fresh server works on its own domain immediately. If an older database has no default-host mapping yet, `demo.oxyfit.app` resolves to the default tenant until an isolated demo tenant is provisioned; `scripts/setup_demo_tenant.php` claims the demo host for the `demo` organisation. For any other host, add the DNS record, set the tenant's `domain` (or code/subdomain label) in the database, and include it in `OXYFIT_ALLOWED_HOSTS` if it is not under the configured platform domains. Never enable `OXYFIT_ALLOW_UNKNOWN_HOSTS` in production. Confirm the proxy/web server passes the original `Host` header.
 
 ### HTTP 421 on `docs.oxyfit.org`
 The docs host is serving an app/API/public entry point. Docs hosts only serve documentation; app/API requests belong on `oxyfit.app` or the tenant host (`demo.oxyfit.app`, `cust1.oxyfit.app`, …).

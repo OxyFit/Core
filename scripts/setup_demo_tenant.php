@@ -98,6 +98,17 @@ if (!$instCols) {
     echo "Updated demo organisation: {$demoName} ({$demoCode})\n";
 }
 
+// The reserved demo host belongs exclusively to the isolated demo tenant. If a
+// fresh single-organisation install claimed it on the default tenant, release
+// that mapping now so demo.oxyfit.app deterministically resolves to the demo org.
+try {
+    $demoHostNorm = strtolower(trim((string)(parse_url(strpos($demoHost, '://') === false ? 'https://' . $demoHost : $demoHost, PHP_URL_HOST) ?: $demoHost)));
+    if ($demoHostNorm !== '') {
+        $db->prepare("UPDATE institutions SET domain = NULL, updatedAt = ? WHERE id <> ? AND LOWER(TRIM(COALESCE(domain, ''))) = ?")
+            ->execute([$now, $demoId, $demoHostNorm]);
+    }
+} catch (Throwable $e) {}
+
 // 2. Demo branches (two branches so branch isolation can be demonstrated).
 $branches = [
     ['id' => 'demo_hq', 'name' => 'Demo Studio — Indiranagar', 'code' => 'HQ', 'city' => 'Bengaluru'],

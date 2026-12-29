@@ -110,6 +110,7 @@ The public subscription presentation was restored from verified historical commi
 
 ## 7a. Brandkit update, professional finance documents and referral tracking
 
+- Fixed `400 — Unrecognized host` on newly installed servers hosted at `demo.oxyfit.app`: `oxyfitPersistDefaultTenantHost()` binds the default organisation to the installation/base host during setup; fresh installs on the demo host fall back to the unmapped default tenant until an isolated demo tenant is provisioned; `scripts/setup_demo_tenant.php` claims the demo host for the demo organisation. Docs (`HOSTING.md`, multi-tenant domains and demo-data management) updated accordingly.
 - Replaced all existing OxyFit brand assets with the supplied Brandkit across Core, Public, Docs and Legal: new light/dark logo marks (SVG and 1184×384 PNG), transparent red-C icon (SVG and 512px PNG), 1024px app icon, 64px favicon PNG plus multi-size ICO, and a refreshed 1200×630 dark social share card. `bg.png` and `user.jpg` match the supplied Brandkit copies.
 
 
@@ -178,9 +179,9 @@ Built by `./scripts/package-release.sh` with independent project versions and ec
 
 | Archive | Size | SHA-256 | Contents / exclusions verified |
 |---|---|---|---|
-| `oxyfit-core-2.1.0.zip` | 14 MB | `1db55a0f562f0f5d42e7c4c67fdbfcd2a628af02eb40c4dd8132f63a9073aca7` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
-| `oxyfit-public-2.1.0.zip` | 7.4 MB | `9df9edd4a1f4af0984f3d3fddcb4e81e1c277e07ea862e445240e1610d0b1250` | Public site + restored Product/Features/Services/FAQ/Demo pages and `/solutions` redirect, `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; duplicate legal/unused public routes absent |
-| `oxyfit-docs-2.1.0.zip` | 4.0 MB | `d65fd388f4a54951cb03a70c4be8f158f18239a10b8d4dfe424cc00875653820` | Docs app, manifest, 33 content files incl. `release-compatibility.md` (all four software versions and policy set 2.1.0), `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php`; installation-wizard topic absent |
+| `oxyfit-core-2.1.0.zip` | 14 MB | `d949da7de5f03c2c8d00f5e7a39b8f24193d1cd9449d8099f78492bc7fc0d818` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
+| `oxyfit-public-2.1.0.zip` | 7.4 MB | `b61624d800a9bfe835bc7b8072a0451ad526f73556cb86e5bf8ad854e8d19da9` | Public site + restored Product/Features/Services/FAQ/Demo pages and `/solutions` redirect, `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; duplicate legal/unused public routes absent |
+| `oxyfit-docs-2.1.0.zip` | 4.0 MB | `9e6311012d64cc17544d67f2dc1458215c421b572adfcd3b4a57cfa0fb6cc897` | Docs app, manifest, 33 content files incl. `release-compatibility.md` (all four software versions and policy set 2.1.0), `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php`; installation-wizard topic absent |
 | `oxyfit-legal-2.1.0.zip` | 236 KB | `047a5a93c7fa24ec4d8276442674c69191debd0bbce6199c1f2c51753171697b` | Legal site, manifest (siteVersion 2.1.0, policy 2.1.0, draft status), Contact Us header CTA, content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
 
 Final updated archives are stored only in the project root `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS/` as `oxyfit-core-2.1.0.zip`, `oxyfit-public-2.1.0.zip`, `oxyfit-docs-2.1.0.zip` and `oxyfit-legal-2.1.0.zip`; superseded `oxyfit-legal-1.1.0.zip` and temporary test copies were removed. Archives are gitignored and must not be web-served from a docroot.
