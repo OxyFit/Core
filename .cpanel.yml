@@ -1,7 +1,0 @@
----
-deployment:
-  tasks:
-    # OxyFit Core cPanel deployment target (demo.oxyfit.app).
-    # Confirm this matches cPanel > Domains > demo.oxyfit.app document root.
-    - export DEPLOYPATH=/home/ibrzbxno/demo.oxyfit.app/
-    - /usr/bin/rsync -a --delete --delay-updates --exclude='.git/' --exclude='.cpanel.yml' --exclude='.well-known/' --exclude='.ftpquota' --exclude='.htpasswd' --exclude='.user.ini' --exclude='.env' --exclude='db.json' --exclude='*.sqlite*' --exclude='*.log' --exclude='logs/' --exclude='node_modules/' --exclude='config/database.php' --exclude='config/app_key.php' --exclude='config/installed.lock' --exclude='config/local_dev_password.txt' --exclude='config/.bootstrap_credentials.json' --exclude='.bootstrap_credentials.json' --include='uploads/' --include='uploads/.htaccess' --include='uploads/.gitkeep' --exclude='uploads/*' --include='backups/' --include='backups/.htaccess' --include='backups/.gitkeep' --exclude='backups/*' ./ "$DEPLOYPATH"

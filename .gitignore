@@ -7,8 +7,10 @@ config/database.php
 config/app_key.php
 config/installed.lock
 config/local_dev_password.txt
+config/deployment.lock
 .bootstrap_credentials.json
 .env
+.oxyfit-deployment/
 
 # Runtime database files & state
 *.sqlite

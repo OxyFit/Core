@@ -49,6 +49,10 @@ mkdir -p "$TMP/core" "$TMP/public" "$TMP/docs" "$TMP/legal"
 rsync -a \
   --exclude='.git' \
   --exclude='.agents' \
+  --exclude='.cpanel.yml' \
+  --exclude='.env' \
+  --exclude='.env.example' \
+  --exclude='.gitignore' \
   --exclude='public' \
   --exclude='legal' \
   --exclude='tests' \
@@ -56,12 +60,21 @@ rsync -a \
   --exclude='*.zip' \
   --exclude='*.sqlite*' \
   --exclude='.DS_Store' \
-  --exclude='.env' \
+  --exclude='start.sh' \
+  --exclude='start.bat' \
   --exclude='db.json' \
   --exclude='logs' \
   --exclude='node_modules' \
   --exclude='sessions' \
   --exclude='*.log' \
+  --exclude='scripts/package-release.sh' \
+  --exclude='config/database.php' \
+  --exclude='config/app_key.php' \
+  --exclude='config/installed.lock' \
+  --exclude='config/local_dev_password.txt' \
+  --exclude='config/deployment.lock' \
+  --exclude='config/.bootstrap_credentials.json' \
+  --exclude='.bootstrap_credentials.json' \
   "$ROOT"/ "$TMP/core"/
 
 # The core app reads the central domain configuration; keep a copy inside config/

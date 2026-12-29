@@ -563,6 +563,10 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">new_releases</span>
               <span class="truncate">Version & Releases</span>
             </a>
+            <a href="#" data-tab="admin-settings" data-admin-sec="deployment" id="nav-admin-deployment-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">rocket_launch</span>
+              <span class="truncate">Deployment &amp; Upgrades</span>
+            </a>
             <a href="#" data-tab="admin-settings" data-admin-sec="exports" id="nav-admin-exports-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">download</span>
               <span class="truncate">Data Export Center</span>
@@ -4027,6 +4031,149 @@ if ($isDemoHost) {
                 </thead>
                 <tbody id="system-logs-unified-body" class="divide-y divide-slate-100 font-medium"></tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- Area 6c: ROOT DEPLOYMENT & UPGRADES -->
+          <div id="admin-sec-deployment" class="admin-tab-area root-only-nav oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
+            <div class="oxy-section-stack">
+              <div class="oxy-section-head flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                <div>
+                  <h3 class="flex items-center gap-2"><span class="material-symbols-outlined text-red-600">rocket_launch</span><span>Deployment &amp; Upgrades</span></h3>
+                  <p class="oxy-section-desc">Safely install release packages and upgrade existing installations. Existing databases, customer records, uploads, credentials and integrations are protected and never reset. Packages are validated in a separate staging area, backed up, migrated without destructive SQL, and rolled back automatically if health checks fail.</p>
+                </div>
+                <button type="button" onclick="loadDeploymentSection()" class="oxy-btn-refresh shrink-0"><span class="material-symbols-outlined">refresh</span><span>Refresh</span></button>
+              </div>
+
+              <div id="deploy-state-banner" class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">Loading installation state…</div>
+
+              <div class="oxy-card-grid">
+                <div class="oxy-card"><span class="oxy-card-sub">Current application version</span><strong id="deploy-current-version" class="oxy-card-title">—</strong><span id="deploy-recorded-version" class="oxy-card-sub">—</span></div>
+                <div class="oxy-card"><span class="oxy-card-sub">Installation state</span><strong id="deploy-install-state" class="oxy-card-title">—</strong><span id="deploy-install-state-note" class="oxy-card-sub">—</span></div>
+                <div class="oxy-card"><span class="oxy-card-sub">Schema &amp; migration registry</span><strong id="deploy-schema-version" class="oxy-card-title">—</strong><span id="deploy-registry-note" class="oxy-card-sub">—</span></div>
+                <div class="oxy-card"><span class="oxy-card-sub">Verified backups</span><strong id="deploy-backup-count" class="oxy-card-title">0</strong><span id="deploy-last-backup" class="oxy-card-sub">—</span></div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Installation checks</h4><p>Multiple independent signals are inspected before any upgrade or installation action is allowed.</p></div>
+                <div id="deploy-checks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Pending migrations</h4><p>Review these database changes before deploying. Destructive operations (drop, truncate, rename, reseed, reset) are prohibited automatically.</p></div>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+                  <table class="w-full text-left text-xs oxy-data-table">
+                    <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th class="py-2.5 px-3">Migration</th>
+                        <th class="py-2.5 px-3">Description</th>
+                        <th class="py-2.5 px-3">Schema</th>
+                        <th class="py-2.5 px-3">Mode</th>
+                        <th class="py-2.5 px-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody id="deploy-pending-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Upload release ZIP</h4><p>Upload a signed release package built from the OxyFit source tree. Only validated, non-executable, non-protected files are accepted.</p></div>
+                <div class="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                  <input type="file" id="deploy-zip-input" accept=".zip,application/zip" class="flex-1 text-xs" />
+                  <button type="button" data-oxy-save="1" data-required-root="1" onclick="deploymentUploadZip()" class="oxy-btn oxy-btn-primary shrink-0"><span class="material-symbols-outlined">upload_file</span>Upload &amp; Validate</button>
+                </div>
+                <p id="deploy-upload-note" class="text-[11px] text-slate-500 mt-2">The archive is stored outside the webroot, checked for unsafe paths, hidden files, executables, protected files, version metadata and runtime compatibility before preview.</p>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Uploaded packages</h4><p>Newest first. Preview validates the staged release; Deploy starts the verified upgrade workflow.</p></div>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+                  <table class="w-full text-left text-xs oxy-data-table">
+                    <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th class="py-2.5 px-3">Uploaded</th>
+                        <th class="py-2.5 px-3">Package</th>
+                        <th class="py-2.5 px-3">Version</th>
+                        <th class="py-2.5 px-3">Status</th>
+                        <th class="py-2.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="deploy-uploads-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div id="deploy-preview-box" class="oxy-section hidden">
+                <div class="oxy-section-head"><h4>Release preview</h4><p id="deploy-preview-summary">Validate a package to see compatibility checks and migrations.</p></div>
+                <div id="deploy-preview-content" class="space-y-3 text-xs"></div>
+                <div class="flex flex-wrap gap-2 pt-2">
+                  <button type="button" id="deploy-start-btn" data-oxy-save="1" data-required-root="1" onclick="deploymentStartUpgrade()" class="oxy-btn oxy-btn-primary"><span class="material-symbols-outlined">rocket_launch</span>Start Verified Upgrade</button>
+                </div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Deployment progress &amp; history</h4><p>Every step, migration result, rollback and recovery recommendation is recorded in the audit trail.</p></div>
+                <div id="deploy-latest-run" class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 space-y-2">No deployment runs yet.</div>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container mt-3">
+                  <table class="w-full text-left text-xs oxy-data-table">
+                    <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th class="py-2.5 px-3">Started</th>
+                        <th class="py-2.5 px-3">Mode</th>
+                        <th class="py-2.5 px-3">Version</th>
+                        <th class="py-2.5 px-3">Status</th>
+                        <th class="py-2.5 px-3">Summary</th>
+                      </tr>
+                    </thead>
+                    <tbody id="deploy-runs-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Backups &amp; recovery</h4><p>Verified backups include the database, configuration/secrets, uploads and release metadata, stored outside the webroot. Restoring a backup is an explicit maintenance operation and always creates a fresh safety backup first.</p></div>
+                <div class="flex flex-wrap gap-2 mb-3">
+                  <button type="button" data-oxy-save="1" data-required-root="1" onclick="deploymentCreateBackup()" class="oxy-btn oxy-btn-primary"><span class="material-symbols-outlined">backup</span>Create Verified Backup</button>
+                </div>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+                  <table class="w-full text-left text-xs oxy-data-table">
+                    <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th class="py-2.5 px-3">Created</th>
+                        <th class="py-2.5 px-3">Type</th>
+                        <th class="py-2.5 px-3">Version</th>
+                        <th class="py-2.5 px-3">Contents</th>
+                        <th class="py-2.5 px-3">Status</th>
+                        <th class="py-2.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="deploy-backups-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Previous release snapshots</h4><p>Safe previous-release restore switches application files back and verifies health. The database is never rolled back automatically because newer customer transactions may exist.</p></div>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+                  <table class="w-full text-left text-xs oxy-data-table">
+                    <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th class="py-2.5 px-3">Snapshot</th>
+                        <th class="py-2.5 px-3">Version</th>
+                        <th class="py-2.5 px-3">Files</th>
+                        <th class="py-2.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="deploy-releases-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Deployment log</h4><p>Sanitised recent deployment events. Secrets, credentials and server paths are never shown.</p></div>
+                <div id="deploy-logs-box" class="max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] font-mono text-slate-700 space-y-1">No log entries yet.</div>
+              </div>
             </div>
           </div>
 

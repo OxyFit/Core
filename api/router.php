@@ -281,6 +281,7 @@ require_once __DIR__ . '/routes/support_member.php';
 require_once __DIR__ . '/routes/auth_google.php';
 require_once __DIR__ . '/routes/crm.php';
 require_once __DIR__ . '/routes/demo_data.php';
+require_once __DIR__ . '/routes/deployment.php';
 require_once __DIR__ . '/routes/platform_modules.php';
 
 try {
@@ -292,6 +293,7 @@ try {
     handleCommsAdminRoutes($path, $method);
     handleSupportAndMemberRoutes($path, $method);
     handleDemoDataRoutes($path, $method);
+    handleDeploymentRoutes($path, $method);
     handleCrmRoutes($path, $method);
     handlePlatformModuleRoutes($path, $method);
 } catch (Throwable $e) {

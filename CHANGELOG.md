@@ -3,6 +3,19 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
+
+### Features
+- Added a production-safe ZIP deployment engine for existing installations with multi-signal installation-state detection (`not_installed`, `installation_incomplete`, `existing_installation`, `upgrade_available`, `upgrade_in_progress`, `upgrade_completed`, `upgrade_failed`, `recovery_required`, `ambiguous`).
+- Added platform-administrator-only Deployment panel and `/api/deployment/*` routes with CSRF, step-up re-authentication, rate limiting, sanitized responses/logs and single-run deployment locking.
+- Added strict ZIP validation (traversal/absolute/symlink/hidden/executable/protected-path/required-file/metadata/version/size checks), isolated staging extraction, PHP syntax and runtime compatibility checks.
+- Added versioned `includes/deployment_migrations.php` catalog with dependency/conflict/checksum validation, destructive-operation rejection, transactional execution tracking, MySQL implicit-commit awareness and partial-failure recovery state.
+- Added verified pre-deployment backups (MySQL streamed JSON, SQLite `VACUUM INTO` + integrity/row-count checks, config/secrets, uploads, release metadata), tamper detection, explicit authorisation-gated restore with pre-restore safety backup, previous-release code restore and automatic code-only rollback.
+- Added setup-wizard install-state gating that never treats an existing production database as a fresh install and removes destructive overwrite/reset options.
+
+### Documentation
+- Documented ZIP creation, deployment workflow, first-time installation, existing upgrades, backup verification, explicit restore, previous-release recovery, rollback, migration authoring and troubleshooting in `DEPLOYMENT.md`.
+
 ## [2.1.0] — 2026-12-27 — Ecosystem release 2026.12.27
 
 ### Features

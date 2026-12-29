@@ -8,7 +8,7 @@ This project folder is the complete OxyFit application. Create release archives 
 
 ### Release archives (same version for every package)
 
-Run `./scripts/package-release.sh` from the project folder to build four archives using the version in `version.txt`:
+Run `./scripts/package-release.sh` from the project folder to build four archives using the version in `version.txt`. The Core ZIP can be uploaded and applied to existing installations through the platform-administrator-only **Deployment** panel (staged validation, verified backup, versioned migrations, health checks and automatic code rollback); see `DEPLOYMENT.md` §6 for the full production deployment, backup, restore and recovery workflow:
 
 - `oxyfit-core-<version>.zip` — core application for the app host (no `public/`, `legal/`, local database, secrets, install lock, tests or runtime uploads/backups content).
 - `oxyfit-public-<version>.zip` — contents of `public/` for the public website host `https://www.oxyfit.org/` (includes `_domains.php`, assets, data and the docs renderer; canonical docs links always point to `https://docs.oxyfit.org/` and legal links to `https://legal.oxyfit.org/`).

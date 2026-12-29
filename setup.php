@@ -10,6 +10,72 @@ if (session_status() === PHP_SESSION_NONE) {
 
 $lockFile = __DIR__ . '/config/installed.lock';
 $configFile = __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/deployment.php';
+
+function setupDetectionState(?PDO $pdo = null, array $extra = []): array {
+    $opts = ['root' => __DIR__];
+    if ($pdo instanceof PDO) $opts['pdo'] = $pdo;
+    $opts = array_merge($opts, $extra);
+    $state = oxyfitDeploymentDetectState($opts);
+    $state['message'] = oxyfitDeploymentStripPaths((string)($state['message'] ?? ''), $opts);
+    return $state;
+}
+
+function setupScenarioForState(array $state, int $existingTables): array {
+    $key = (string)($state['state'] ?? 'not_installed');
+    if ($key === 'not_installed' && $existingTables === 0) {
+        return ['code' => 'A', 'label' => 'Fresh installation', 'detail' => 'No existing database content or installation files were detected.'];
+    }
+    if (in_array($key, ['existing_installation', 'upgrade_completed'], true)) {
+        return ['code' => 'B', 'label' => 'Existing installation', 'detail' => 'An installed OxyFit database and installation files were detected. Existing data will be preserved.'];
+    }
+    if (in_array($key, ['upgrade_available', 'upgrade_failed'], true)) {
+        return ['code' => 'C', 'label' => 'Existing database with pending migrations', 'detail' => 'An existing installation needs pending migrations applied through the verified deployment flow.'];
+    }
+    if (in_array($key, ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_in_progress'], true)) {
+        return ['code' => 'REVIEW', 'label' => 'Administrator review required', 'detail' => (string)($state['message'] ?? 'Installation state requires administrator review.')];
+    }
+    return ['code' => 'REVIEW', 'label' => 'Installation state requires review', 'detail' => (string)($state['message'] ?? '')];
+}
+
+function setupPublicState(array $state, int $existingTables = 0): array {
+    $scenario = setupScenarioForState($state, $existingTables);
+    $checks = [];
+    foreach ((array)($state['checks'] ?? []) as $c) {
+        $checks[] = [
+            'id' => (string)($c['id'] ?? ''),
+            'label' => (string)($c['label'] ?? ''),
+            'ok' => !empty($c['ok']),
+            'detail' => (string)($c['detail'] ?? ''),
+        ];
+    }
+    $pending = [];
+    foreach ((array)($state['pendingMigrations'] ?? []) as $m) {
+        $pending[] = [
+            'id' => (string)($m['id'] ?? ''),
+            'description' => (string)($m['description'] ?? ''),
+            'status' => (string)($m['status'] ?? ''),
+            'blocking' => !empty($m['blocking']),
+            'reason' => (string)($m['reason'] ?? ''),
+        ];
+    }
+    return [
+        'state' => (string)($state['state'] ?? 'not_installed'),
+        'label' => (string)($state['label'] ?? ''),
+        'message' => (string)($state['message'] ?? ''),
+        'scenario' => $scenario,
+        'requiresAdminReview' => !empty($state['requiresAdminReview']),
+        'safeToUpgrade' => !empty($state['safeToUpgrade']),
+        'safeToInstallFresh' => !empty($state['safeToInstallFresh']),
+        'checks' => $checks,
+        'pendingMigrations' => $pending,
+        'versions' => [
+            'appVersion' => (string)($state['versions']['appVersion'] ?? ''),
+            'recordedAppVersion' => (string)($state['versions']['recordedAppVersion'] ?? ''),
+            'schemaVersion' => (string)($state['versions']['schemaVersion'] ?? ''),
+        ],
+    ];
+}
 
 function buildSetupRequirements() {
     $uploadsDir = __DIR__ . '/uploads';
@@ -316,6 +382,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
             }
             $pdo = new PDO('sqlite:' . $sqliteFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $audit = inspectSchemaAgainstCodebase($pdo);
+            $targetState = setupDetectionState($pdo);
+            $publicState = setupPublicState($targetState, (int)$audit['existingCount']);
             echo json_encode([
                 'success' => true,
                 'dbName' => basename($sqliteFile),
@@ -323,8 +391,9 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
                 'missingTables' => $audit['missingTables'],
                 'missingColumns' => $audit['missingColumns'],
                 'needsMigration' => $audit['needsMigration'],
+                'installationState' => $publicState,
                 'message' => $audit['existingCount'] > 0
-                    ? "Connected to existing SQLite DB ({$audit['existingCount']} tables found). Choose whether to verify/repair schema or wipe fresh."
+                    ? "Connected to existing SQLite DB ({$audit['existingCount']} tables found). Existing customer data is protected; fresh overwrite is disabled."
                     : 'SQLite database path verified cleanly and ready for fresh installation.'
             ]);
             exit;
@@ -366,8 +435,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
         }
 
         $msg = $audit['existingCount'] > 0
-            ? "Connected to '{$dbName}' ({$audit['existingCount']} existing tables detected). Choose below whether to continue & sync missing tables/columns or clear tables for a fresh install."
+            ? "Connected to '{$dbName}' ({$audit['existingCount']} existing tables detected). Existing customer data is protected; fresh overwrite is disabled."
             : "Database connection & credentials verified for '{$dbName}'. Ready to build fresh schema.";
+        $targetState = setupDetectionState($dbSelected ? $pdo : null);
+        $publicState = setupPublicState($targetState, (int)$audit['existingCount']);
 
         echo json_encode([
             'success' => true,
@@ -376,6 +447,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
             'missingTables' => $audit['missingTables'],
             'missingColumns' => $audit['missingColumns'],
             'needsMigration' => $audit['needsMigration'],
+            'installationState' => $publicState,
             'message' => $msg
         ]);
         exit;
@@ -396,6 +468,11 @@ if (!$force && $installed) {
     header("Location: ./");
     exit;
 }
+// Multi-signal installation-state detection. Existing, incomplete, ambiguous or
+// recovery states are surfaced for administrator review and never installed over.
+$setupPreState = setupDetectionState(null, ['setupMode' => true]);
+$setupPreStatePublic = setupPublicState($setupPreState, 0);
+$setupBlocked = $installed || $setupPreState['state'] !== 'not_installed' || !empty($setupPreState['requiresAdminReview']) || !empty($setupPreState['staleLock']);
 
 if (empty($_SESSION['setup_csrf_token'])) {
     $_SESSION['setup_csrf_token'] = bin2hex(random_bytes(32));
@@ -461,6 +538,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Security Token Mismatch. Please refresh the page and try again.';
     } elseif (!$allRequirementsPassed) {
         $error = 'Step 0 prerequisite or directory permission checks failed. Please fix permissions before continuing.';
+    } elseif ($setupBlocked) {
+        $error = $setupPreStatePublic['label'] . ': ' . $setupPreStatePublic['message'] . ' Fresh installation is blocked to protect existing or incomplete installations. Existing installations must be upgraded through the verified Deployment workflow, and review states need an administrator to resolve them first.';
     } elseif ($dbDriver === 'sqlite' && $sqliteFileInput === null) {
         $error = 'SQLite database file must be a .sqlite file inside the application root directory.';
     } elseif ($dbDriver === 'mysql' && (empty($dbHost) || empty($dbName) || empty($dbUser))) {
@@ -575,27 +654,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             require_once __DIR__ . '/includes/migrations.php';
             require_once __DIR__ . '/includes/functions.php';
 
-            // Clear older DB tables if fresh mode selected
-            if ($overwriteDb) {
-                if ($dbDriver === 'sqlite') {
-                    $pdo->exec('PRAGMA foreign_keys = OFF;');
-                    $existingTbls = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN);
-                    foreach ($existingTbls as $tName) {
-                        $pdo->exec("DROP TABLE IF EXISTS `" . str_replace('`', '', $tName) . "`");
-                    }
-                    $pdo->exec('PRAGMA foreign_keys = ON;');
+            // Never drop, reset, reseed or overwrite an existing database from setup.
+            // Fresh installation is only permitted when every independent signal agrees
+            // that no installation or database content exists.
+            $targetState = setupDetectionState($pdo);
+            $preAudit = inspectSchemaAgainstCodebase($pdo);
+            $existingTableCount = 0;
+            try {
+                if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                    $existingTableCount = (int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchColumn();
                 } else {
-                    $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");
-                    $existingTbls = $pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
-                    foreach ($existingTbls as $tName) {
-                        $pdo->exec("DROP TABLE IF EXISTS `" . str_replace('`', '', $tName) . "`");
-                    }
-                    $pdo->exec("SET FOREIGN_KEY_CHECKS = 1");
+                    $existingTableCount = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn();
                 }
+            } catch (Throwable $countErr) {
+                $existingTableCount = max($existingTableCount, (int)($preAudit['existingCount'] ?? 0));
+            }
+            $targetPublicState = setupPublicState($targetState, $existingTableCount);
+            if ($existingTableCount > 0 || $targetState['state'] !== 'not_installed' || !empty($targetState['requiresAdminReview']) || $setupBlocked) {
+                $blockedMsg = 'Existing database or installation content was detected. Fresh installation is blocked to protect customer data, credentials, uploads and records.';
+                if (!empty($targetPublicState['scenario']['code']) && $targetPublicState['scenario']['code'] === 'REVIEW') {
+                    $blockedMsg .= ' ' . $targetPublicState['scenario']['detail'];
+                } elseif (in_array($targetPublicState['scenario']['code'] ?? '', ['B', 'C'], true)) {
+                    $blockedMsg .= ' Use the verified Deployment upgrade workflow from the administrator portal instead.';
+                }
+                throw new Exception($blockedMsg);
+            }
+            // Existing installations are blocked above; this flag never triggers destructive SQL.
+            if ($overwriteDb) {
+                $overwriteDb = false;
             }
 
-            // Create/verify all required codebase tables & columns
-            $preAudit = inspectSchemaAgainstCodebase($pdo);
+            // Create/verify all required codebase tables & columns on a verified-empty database.
             if ($dbDriver !== 'sqlite') {
                 $schemaFile = __DIR__ . '/schema.sql';
                 if (file_exists($schemaFile)) {
@@ -609,7 +698,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
             runDatabaseMigrations($pdo);
+            // Bootstrap the versioned deployment migration registry idempotently.
+            $setupCatalog = oxyfitDeploymentMigrationCatalog();
+            $setupMigrations = oxyfitDeploymentRunMigrations($pdo, $setupCatalog, [
+                'actor' => 'setup',
+                'autoBootstrapRegistry' => true,
+            ]);
+            if (empty($setupMigrations['success'])) {
+                throw new Exception('Installation registry initialization failed: ' . (string)($setupMigrations['error'] ?? 'unknown error'));
+            }
             $postAudit = inspectSchemaAgainstCodebase($pdo);
+            try {
+                $setupReleaseMeta = oxyfitDeploymentReadReleaseMeta(__DIR__);
+                if (!empty($setupReleaseMeta['appVersion'])) {
+                    oxyfitDeploymentUpsertConfigValue($pdo, 'app_version_installed', (string)$setupReleaseMeta['appVersion']);
+                }
+                if (!empty($setupMigrations['schemaVersionAfter'])) {
+                    oxyfitDeploymentUpsertConfigValue($pdo, 'schema_version', (string)$setupMigrations['schemaVersionAfter']);
+                }
+                oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_status', 'installed');
+            } catch (Throwable $metaErr) {
+                error_log('[Setup Deployment Meta] ' . $metaErr->getMessage());
+            }
 
             // Persist optional first-run branding (logo, icon-only logo, login background)
             $brandingApplied = [];
@@ -840,7 +950,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'username' => $dbDriver === 'sqlite' ? 'sqlite_local' : $dbUser,
                     'password' => $dbDriver === 'sqlite' ? '' : $dbPass,
                     'sqliteFile' => $dbDriver === 'sqlite' ? $sqliteFileInput : '',
-                    'mode' => $overwriteDb ? 'Fresh Install (Older tables cleared)' : 'Synced / Verified Existing DB',
+                    'mode' => 'Verified Fresh Install (empty database)',
                     'tablesVerified' => $postAudit['existingCount'],
                     'repairedTables' => $preAudit['missingTables'],
                     'repairedColumns' => $preAudit['missingColumns']
@@ -1191,6 +1301,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
           }
         </script>
+      <?php elseif ($setupBlocked): ?>
+        <div class="p-5 rounded-[12px] bg-amber-50 border border-amber-200 space-y-4 text-xs">
+          <div class="flex items-start gap-3">
+            <span class="material-symbols-outlined text-amber-700 text-2xl">shield</span>
+            <div>
+              <div class="text-sm font-bold text-amber-950"><?= htmlspecialchars($setupPreStatePublic['label']) ?> — Fresh installation blocked</div>
+              <p class="text-amber-800 mt-1"><?= htmlspecialchars($setupPreStatePublic['message']) ?></p>
+              <p class="text-amber-800 mt-2">Scenario <?= htmlspecialchars($setupPreStatePublic['scenario']['code']) ?>: <strong><?= htmlspecialchars($setupPreStatePublic['scenario']['label']) ?></strong> — <?= htmlspecialchars($setupPreStatePublic['scenario']['detail']) ?></p>
+            </div>
+          </div>
+          <div class="bg-white rounded-[12px] border border-amber-200 divide-y divide-amber-100">
+            <?php foreach ($setupPreStatePublic['checks'] as $chk): ?>
+              <div class="flex items-center justify-between gap-3 px-3 py-2">
+                <div class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-base <?= $chk['ok'] ? 'text-emerald-600' : 'text-amber-600' ?>"><?= $chk['ok'] ? 'check_circle' : 'warning' ?></span>
+                  <span class="font-semibold text-slate-800"><?= htmlspecialchars($chk['label']) ?></span>
+                </div>
+                <span class="text-[11px] text-slate-600 text-right"><?= htmlspecialchars($chk['detail']) ?></span>
+              </div>
+            <?php endforeach; ?>
+          </div>
+          <div class="text-[11px] text-amber-900 bg-white p-3 rounded-[12px] border border-amber-200 space-y-1">
+            <div class="font-bold">Required next step for administrator</div>
+            <?php if ($installed): ?>
+              <p>Sign in to the portal as ROOT and open <strong>Administration → Deployment</strong> to preview, back up and apply upgrades safely. Setup never overwrites an existing installation or its database.</p>
+            <?php elseif (!empty($setupPreState['staleLock']) || ($setupPreStatePublic['state'] ?? '') === 'recovery_required'): ?>
+              <p>An interrupted deployment may have left a protection lock. Review deployment logs and follow the recovery procedure before any further changes. Automatic fresh installation remains blocked.</p>
+            <?php else: ?>
+              <p>Verify that the correct database is configured and that the application files match the server. Ambiguous or incomplete states require administrator review before installing.</p>
+            <?php endif; ?>
+          </div>
+        </div>
       <?php else: ?>
 
         <form method="POST" id="wizard-form" autocomplete="off" class="space-y-6" novalidate>
@@ -1267,7 +1409,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <span class="material-symbols-outlined text-red-600 text-xl">database</span>
                 <span>Step 3 of 10: Database Configuration</span>
               </h2>
-              <p class="text-xs text-slate-500">Choose SQLite or MySQL, enter connection details and run a live connection test. Existing databases can be synced or cleared.</p>
+              <p class="text-xs text-slate-500">Choose SQLite or MySQL, enter connection details and run a live connection test. Fresh installation is only allowed on a verified-empty database; existing installations upgrade through Deployment.</p>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label class="flex items-center gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
@@ -1765,7 +1907,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       const dbName = drv === 'sqlite' ? (setupVal('sqlite_file') || 'oxyfit_manager.sqlite') : (setupVal('db_name') || '-');
       const modeVal = document.querySelector('input[name="db_mode"]:checked')?.value || 'sync';
       setText('summary-db', `${drv.toUpperCase()} (${host} / ${dbName})`);
-      setText('summary-db-mode', modeVal === 'fresh' ? 'Fresh setup (clears older tables)' : 'Verify / create missing tables & columns');
+      setText('summary-db-mode', 'Verified fresh installation (existing data protected; no tables are dropped)');
       const appTitle = setupVal('app_title') || setupVal('org_name') || 'OxyFit';
       const tz = setupVal('app_timezone') || 'Default';
       setText('summary-app', `${appTitle} • ${tz}${setupVal('app_url') ? ' • ' + setupVal('app_url') : ''}`);
@@ -1995,25 +2137,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           status.className = 'p-3.5 rounded-[12px] text-xs font-semibold flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200';
           status.innerHTML = `<span class="material-symbols-outlined text-emerald-600 text-base">check_circle</span><span>${escSetupHtml(data.message)}</span>`;
 
-          if (data.existingTables && data.existingTables > 0) {
+          const instState = data.installationState || {};
+          const scenarioCode = instState.scenario && instState.scenario.code ? instState.scenario.code : 'A';
+          const hasExisting = !!(data.existingTables && data.existingTables > 0) || scenarioCode !== 'A' || (instState.state && instState.state !== 'not_installed');
+          if (hasExisting) {
             const missT = (data.missingTables || []).length;
             const missC = (data.missingColumns || []).length;
             const diffTxt = (missT || missC)
               ? `Detected <strong>${missT}</strong> missing table(s) and <strong>${missC}</strong> missing column(s) needed by this codebase.`
-              : `All required codebase tables and columns are already present.`;
+              : `Required codebase tables and columns are present.`;
+            const stateLabel = instState.label || 'Existing installation data detected';
+            const stateMsg = instState.message || 'Existing customer data is protected.';
+            const scenarioTxt = instState.scenario ? `${instState.scenario.code}: ${instState.scenario.label} — ${instState.scenario.detail}` : '';
             optionsContainer.innerHTML = `
-              <div class="font-bold text-amber-950">Existing Database Detected (${Number(data.existingTables) || 0} tables in '${escSetupHtml(data.dbName)}')</div>
-              <div class="text-amber-800">${diffTxt} Select how to proceed:</div>
-              <label class="flex items-start gap-2.5 p-2.5 bg-white rounded-[12px] border border-amber-300 cursor-pointer">
-                <input type="radio" name="db_mode" value="sync" checked class="mt-0.5 text-red-600" />
-                <div><strong class="text-slate-900">Continue with Existing Database (Recommended)</strong><span class="block text-[11px] text-slate-600">Keep existing data and automatically create any missing tables &amp; columns required by the code.</span></div>
-              </label>
-              <label class="flex items-start gap-2.5 p-2.5 bg-white rounded-[12px] border border-red-200 cursor-pointer">
-                <input type="radio" name="db_mode" value="fresh" class="mt-0.5 text-red-600" />
-                <div><strong class="text-red-700">Fresh Setup (Clear All Existing Tables)</strong><span class="block text-[11px] text-slate-600">Drop older tables in '${escSetupHtml(data.dbName)}' and build a completely clean database from scratch.</span></div>
-              </label>
+              <div class="font-bold text-amber-950">${escSetupHtml(stateLabel)} (${Number(data.existingTables) || 0} tables in '${escSetupHtml(data.dbName)}')</div>
+              <div class="text-amber-800">${escSetupHtml(stateMsg)} ${diffTxt}</div>
+              ${scenarioTxt ? `<div class="text-amber-900 font-semibold">${escSetupHtml(scenarioTxt)}</div>` : ''}
+              <div class="p-2.5 bg-white rounded-[12px] border border-amber-300 text-amber-900">
+                <strong>Fresh setup is blocked here to protect existing databases.</strong> Existing installations must be upgraded through the verified Deployment workflow in the administrator portal (Administration → Deployment). No tables will be dropped, reset or overwritten.
+              </div>
             `;
             optionsContainer.classList.remove('hidden');
+            isDbTestedAndVerified = false;
+            updateStepUI();
+            return false;
           }
           return true;
         } else {

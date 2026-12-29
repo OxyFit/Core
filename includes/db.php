@@ -16,6 +16,28 @@ function getDbLastError() {
     return $__oxyfit_db_last_error ?? null;
 }
 
+/**
+ * Automatic request-time migrations must never run while a deployment owns the
+ * live schema (config/deployment.lock present) or when explicitly disabled.
+ */
+function oxyfitAutoMigrationsSuppressed(): bool {
+    if (defined('OXYFIT_SKIP_AUTO_MIGRATIONS') && OXYFIT_SKIP_AUTO_MIGRATIONS) {
+        return true;
+    }
+    $env = getenv('OXYFIT_SKIP_AUTO_MIGRATIONS');
+    if ($env !== false && in_array(strtolower(trim((string)$env)), ['1', 'true', 'yes', 'on'], true)) {
+        return true;
+    }
+    $lockFile = __DIR__ . '/../config/deployment.lock';
+    if (is_file($lockFile)) {
+        // Active lock: a deployment is upgrading the schema right now.
+        // Stale lock: an interrupted deployment requires administrator review.
+        // In both cases request-time schema mutation must stay paused.
+        return true;
+    }
+    return false;
+}
+
 function getDB($forceReconnect = false) {
     static $pdo = null;
     static $migrated = false;
@@ -72,11 +94,13 @@ function getDB($forceReconnect = false) {
     // 3. Run idempotent migrations & seed once per request lifecycle
     if ($pdo !== null && !$migrated) {
         $migrated = true;
-        try {
-            runDatabaseMigrations($pdo);
-        } catch (Throwable $me) {
-            $__oxyfit_db_last_error = $me->getMessage();
-            error_log('[DB Migration Error] ' . $me->getMessage());
+        if (!oxyfitAutoMigrationsSuppressed()) {
+            try {
+                runDatabaseMigrations($pdo);
+            } catch (Throwable $me) {
+                $__oxyfit_db_last_error = $me->getMessage();
+                error_log('[DB Migration Error] ' . $me->getMessage());
+            }
         }
     }
 

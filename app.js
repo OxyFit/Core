@@ -1226,7 +1226,7 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
     if (tabId === 'admin-settings') {
       // Core Branding & Config is ROOT-only. Authorised Administrator/pricing managers can manage Platform Pricing.
-      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data'];
+      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'deployment', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data'];
       if (adminSec === 'pricing' && canManagePlatformPricing()) return true;
       return !adminSec || !rootOnlySecs.includes(adminSec);
     }
@@ -3842,6 +3842,7 @@ function switchAdminSection(secName, pushHistory = true) {
   if (secName === 'notifications') loadNotificationsCenter();
   if (secName === 'workflows') renderWorkflowsSection();
   if (secName === 'versions') renderVersionsSection();
+  if (secName === 'deployment') loadDeploymentSection();
   if (secName === 'emails') loadAdminEmailLogs();
   if (secName === 'exports') renderExportsCenter();
   if (secName === 'logs') renderSystemLogsSection();
@@ -15460,6 +15461,495 @@ document.addEventListener('DOMContentLoaded', () => {
   else attachObserver();
 })();
 
+
+/* ==========================================================================
+   ROOT DEPLOYMENT & UPGRADES UI
+   ========================================================================== */
+const oxyDeploymentState = { data: null, preview: null, previewUploadId: '', busy: false };
+
+function deploymentEsc(v) { return escHtml(v === null || v === undefined ? '' : String(v)); }
+
+function deploymentFmtDate(v) {
+  if (!v) return '—';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleString();
+}
+
+function deploymentBadge(status) {
+  const s = String(status || '').toLowerCase();
+  const ok = ['completed', 'existing_installation', 'upgrade_completed', 'verified', 'safe'].includes(s);
+  const warn = ['upgrade_available', 'upgrade_in_progress', 'upgrade_failed', 'pending', 'running', 'not_installed', 'installation_incomplete'].includes(s);
+  const bad = ['failed', 'recovery_required', 'ambiguous', 'rejected', 'blocked', 'error'].includes(s);
+  const cls = ok ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (bad ? 'bg-red-50 text-red-700 border-red-200' : (warn ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200'));
+  return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${cls}">${deploymentEsc(String(status || 'unknown').replace(/_/g, ' ').toUpperCase())}</span>`;
+}
+
+function deploymentRenderState(data) {
+  const inst = (data && data.installation) || {};
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  const banner = document.getElementById('deploy-state-banner');
+  if (banner) {
+    const bad = ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_failed'].includes(inst.state);
+    const warn = ['upgrade_in_progress', 'upgrade_available', 'not_installed'].includes(inst.state);
+    banner.className = 'p-3.5 rounded-xl border text-xs ' + (bad
+      ? 'border-red-200 bg-red-50 text-red-900'
+      : (warn ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'));
+    const lockNote = inst.activeLock && inst.activeLock.runId
+      ? ` Deployment in progress (${inst.activeLock.mode || 'operation'}), started ${deploymentFmtDate(inst.activeLock.startedAt)}.`
+      : (inst.staleLock ? ' A stale deployment lock requires administrator review before continuing.' : '');
+    const reviewNote = inst.requiresAdminReview ? ' Administrator review is required before changes can be made.' : '';
+    banner.innerHTML = `<strong class="block text-sm mb-0.5">${deploymentEsc(inst.label || 'Installation state unknown')}</strong><span>${deploymentEsc(inst.message || '')}${deploymentEsc(lockNote + reviewNote)}</span>`;
+  }
+  const versions = inst.versions || {};
+  setText('deploy-current-version', versions.appVersion ? 'v' + versions.appVersion : '—');
+  setText('deploy-recorded-version', versions.recordedAppVersion ? 'Recorded installation: v' + versions.recordedAppVersion + (versions.ecosystemRelease ? ' · ' + versions.ecosystemRelease : '') : (versions.ecosystemRelease || 'Not recorded in database yet'));
+  setText('deploy-install-state', String(inst.state || 'unknown').replace(/_/g, ' '));
+  setText('deploy-install-state-note', inst.safeToUpgrade ? 'Safe to upgrade with verified workflow' : (inst.requiresAdminReview ? 'Requires administrator review' : 'No automatic upgrade'));
+  setText('deploy-schema-version', versions.schemaVersion ? 'Schema ' + versions.schemaVersion : 'Schema not recorded');
+  const reg = inst.registry || {};
+  setText('deploy-registry-note', reg.hasRegistry ? `${Number(reg.completedCount || 0)}/${Number(reg.migrationCount || 0)} migrations recorded · ${versions.dbDriver ? String(versions.dbDriver).toUpperCase() : 'DB'}` : 'Migration registry not initialised yet (initialised safely on first deploy)');
+  const backups = Array.isArray(data && data.backups) ? data.backups : [];
+  setText('deploy-backup-count', String(backups.length));
+  const lastBkp = backups[0];
+  setText('deploy-last-backup', lastBkp ? `Latest: ${lastBkp.backupType || 'backup'} · ${deploymentFmtDate(lastBkp.createdAt)}` : 'No verified backups yet');
+
+  const checksEl = document.getElementById('deploy-checks-list');
+  if (checksEl) {
+    const checks = Array.isArray(inst.checks) ? inst.checks : [];
+    checksEl.innerHTML = checks.length ? checks.map(c => `
+      <div class="flex items-start gap-2 p-2.5 rounded-xl border ${c.ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}">
+        <span class="material-symbols-outlined text-[16px] ${c.ok ? 'text-emerald-600' : 'text-amber-600'}">${c.ok ? 'check_circle' : 'warning'}</span>
+        <div class="min-w-0"><strong class="block text-slate-900">${deploymentEsc(c.label || c.id)}</strong><span class="text-slate-600">${deploymentEsc(c.detail || '')}</span></div>
+      </div>`).join('') : '<div class="text-slate-400">No checks available.</div>';
+  }
+
+  const pendingBody = document.getElementById('deploy-pending-body');
+  if (pendingBody) {
+    const pending = Array.isArray(inst.pendingMigrations) ? inst.pendingMigrations : [];
+    if (!pending.length) {
+      pendingBody.innerHTML = '<tr><td colspan="5" class="py-4 px-3 text-center text-slate-400">No pending migrations. Current database schema matches the release catalog.</td></tr>';
+    } else {
+      pendingBody.innerHTML = pending.map(m => `<tr>
+        <td class="py-2.5 px-3 font-mono text-[11px]">${deploymentEsc(m.id)}</td>
+        <td class="py-2.5 px-3">${deploymentEsc(m.description || '—')}${m.reason ? `<span class="block text-[10px] text-amber-700">${deploymentEsc(m.reason)}</span>` : ''}</td>
+        <td class="py-2.5 px-3">${deploymentEsc(m.schemaVersion || '—')}</td>
+        <td class="py-2.5 px-3 text-[10px] text-slate-600">${m.transactional ? 'Transactional' : 'Non-transactional'}${m.mysqlImplicitCommit ? ' · MySQL DDL implicit commit' : ''}${m.destructive ? ' · DESTRUCTIVE BLOCKED' : ''}</td>
+        <td class="py-2.5 px-3">${deploymentBadge(m.blocking ? 'blocked' : (m.status || 'pending'))}</td>
+      </tr>`).join('');
+    }
+  }
+
+  const uploadsBody = document.getElementById('deploy-uploads-body');
+  if (uploadsBody) {
+    const uploads = Array.isArray(data && data.uploads) ? data.uploads : [];
+    if (!uploads.length) {
+      uploadsBody.innerHTML = '<tr><td colspan="5" class="py-4 px-3 text-center text-slate-400">No release packages uploaded yet.</td></tr>';
+    } else {
+      uploadsBody.innerHTML = uploads.map(u => `<tr>
+        <td class="py-2.5 px-3 whitespace-nowrap">${deploymentEsc(deploymentFmtDate(u.uploadedAt))}</td>
+        <td class="py-2.5 px-3 max-w-[220px] truncate" title="${deploymentEsc(u.originalName || '')}">${deploymentEsc(u.originalName || 'release.zip')}</td>
+        <td class="py-2.5 px-3">${u.version ? 'v' + deploymentEsc(u.version) : '—'}</td>
+        <td class="py-2.5 px-3">${deploymentBadge(u.status || 'uploaded')}</td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap">
+          ${u.zipPresent ? `<button type="button" data-oxy-save-skip="1" onclick="deploymentPreviewUpload('${deploymentEsc(u.uploadId)}')" class="oxy-btn text-[11px] px-2.5 py-1 mr-1">Preview</button>
+          <button type="button" data-oxy-save-skip="1" data-required-root="1" onclick="deploymentDeployUpload('${deploymentEsc(u.uploadId)}')" class="oxy-btn oxy-btn-primary text-[11px] px-2.5 py-1">Deploy</button>` : '<span class="text-slate-400">ZIP unavailable</span>'}
+        </td>
+      </tr>`).join('');
+    }
+  }
+
+  const runs = Array.isArray(data && data.runs) ? data.runs : [];
+  const latestRun = runs[0] || inst.lastRun || null;
+  const latestEl = document.getElementById('deploy-latest-run');
+  if (latestEl) {
+    if (!latestRun) {
+      latestEl.textContent = 'No deployment runs yet.';
+    } else {
+      const steps = Array.isArray(latestRun.steps) ? latestRun.steps : [];
+      const rb = latestRun.rollback || {};
+      latestEl.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2">
+          <strong class="text-slate-900">Latest deployment run</strong>
+          ${deploymentBadge(latestRun.status || 'unknown')}
+          <span class="text-slate-500">${deploymentEsc(latestRun.mode || '')} · ${deploymentEsc(latestRun.fromVersion ? 'v' + latestRun.fromVersion + ' → ' : '')}${deploymentEsc(latestRun.toVersion ? 'v' + latestRun.toVersion : '')} · ${deploymentEsc(deploymentFmtDate(latestRun.startedAt))}</span>
+        </div>
+        <div class="text-slate-700">${deploymentEsc(latestRun.summary || '')}</div>
+        ${latestRun.errorMessage ? `<div class="p-2.5 rounded-xl border border-red-200 bg-red-50 text-red-800"><strong>Error:</strong> ${deploymentEsc(latestRun.errorMessage)}</div>` : ''}
+        ${latestRun.requiresRecovery ? '<div class="p-2.5 rounded-xl border border-red-200 bg-red-50 text-red-800"><strong>Recovery required:</strong> Automatic changes are paused. Review the verified backup and migration status before retrying.</div>' : ''}
+        ${steps.length ? `<ul class="space-y-1">${steps.map(s => `<li class="flex items-start gap-2"><span class="material-symbols-outlined text-[15px] ${s.status === 'completed' || s.status === 'skipped' ? 'text-emerald-600' : (s.status === 'failed' ? 'text-red-600' : 'text-amber-600')}">${s.status === 'completed' || s.status === 'skipped' ? 'check_circle' : (s.status === 'failed' ? 'error' : 'pending')}</span><span><strong>${deploymentEsc(s.label || s.id)}:</strong> ${deploymentEsc(s.detail || s.status || '')}</span></li>`).join('')}</ul>` : ''}
+        ${rb && rb.performed ? `<div class="p-2.5 rounded-xl border border-slate-200 bg-white">Rollback performed: ${deploymentEsc(rb.reason || 'automatic recovery')}. Previous release restored: ${rb.restored ? 'yes' : 'needs review'}. Database backup restored automatically: no${rb.note ? ' — ' + deploymentEsc(rb.note) : ''}.</div>` : ''}
+        ${latestRun.recommendedRecovery ? `<div class="text-amber-800"><strong>Recommended recovery:</strong> ${deploymentEsc(latestRun.recommendedRecovery)}</div>` : ''}`;
+    }
+  }
+  const runsBody = document.getElementById('deploy-runs-body');
+  if (runsBody) {
+    if (!runs.length) {
+      runsBody.innerHTML = '<tr><td colspan="5" class="py-4 px-3 text-center text-slate-400">No deployment runs recorded yet.</td></tr>';
+    } else {
+      runsBody.innerHTML = runs.map(r => `<tr>
+        <td class="py-2.5 px-3 whitespace-nowrap">${deploymentEsc(deploymentFmtDate(r.startedAt))}</td>
+        <td class="py-2.5 px-3">${deploymentEsc(String(r.mode || '').replace(/_/g, ' '))}</td>
+        <td class="py-2.5 px-3">${r.fromVersion || r.toVersion ? deploymentEsc((r.fromVersion ? 'v' + r.fromVersion + ' → ' : '') + (r.toVersion ? 'v' + r.toVersion : '')) : '—'}</td>
+        <td class="py-2.5 px-3">${deploymentBadge(r.status || 'unknown')}</td>
+        <td class="py-2.5 px-3 max-w-[320px] truncate" title="${deploymentEsc(r.summary || '')}">${deploymentEsc(r.summary || r.errorMessage || '—')}</td>
+      </tr>`).join('');
+    }
+  }
+
+  const backupsBody = document.getElementById('deploy-backups-body');
+  if (backupsBody) {
+    const list = Array.isArray(data && data.backups) ? data.backups : [];
+    if (!list.length) {
+      backupsBody.innerHTML = '<tr><td colspan="6" class="py-4 px-3 text-center text-slate-400">No verified backups yet.</td></tr>';
+    } else {
+      backupsBody.innerHTML = list.map(b => `<tr>
+        <td class="py-2.5 px-3 whitespace-nowrap">${deploymentEsc(deploymentFmtDate(b.createdAt))}</td>
+        <td class="py-2.5 px-3">${deploymentEsc(String(b.backupType || 'backup').replace(/_/g, ' '))}</td>
+        <td class="py-2.5 px-3">${b.appVersion ? 'v' + deploymentEsc(b.appVersion) : '—'}</td>
+        <td class="py-2.5 px-3">${Number(b.tableCount || 0)} tables · ${Number(b.fileCount || 0)} files</td>
+        <td class="py-2.5 px-3">${deploymentBadge(b.verified ? 'verified' : 'pending')}</td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap">
+          <button type="button" data-oxy-save-skip="1" onclick="deploymentVerifyBackup('${deploymentEsc(b.backupId)}')" class="oxy-btn text-[11px] px-2.5 py-1 mr-1">Verify</button>
+          <button type="button" data-oxy-save-skip="1" data-required-root="1" onclick="deploymentRestoreBackup('${deploymentEsc(b.backupId)}')" class="oxy-btn oxy-btn-danger text-[11px] px-2.5 py-1">Restore…</button>
+        </td>
+      </tr>`).join('');
+    }
+  }
+
+  const releasesBody = document.getElementById('deploy-releases-body');
+  if (releasesBody) {
+    const releases = Array.isArray(data && data.releases) ? data.releases : [];
+    if (!releases.length) {
+      releasesBody.innerHTML = '<tr><td colspan="4" class="py-4 px-3 text-center text-slate-400">No release snapshots yet. A verified snapshot is created automatically before each upgrade.</td></tr>';
+    } else {
+      releasesBody.innerHTML = releases.map(rel => `<tr>
+        <td class="py-2.5 px-3 whitespace-nowrap">${deploymentEsc(deploymentFmtDate(rel.createdAt))}</td>
+        <td class="py-2.5 px-3">${rel.appVersion ? 'v' + deploymentEsc(rel.appVersion) : '—'}</td>
+        <td class="py-2.5 px-3">${Number(rel.fileCount || 0)} files</td>
+        <td class="py-2.5 px-3 text-right"><button type="button" data-oxy-save-skip="1" data-required-root="1" onclick="deploymentRestoreRelease('${deploymentEsc(rel.releaseId)}')" class="oxy-btn text-[11px] px-2.5 py-1">Restore Previous Release…</button></td>
+      </tr>`).join('');
+    }
+  }
+
+  const logs = Array.isArray(data && data.logs) ? data.logs : [];
+  const logsBox = document.getElementById('deploy-logs-box');
+  if (logsBox) {
+    if (!logs.length) {
+      logsBox.textContent = 'No deployment log entries yet.';
+    } else {
+      logsBox.innerHTML = logs.slice(-80).reverse().map(e => {
+        const d = e.data || {};
+        const summary = typeof d.summary === 'string' ? d.summary : '';
+        const detail = summary || JSON.stringify(d);
+        return `<div class="whitespace-pre-wrap break-words"><span class="text-slate-400">${deploymentEsc(e.at || '')}</span> <strong>${deploymentEsc(e.event || '')}</strong> ${deploymentEsc(String(detail).slice(0, 400))}</div>`;
+      }).join('');
+    }
+  }
+}
+
+function deploymentRenderPreview(preview) {
+  const box = document.getElementById('deploy-preview-box');
+  const content = document.getElementById('deploy-preview-content');
+  const summary = document.getElementById('deploy-preview-summary');
+  const startBtn = document.getElementById('deploy-start-btn');
+  if (!box || !content) return;
+  if (!preview) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const pkg = preview.package || {};
+  const cur = preview.current || {};
+  const inst = preview.installation || {};
+  if (summary) summary.textContent = `Package v${pkg.version || '?'} (${pkg.ecosystemRelease || 'release unset'}) vs installed v${cur.version || '?'} — ${inst.label || ''}`;
+  const checks = Array.isArray(preview.checks) ? preview.checks : [];
+  const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+  const blocking = Array.isArray(preview.blocking) ? preview.blocking : [];
+  const migrations = Array.isArray(preview.migrationPreview) ? preview.migrationPreview : [];
+  content.innerHTML = `
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <div class="oxy-card"><span class="oxy-card-sub">Uploaded package</span><strong class="oxy-card-title">v${deploymentEsc(pkg.version || '—')}</strong><span class="oxy-card-sub">${Number(pkg.fileCount || 0)} files · ${(Number(pkg.sizeBytes || 0) / 1048576).toFixed(2)} MB</span></div>
+      <div class="oxy-card"><span class="oxy-card-sub">Currently installed</span><strong class="oxy-card-title">v${deploymentEsc(cur.version || '—')}</strong><span class="oxy-card-sub">${deploymentEsc(cur.schemaVersion ? 'Schema ' + cur.schemaVersion : 'Schema not recorded')}</span></div>
+      <div class="oxy-card"><span class="oxy-card-sub">Deployment readiness</span><strong class="oxy-card-title">${preview.canDeploy ? 'Ready' : 'Blocked'}</strong><span class="oxy-card-sub">${blocking.length ? deploymentEsc(String(blocking[0].reason || '')) : 'All required checks passed'}</span></div>
+    </div>
+    ${blocking.length ? `<div class="p-3 rounded-xl border border-red-200 bg-red-50 text-red-800"><strong class="block mb-1">Blocking issues</strong><ul class="list-disc pl-4 space-y-0.5">${blocking.map(b => `<li>${deploymentEsc(String(b.reason || b.id || ''))}</li>`).join('')}</ul></div>` : ''}
+    ${warnings.length ? `<div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900"><strong class="block mb-1">Warnings</strong><ul class="list-disc pl-4 space-y-0.5">${warnings.map(w => `<li>${deploymentEsc(String(w))}</li>`).join('')}</ul></div>` : ''}
+    <div class="p-3 rounded-xl border border-slate-200 bg-slate-50">
+      <strong class="block mb-1">Checks</strong>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${checks.map(c => `<div class="flex items-start gap-1.5"><span class="material-symbols-outlined text-[15px] ${c.ok ? 'text-emerald-600' : 'text-amber-600'}">${c.ok ? 'check_circle' : 'warning'}</span><span><strong>${deploymentEsc(c.label || c.id || '')}:</strong> ${deploymentEsc(c.detail || c.message || '')}</span></div>`).join('')}</div>
+    </div>
+    <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+      <table class="w-full text-left text-xs oxy-data-table">
+        <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200"><tr><th class="py-2.5 px-3">Planned migration</th><th class="py-2.5 px-3">Description</th><th class="py-2.5 px-3">Mode</th><th class="py-2.5 px-3">Status</th></tr></thead>
+        <tbody class="divide-y divide-slate-100 font-medium">${migrations.length ? migrations.map(m => `<tr><td class="py-2.5 px-3 font-mono text-[11px]">${deploymentEsc(m.id)}</td><td class="py-2.5 px-3">${deploymentEsc(m.description || '')}</td><td class="py-2.5 px-3 text-[10px]">${m.transactional ? 'Transactional' : 'Non-transactional'}${m.mysqlImplicitCommit ? ' · MySQL implicit commit' : ''}</td><td class="py-2.5 px-3">${deploymentBadge(m.blocking ? 'blocked' : (m.status || 'pending'))}</td></tr>`).join('') : '<tr><td colspan="4" class="py-3 px-3 text-center text-slate-400">No new database migrations required.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <p class="text-[11px] text-slate-500">Rollback strategy: ${deploymentEsc(preview.rollbackStrategy || 'Previous release code is snapshotted before switching. Database backups are never restored automatically.')}</p>`;
+  if (startBtn) {
+    startBtn.disabled = !preview.canDeploy;
+    startBtn.classList.toggle('opacity-50', !preview.canDeploy);
+    startBtn.querySelector('span:last-child').textContent = inst.state === 'not_installed' ? 'Install Release Files' : 'Start Verified Upgrade';
+  }
+}
+
+async function loadDeploymentSection() {
+  if (!isSuperAdminRole(appState.userRole)) return;
+  try {
+    const res = await apiFetch('/api/deployment/status');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      showToast(data.error || 'Unable to load deployment status.', 'error');
+      return;
+    }
+    oxyDeploymentState.data = data;
+    deploymentRenderState(data);
+    if (oxyDeploymentState.preview) deploymentRenderPreview(oxyDeploymentState.preview);
+    const note = document.getElementById('deploy-upload-note');
+    if (note && data.limits) {
+      note.textContent = `Upload limit: ${Number(data.limits.maxUploadMb || 0)} MB. The archive is stored outside the webroot and validated for unsafe paths, hidden files, executables, protected files, version metadata and runtime compatibility before preview.`;
+    }
+  } catch (e) {
+    showToast('Unable to load deployment status.', 'error');
+  }
+}
+window.loadDeploymentSection = loadDeploymentSection;
+
+async function deploymentAskPassword(title, message, confirmText) {
+  const res = await showLightbox({
+    title,
+    message,
+    type: 'prompt',
+    isPrompt: true,
+    confirmText: confirmText || 'Continue',
+    fields: [{ name: 'confirmPassword', label: 'Your administrator password', type: 'password', required: true }]
+  });
+  if (!res || typeof res !== 'object' || !res.confirmPassword) return null;
+  return String(res.confirmPassword);
+}
+
+window.deploymentUploadZip = async function () {
+  if (oxyDeploymentState.busy) return;
+  const input = document.getElementById('deploy-zip-input');
+  const file = input && input.files && input.files[0];
+  if (!file) { showToast('Select a release ZIP file first.', 'error'); return; }
+  if (!/\.zip$/i.test(file.name)) { showToast('Only .zip release archives are accepted.', 'error'); return; }
+  const password = await deploymentAskPassword('Confirm Release Upload', `Upload and validate "${file.name}"? The package is stored securely outside the webroot and scanned before any changes are made.`, 'Upload & Validate');
+  if (!password) { try { window.oxyStandardSaveDone?.(false); } catch (e) {} return; }
+  oxyDeploymentState.busy = true;
+  try {
+    const fd = new FormData();
+    fd.append('release', file);
+    fd.append('confirmPassword', password);
+    const res = await apiFetch('/api/deployment/upload', { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      try { window.oxyStandardSaveDone?.(false); } catch (e) {}
+      const errs = data && data.validation && Array.isArray(data.validation.errors) ? data.validation.errors.join(' ') : '';
+      showLightbox({ title: 'Release Upload Rejected', message: (data.error || 'Upload failed.') + (errs ? ' ' + errs : ''), type: 'error' });
+      return;
+    }
+    if (input) input.value = '';
+    showToast(data.message || 'Release package uploaded.');
+    await loadDeploymentSection();
+    if (data.uploadId) await window.deploymentPreviewUpload(data.uploadId);
+    try { window.oxyStandardSaveDone?.(true); } catch (e) {}
+  } catch (e) {
+    try { window.oxyStandardSaveDone?.(false); } catch (_) {}
+    showLightbox({ title: 'Release Upload Failed', message: 'Network error while uploading the release package.', type: 'error' });
+  } finally {
+    oxyDeploymentState.busy = false;
+  }
+};
+
+window.deploymentPreviewUpload = async function (uploadId) {
+  if (!uploadId) return;
+  try {
+    const res = await apiFetch('/api/deployment/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      oxyDeploymentState.preview = null; oxyDeploymentState.previewUploadId = '';
+      deploymentRenderPreview(null);
+      const p = data.preview || {};
+      const errs = Array.isArray(p.errors) ? p.errors.join(' ') : '';
+      showLightbox({ title: 'Release Preview Failed', message: (data.error || 'Preview failed.') + (errs ? ' ' + errs : ''), type: 'error' });
+      return;
+    }
+    oxyDeploymentState.preview = data.preview || null;
+    oxyDeploymentState.previewUploadId = uploadId;
+    deploymentRenderPreview(oxyDeploymentState.preview);
+    await loadDeploymentSection();
+  } catch (e) {
+    showToast('Network error while previewing the release package.', 'error');
+  }
+};
+
+window.deploymentDeployUpload = async function (uploadId) {
+  if (!uploadId) return;
+  const preview = oxyDeploymentState.previewUploadId === uploadId ? oxyDeploymentState.preview : null;
+  if (preview && !preview.canDeploy) {
+    showLightbox({ title: 'Deployment Blocked', message: 'Resolve the blocking checks in the preview before starting this deployment.', type: 'warning' });
+    return;
+  }
+  const inst = (oxyDeploymentState.data && oxyDeploymentState.data.installation) || {};
+  const isFresh = inst.state === 'not_installed';
+  const warning = isFresh
+    ? 'Install the validated release files for a fresh installation? Existing data is never overwritten. Complete the setup wizard afterwards.'
+    : `Upgrade from v${inst.versions && inst.versions.appVersion ? inst.versions.appVersion : '?'} to the uploaded release? A verified backup and previous-release snapshot are created first. The database is migrated non-destructively and previous code is restored automatically if health checks fail.`;
+  const password = await deploymentAskPassword(isFresh ? 'Confirm Fresh Installation' : 'Confirm Verified Upgrade', warning, isFresh ? 'Install Release Files' : 'Start Upgrade');
+  if (!password) return;
+  oxyDeploymentState.busy = true;
+  try {
+    const payload = isFresh
+      ? { uploadId, allowFreshInstall: true, confirmFreshInstall: true, confirmPassword: password }
+      : { uploadId, confirmUpgrade: true, confirmPassword: password };
+    const res = await apiFetch('/api/deployment/deploy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    const dep = data.deploy || {};
+    oxyDeploymentState.preview = null;
+    oxyDeploymentState.previewUploadId = '';
+    deploymentRenderPreview(null);
+    await loadDeploymentSection();
+    if (!res.ok || !data.success) {
+      const extra = dep.recommendedRecovery ? '\n\nRecommended recovery: ' + dep.recommendedRecovery : '';
+      showLightbox({ title: 'Deployment Did Not Complete', message: (data.error || data.message || dep.error || 'Deployment failed.') + extra, type: 'error' });
+      return;
+    }
+    showLightbox({ title: 'Deployment Completed', message: data.message || 'Deployment completed successfully.', type: 'success' });
+  } catch (e) {
+    showLightbox({ title: 'Deployment Failed', message: 'Network error while contacting the server. Refresh the deployment status before retrying.', type: 'error' });
+  } finally {
+    oxyDeploymentState.busy = false;
+  }
+};
+
+window.deploymentStartUpgrade = async function () {
+  const uploadId = oxyDeploymentState.previewUploadId;
+  if (!uploadId) { showToast('Preview an uploaded package first.', 'error'); return; }
+  await window.deploymentDeployUpload(uploadId);
+};
+
+window.deploymentCreateBackup = async function () {
+  const password = await deploymentAskPassword('Create Verified Backup', 'Create a verified backup of the database, configuration/secrets, uploads and release metadata outside the webroot?', 'Create Backup');
+  if (!password) { try { window.oxyStandardSaveDone?.(false); } catch (e) {} return; }
+  try {
+    const res = await apiFetch('/api/deployment/backup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmPassword: password })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      try { window.oxyStandardSaveDone?.(false); } catch (e) {}
+      showLightbox({ title: 'Backup Failed', message: data.error || 'Backup could not be completed.', type: 'error' });
+      return;
+    }
+    showToast(data.message || 'Verified backup created.');
+    await loadDeploymentSection();
+    try { window.oxyStandardSaveDone?.(true); } catch (e) {}
+  } catch (e) {
+    try { window.oxyStandardSaveDone?.(false); } catch (_) {}
+    showToast('Network error while creating backup.', 'error');
+  }
+};
+
+window.deploymentVerifyBackup = async function (backupId) {
+  try {
+    const res = await apiFetch('/api/deployment/backups/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ backupId })
+    });
+    const data = await res.json().catch(() => ({}));
+    const verification = data.verification || {};
+    if (!res.ok || !data.success) {
+      const errs = Array.isArray(verification.errors) ? verification.errors.join(' ') : '';
+      showLightbox({ title: 'Backup Verification Failed', message: (data.error || data.message || 'Verification failed.') + (errs ? ' ' + errs : ''), type: 'error' });
+      return;
+    }
+    showLightbox({ title: 'Backup Verified', message: 'Backup integrity, checksums, schema and contents were verified successfully.', type: 'success' });
+  } catch (e) {
+    showToast('Network error while verifying backup.', 'error');
+  }
+};
+
+window.deploymentRestoreRelease = async function (releaseId) {
+  if (!releaseId) return;
+  const res = await showLightbox({
+    title: 'Restore Previous Release Files',
+    message: 'Restore this previous application release? The current release is snapshotted first, previous files are health-checked and automatically reverted if unhealthy. The database is NOT rolled back, so newer customer transactions are preserved. Type the confirmation and your administrator password.',
+    type: 'prompt',
+    isPrompt: true,
+    confirmText: 'Restore Previous Release',
+    fields: [
+      { name: 'confirmRestore', label: 'Type RESTORE to confirm', required: true },
+      { name: 'confirmPassword', label: 'Your administrator password', type: 'password', required: true }
+    ]
+  });
+  if (!res || typeof res !== 'object' || !res.confirmPassword) return;
+  if (String(res.confirmRestore || '').trim().toUpperCase() !== 'RESTORE') {
+    showToast('Type RESTORE to confirm.', 'error');
+    return;
+  }
+  try {
+    const response = await apiFetch('/api/deployment/restore-release', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ releaseId, confirmRestore: true, confirmPassword: res.confirmPassword })
+    });
+    const data = await response.json().catch(() => ({}));
+    await loadDeploymentSection();
+    if (!response.ok || !data.success) {
+      const rec = data.restore && data.restore.recommendedRecovery ? '\n\n' + data.restore.recommendedRecovery : '';
+      showLightbox({ title: 'Release Restore Failed', message: (data.error || data.message || 'Restore failed.') + rec, type: 'error' });
+      return;
+    }
+    showLightbox({ title: 'Previous Release Restored', message: data.message || 'Previous release files restored and verified healthy.', type: 'success' });
+  } catch (e) {
+    showToast('Network error while restoring the previous release.', 'error');
+  }
+};
+
+window.deploymentRestoreBackup = async function (backupId) {
+  if (!backupId) return;
+  const res = await showLightbox({
+    title: 'Restore Verified Backup (Maintenance)',
+    message: 'This explicit maintenance operation restores the database, configuration/secrets and uploads from the selected verified backup, replacing current database records and uploaded files. A fresh verified safety backup is always created first. Newer transactions since this backup would be overwritten — use only after reviewing the recovery plan. Type the exact phrase RESTORE VERIFIED BACKUP and your administrator password.',
+    type: 'prompt',
+    isPrompt: true,
+    confirmText: 'Restore Backup',
+    fields: [
+      { name: 'confirmPhrase', label: 'Type RESTORE VERIFIED BACKUP', required: true },
+      { name: 'confirmPassword', label: 'Your administrator password', type: 'password', required: true }
+    ]
+  });
+  if (!res || typeof res !== 'object' || !res.confirmPassword) return;
+  if (String(res.confirmPhrase || '').trim().toUpperCase() !== 'RESTORE VERIFIED BACKUP') {
+    showToast('Type RESTORE VERIFIED BACKUP to confirm.', 'error');
+    return;
+  }
+  try {
+    const response = await apiFetch('/api/deployment/restore-backup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ backupId, explicitAuthorised: true, confirmPhrase: res.confirmPhrase, confirmPassword: res.confirmPassword })
+    });
+    const data = await response.json().catch(() => ({}));
+    await loadDeploymentSection();
+    if (!response.ok || !data.success) {
+      const rec = data.restore && data.restore.recommendedRecovery ? '\n\n' + data.restore.recommendedRecovery : '';
+      showLightbox({ title: 'Backup Restore Failed', message: (data.error || data.message || 'Restore failed.') + rec, type: 'error' });
+      return;
+    }
+    showLightbox({ title: 'Backup Restored', message: data.message || 'Verified backup restored. A pre-restore safety backup was created first.', type: 'success' });
+  } catch (e) {
+    showToast('Network error while restoring the backup.', 'error');
+  }
+};
 
 /* ==========================================================================
    ROOT DEMO DATA MANAGEMENT UI

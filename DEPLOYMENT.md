@@ -91,7 +91,109 @@ Only two integration options are supported:
 - All dispatches and failures are logged in `whatsapp_logs`.
 - Cron (`api/cron.php`) handles outbound queues without requiring Redis, Supervisor, or Docker.
 
-## 6. Backups & Verification
+## 6. ZIP Deployment, Upgrade, Backup & Recovery Engine
+
+OxyFit ships a built-in, production-safe deployment flow for existing customer installations. It is designed for shared hosting (cPanel/WHM, Apache, LiteSpeed, PHP-FPM, MySQL/MariaDB or SQLite) and does not require Docker, Redis, Node.js, Supervisor or background daemons.
+
+### 6.1 Building a release ZIP
+Run `./scripts/package-release.sh` from the project root. It uses the version in `version.txt` and writes deterministic archives under `release/` (Core, Public, Docs, Legal).
+
+The Core ZIP is accepted only when it:
+- Is a real ZIP archive within the configured upload size/entry-count/expanded-size limits (`OXYFIT_DEPLOYMENT_MAX_UPLOAD_MB`, `OXYFIT_DEPLOYMENT_MAX_FILES`, `OXYFIT_DEPLOYMENT_MAX_UNCOMPRESSED_MB`).
+- Contains no path traversal (`../`), absolute paths, duplicate entries, symlinks, hidden/internal files (other than `.htaccess`, `.gitkeep` and `.well-known`), executable/script files, archive/database/secret files, or protected customer paths.
+- Contains all required application files (`index.php`, `version.txt`, `config/release_metadata.json`, `config/app.php`, `includes/*`, `api/router.php`, `setup.php`, `schema.sql`, `includes/deployment.php`, `includes/deployment_migrations.php`, etc.).
+- Has matching `version.txt` and `config/release_metadata.json` versions and does not downgrade the installed version unless explicitly allowed.
+- Passes PHP syntax validation for critical files in an isolated staging directory.
+
+Never include `config/database.php`, `config/app_key.php`, `config/installed.lock`, `.env`, runtime `*.sqlite*` databases, customer `uploads/` content, backups, credentials, `.cpanel.yml` or test/temp files in a release ZIP. Release-placeholder files (`uploads/.htaccess`, `uploads/.gitkeep`, `backups/.htaccess`, `backups/.gitkeep`) are allowed and never overwrite existing customer files.
+
+### 6.2 Access, storage and locking
+- The Deployment panel is shown only to the platform administrator role. All `/api/deployment/*` routes are server-side restricted to that role, CSRF-protected, rate-limited and require recent step-up re-authentication for mutating actions. Tenant administrators and customers are denied.
+- Responses and logs are sanitized: server paths, database credentials, secrets and customer data are never returned to the browser or written to deployment logs.
+- Deployment storage defaults to a sibling `.oxyfit-deployment/` directory outside the application webroot when the parent directory is writable; otherwise it falls back to `backups/deployment/`. It contains `uploads/`, `staging/`, `releases/`, `backups/`, `runs/` and `logs/` with deny rules for web servers.
+- A single deployment lock (`config/deployment.lock`) prevents concurrent runs. While the lock exists (active or stale), automatic migrations in `getDB()` are suppressed so a half-deployed state cannot drift. Stale locks are never silently cleared; they surface as recovery required for administrator review. Releasing the lock restores normal bootstrap behaviour.
+
+### 6.3 Installation states
+The setup wizard and Deployment panel detect state from multiple independent signals (configuration file, install lock, live database schema, migration registry, release metadata, tenants/admin records):
+- `not_installed` — safe for first-time installation or fresh package deployment.
+- `installation_incomplete` — partial setup artefacts; stops for administrator review.
+- `existing_installation` — healthy pre-existing production install, no pending migrations.
+- `upgrade_available` — existing install with pending catalog migrations or newer release metadata.
+- `upgrade_in_progress` — active deployment lock.
+- `upgrade_completed` — latest deployment completed and verified.
+- `upgrade_failed` — latest deployment failed/rolled back; review history.
+- `recovery_required` — stale lock, partial/interrupted migration, checksum mismatch or failed rollback; manual review required.
+- `ambiguous` — conflicting signals (for example database records without installation files); deployment and setup stop for administrator review.
+
+An existing production database/installation is never treated as a fresh install. The setup wizard does not offer destructive overwrite/reset options and refuses fresh installation after any installation signal exists.
+
+### 6.4 First-time installation
+1. Upload/extract the Core release package to the target document root (or use the Deployment panel on a clean target directory).
+2. Open `/setup`. The wizard requires an explicit production FQDN, database settings and a strong platform administrator account.
+3. The wizard creates the database schema, records baseline deployment migrations and writes `config/database.php`, `config/app_key.php` and `config/installed.lock`.
+4. For `demo.oxyfit.app`, provision the isolated demo workspace with `php scripts/setup_demo_tenant.php` as documented in `HOSTING.md`.
+
+A fresh package deployment through the Deployment panel installs validated release files only; it never creates a database, fake credentials or an install lock.
+
+### 6.5 Upgrading an existing installation
+Use **System & Admin → Deployment**:
+1. **Upload release ZIP** — the archive is validated and stored under protected deployment storage; uploaded version, file count and checksum are shown.
+2. **Preview** — shows current vs uploaded version, detected installation state, compatibility checks (PHP/extensions, writable directories, disk space, database connectivity/schema), migration preview (IDs, transactionality, MySQL implicit-commit flags, destructive screening, conflicts/checksums) and blocking issues.
+3. **Start deployment** — the engine runs in order:
+   - Acquire deployment lock and validate package/extraction/staging.
+   - Create and independently verify a pre-deployment backup (database, config/secrets, uploads, release metadata). Abort if backup verification fails.
+   - Snapshot the current release code outside the webroot.
+   - Run pending versioned migrations (dependency/conflict/checksum checked, status recorded, MySQL DDL implicit commit tracked, partial failures halted).
+   - Apply validated staged files while preserving protected files and removing obsolete previous-release code.
+   - Run post-deployment health checks (release metadata, critical files, PHP syntax, DB/schema/tenant/migration state, protected config hashes, uploads/storage, configured URL).
+   - Release lock, record audit history/release row and report success.
+4. **Failure handling** — any critical failure stops the run. The previous release code is restored from the verified snapshot and health-checked. The database backup is never restored automatically because newer customer transactions may exist. The failure, rollback result and recommended recovery are recorded and shown to the administrator.
+
+### 6.6 Backup and verification
+Pre-deployment backups contain:
+- **MySQL/MariaDB**: streamed JSON dump (`oxyfit-db-json-v1`) with `SHOW CREATE TABLE` definitions and all row data base64-encoded.
+- **SQLite**: consistent copy created with `VACUUM INTO`/file copy, verified with `PRAGMA integrity_check` and row counts compared with the live database.
+- **Files**: `config/database.php`, `config/app_key.php`, `.env` and protected configuration/secrets metadata, customer uploads, and current release metadata.
+- **Manifest**: backup ID, type, timestamps, run/release linkage, file checksums, database checksum and verification status. Secret values are never written into manifests or logs.
+
+Every backup is verified independently after creation (manifest/checksum, file hashes, database integrity, row counts). Backup creation fails cleanly without leaving a partial backup directory.
+
+### 6.7 Explicit database restore
+Database restore is intentionally separate from deployment rollback and requires an explicit, separately authorised maintenance operation:
+- A valid platform administrator must provide recent step-up authentication and the exact confirmation phrase `RESTORE VERIFIED BACKUP` through the protected restore action.
+- The backup must pass verification; tampered or incomplete backups are refused.
+- Before replacing live data, the engine creates and verifies a `pre_restore` safety backup of the current database, configuration/secrets and uploads.
+- After restore, database integrity and row counts are re-verified and the restore is audit logged. Review the safety backup and newer transactions before resuming normal business operations.
+
+### 6.8 Previous-release code restore and rollback
+- Successful deployments retain the previous release snapshot and verified backup for explicit recovery.
+- **Restore previous release** restores application code only (never the database), snapshots the currently active release first, runs health checks and automatically reverts to the current release if the restored release is unhealthy.
+- Automatic rollback during a failed upgrade is code-only and always preserves protected files, uploads, secrets and the database. Irreversible migration/data-loss risks are never applied automatically; stop and obtain an authorised decision with a verified backup and recovery plan.
+
+### 6.9 Authoring migrations
+Deployment migrations live in `includes/deployment_migrations.php` and are validated before execution:
+- Each migration has a unique ID (for example `2026_12_29_0001_name`), description, schema/app version metadata, dependencies, optional conflicts, transactionality and either declarative additive SQL operations or a callable.
+- Destructive SQL/operations (`DROP`, `TRUNCATE`, `DELETE` without safe scope, `REPLACE`, unbounded `UPDATE`, destructive `ALTER`, reseed/reset) and destructive callable source are rejected automatically. Use expand-and-contract: add nullable/new structures first, backfill safely, and contract only in a separately authorised future maintenance operation.
+- Migrations check existence before creating structures, record status/timestamps/partial state in `schema_migrations`, avoid duplicate rows, and halt on partial non-transactional failures.
+- MySQL DDL implicit commits are marked `mysqlImplicitCommit` and non-transactional; failures are reported as partial/recovery required instead of being blindly retried.
+
+### 6.10 Troubleshooting
+| Symptom | Meaning | Recommended action |
+|---|---|---|
+| `ambiguous` / `installation_incomplete` | Conflicting install signals | Compare `config/`, install lock and database contents; restore the correct configuration or resolve with an authorised maintenance step. Do not run a fresh install. |
+| `recovery_required` with stale lock | A deployment was interrupted | Confirm no deployment is running, inspect `runs/` and `logs/deployment.log`, then clear the lock through administrator review/recovery. |
+| `upgrade_failed` | Latest run failed or rolled back | Review the run steps and verified backup; resolve the reported issue and retry. Do not restore the database unless a separately authorised restore is required. |
+| Blocking migration preview | Conflict, checksum mismatch or partial migration | Do not edit shipped migration definitions; create a new additive migration ID instead. Review partial changes with the verified backup. |
+| ZIP rejected | Path/security/packaging/version/size rule | Rebuild with `scripts/package-release.sh` and check the reported reasons (required files, metadata, forbidden/protected paths, downgrade). |
+| Health check failed | Post-switch verification failed | Engine restores previous code automatically. Inspect the health check error, fix the release package and retry; verify protected files and database remain intact. |
+| Restore refused | Missing step-up/confirmation or backup verification failed | Re-authenticate, verify the backup, use the exact confirmation phrase and ensure no deployment lock is active. |
+
+Run the isolated deployment engine test suite (never touches workspace runtime data):
+```bash
+php tests/test_deployment_engine.php
+```
+
+## 7. Backups & Verification
 - **Database Backups**: Authorised platform or organisation administrators can export database backups from **System & Admin → Settings / Database Health** (platform operator or `audit_logs:manage`; secret/password/token columns and secret `config` keys are redacted as `[REDACTED]`).
 - **Full DR snapshot**: For complete disaster recovery use `mysqldump --single-transaction` (MySQL/MariaDB) or a consistent copy of the SQLite file (stop writes or use `.backup`). The built-in export covers core operational tables and intentionally omits some newer tables (`custom_roles`, `payment_orders`, `partial_payment_requests`, enquiry/CRM and queue/rate-limit tables).
 - **Automated Test Suites**: Run the HTTP integration and regression suites (each uses an isolated temporary SQLite database and leaves workspace data untouched):
@@ -100,6 +202,8 @@ php tests/run_tests.php
 php tests/test_fitness_platform.php
 php tests/test_security_policy.php
 php tests/test_hardening_regressions.php
+php tests/test_migration_rbac.php
+php tests/test_deployment_engine.php
 ```
 Static checks used during release verification:
 ```bash
@@ -107,7 +211,7 @@ find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
 node --check app.js && node --check public/assets/site.js
 ```
 
-## 7. Security Hardening Summary (this release)
+## 8. Security Hardening Summary (this release)
 - **RBAC ceiling**: non-platform callers cannot edit their own permissions, cannot modify `admin`/`global_manager` targets, and cannot grant permissions they do not themselves hold. Role matrix saves are clamped; only platform operator/Administrator manages global managers, only management creates branch managers, and the `admin` role is reserved. The six canonical roles are Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member; custom roles are retired and legacy aliases normalise to canonical roles.
 - **Tenant & branch isolation**: API routes enforce institution/branch ownership; `/api/db` returns redacted/role-projected payloads (no staff email/phone/salary/permissions without `users:view`, no bank/UPI/tax/payment secrets or hidden branches for unprivileged roles, masked secrets, stripped `local_dev_*` keys).
 - **Installer**: `/setup` privileged actions require an installed platform-operator session; `fix_perms` is POST-only with setup-session CSRF; DB password whitespace is preserved; bootstrap credential write failures fail loudly; dynamic installer output is escaped.
@@ -118,7 +222,7 @@ node --check app.js && node --check public/assets/site.js
 - **Transactional & privacy guards**: attendance/notification/ID-card endpoints restrict recipients by tenant/role; admission and belt-exam approvals validate institution levels/ranks; workflow updates preserve tenant ownership; backup exports redact secrets.
 - **Frontend UX/accessibility**: shared modal/lightbox stack (focus trap, focus restore, Escape/backdrop close, topmost-only), standard row action menus, permission/module-based visibility, safe HTML/JS escaping, responsive mobile navigation using the same `admin-profile-dropdown`/modal components.
 
-## 8. Known Limitations
+## 9. Known Limitations
 - The built-in platform-operator database export does not include every newer table (see §6); schedule full `mysqldump`/SQLite snapshots for DR.
 - Legacy custom roles are retired by migration and fold into the closest canonical role; review any migrated assignments before go-live. Role changes take effect on the next session refresh/bootstrap.
 - OIDC requires an HTTPS callback URL reachable by the browser and provider; local HTTP testing must use a provider configured for localhost.
@@ -127,8 +231,11 @@ node --check app.js && node --check public/assets/site.js
 - Legal policy pages in `legal/` are OxyFit-specific drafts that require qualified legal review before final publication. The review banner and draft status are intentional and must stay until approval; update `legal/manifest.php` version/effective dates and revision history when approved.
 - Public `.htaccess` rewrite rules are validated against the local PHP router and reviewed for Apache/LiteSpeed; live production rewrite behavior should be confirmed on the target host after upload (hidden `.htaccess` files must be included).
 
-## 9. Upgrade, Rollback & Recovery
-### Upgrade
+## 10. Legacy Manual Upgrade, Rollback & Recovery
+
+Prefer the built-in deployment engine (§6) for production upgrades. The manual procedure below remains for hosts that cannot run the deployment panel and for disaster recovery.
+
+### Manual Upgrade
 1. Take a full database backup (`mysqldump` / SQLite snapshot) and archive the current application files.
 2. Deploy the new files over the existing install without deleting `config/`, `uploads/`, `backups/`, or the database.
 3. Load the app once so additive migrations run, then verify login, dashboards, payments and a test backup export.

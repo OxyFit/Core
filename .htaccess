@@ -37,7 +37,7 @@ DirectoryIndex index.php
     # ---- BLOCK RULES (must run BEFORE the physical-file pass-through) ----
     # Block direct HTTP access to internal directories, secrets, SQLite/JSON DBs,
     # backups & dotfiles.
-    RewriteRule ^(config|includes|scripts|tests|backups|audit|whatsapp-bridge|agent-transcripts|\.agents|\.git)(/|$) - [F,L]
+    RewriteRule ^(config|includes|scripts|tests|backups|audit|whatsapp-bridge|agent-transcripts|\.agents|\.git|\.oxyfit-deployment)(/|$) - [F,L]
     RewriteRule ^public/_[^/]*\.php$ - [F,L]
     RewriteRule ^(schema\.sql|seed\.php|db\.json|version\.txt|router\.php)$ - [F,L]
     RewriteRule \.sqlite(-wal|-shm)?$ - [F,L]
