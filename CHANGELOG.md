@@ -16,6 +16,8 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 - Added professional customer invoice and payment receipt generation, with optional tax settings that render a GST-inclusive tax breakdown, GSTIN, payment details and amount in words when enabled.
 - Added professional staff payslips with admin/root payroll access, salary transaction records, duplicate/invalid guards and branded payslip email layout.
 - Added referral tracking with referral codes, referrer details, configurable bonus settings (percentage or fixed, tenant-scoped) and qualifying/payout lifecycle, plus salesperson attribution on students, admissions and enquiries.
+- Replaced all OxyFit brand assets across Core, Public, Docs and Legal with the supplied brandkit: new light/dark logo marks (SVG and PNG), transparent icon, 1024px app icon, favicon PNG/ICO, and refreshed dark social share card.
+
 ### Improvements
 - Rebuilt the Public website header, footer and design tokens; footer logos enlarged approximately 40% with Documentation link, CONZEX copyright wording and CIN.
 - Unified Docs and Legal headers, footers, typography and components with the Public design language; Docs and Legal header CTA renamed to Contact Us and all Contact links made absolute.

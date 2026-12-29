@@ -12,6 +12,7 @@
     "Docs and Legal headers/footers rebuilt to match Public; Legal policy links moved out of the main header into the footer legal section and duplicate ownership blocks removed; installation wizard and setup-guide references removed from documentation and public pages",
     "Professional customer invoices and payment receipts with optional tax breakdown, plus staff payslips with admin/root payroll access",
     "Referral and salesperson tracking with configurable referral bonuses and qualifying/payout lifecycle",
-    "Shared ecosystem release identifier 2026.12.27 and per-project compatibility matrix documented in Docs alongside release metadata and changelogs; Core, Public, Docs and Legal site software versions and the displayed Legal policy version aligned at 2.1.0 while policies remain drafts pending legal review"
+    "Shared ecosystem release identifier 2026.12.27 and per-project compatibility matrix documented in Docs alongside release metadata and changelogs; Core, Public, Docs and Legal site software versions and the displayed Legal policy version aligned at 2.1.0 while policies remain drafts pending legal review",
+    "New OxyFit Brandkit logo, icon, app icon, favicon and social share assets applied across Core, Public, Docs and Legal"
   ]
 }

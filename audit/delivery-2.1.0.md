@@ -108,7 +108,10 @@ The public subscription presentation was restored from verified historical commi
 - Verification: computed body font `Plus Jakarta Sans` on every audited Public/Docs/Legal page; consistent header/footer structures; no horizontal overflow at 390px/1440px; footer logo 56px; responsive mobile menu.
 - Full v2.0.0 role-mobile gallery and Docs/Legal assets preserved; existing tests assert unified shell/header/footer/typography/radius/config.
 
-## 7a. Professional finance documents and referral tracking
+## 7a. Brandkit update, professional finance documents and referral tracking
+
+- Replaced all existing OxyFit brand assets with the supplied Brandkit across Core, Public, Docs and Legal: new light/dark logo marks (SVG and 1184×384 PNG), transparent red-C icon (SVG and 512px PNG), 1024px app icon, 64px favicon PNG plus multi-size ICO, and a refreshed 1200×630 dark social share card. `bg.png` and `user.jpg` match the supplied Brandkit copies.
+
 
 - **Invoices and receipts:** customer invoices are generated automatically and issued snapshots stay immutable. Optional tax settings enable a tax-inclusive breakdown (taxable value, CGST/SGST or configured components, tax identifier, total received, payment details, amount in words and signatory footer) in both the Core UI and the `/email-receipt` email layout. When tax is disabled, documents render as a standard professional receipt/invoice without a tax breakdown.
 - **Payslips:** staff payslips are generated from payroll transactions with staff, branch, month, base salary, bonus, deductions, paid amount, payment date, method and status; admin/root roles have payroll/payslip access through the authorised financials permission. Duplicate staff/month payslips and invalid amounts are rejected server-side, and `/email-payslip` renders a professional branded payslip email layout.
@@ -175,10 +178,10 @@ Built by `./scripts/package-release.sh` with independent project versions and ec
 
 | Archive | Size | SHA-256 | Contents / exclusions verified |
 |---|---|---|---|
-| `oxyfit-core-2.1.0.zip` | 14 MB | `1c914e80de14ff5a82eebdee2f7501c24322351239f0eaac755991d2a3846d25` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
-| `oxyfit-public-2.1.0.zip` | 8.1 MB | `05bfffee49de46de7bd6c40c9566066fd5b7782286b8ed918edbc1cc0e434055` | Public site + restored Product/Features/Services/FAQ/Demo pages and `/solutions` redirect, `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; duplicate legal/unused public routes absent |
-| `oxyfit-docs-2.1.0.zip` | 4.4 MB | `35ee013201fe9fefc963cb887b9a92b324f2756a88073124d77bdd60fb7ab393` | Docs app, manifest, 33 content files incl. `release-compatibility.md` (all four software versions and policy set 2.1.0), `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php`; installation-wizard topic absent |
-| `oxyfit-legal-2.1.0.zip` | 624 KB | `fe8424d0f52a7c8b26e37380f366ebb313b09a474c2b5a3d339ec267097f0e45` | Legal site, manifest (siteVersion 2.1.0, policy 2.1.0, draft status), Contact Us header CTA, content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
+| `oxyfit-core-2.1.0.zip` | 14 MB | `1db55a0f562f0f5d42e7c4c67fdbfcd2a628af02eb40c4dd8132f63a9073aca7` | Core app + `config/_domains.php`, `version.txt` 2.1.0, `config/release_metadata.json`, `CHANGELOG.md`; excludes `public/`, `legal/`, `tests/`, `audit/`, SQLite/JSON DB, local database/app-key/install/bootstrap credentials, `.env`, logs, runtime uploads/backups |
+| `oxyfit-public-2.1.0.zip` | 7.4 MB | `9df9edd4a1f4af0984f3d3fddcb4e81e1c277e07ea862e445240e1610d0b1250` | Public site + restored Product/Features/Services/FAQ/Demo pages and `/solutions` redirect, `VERSION`/`release.json`/`CHANGELOG.md`, pricing data, bundled docs; duplicate legal/unused public routes absent |
+| `oxyfit-docs-2.1.0.zip` | 4.0 MB | `d65fd388f4a54951cb03a70c4be8f158f18239a10b8d4dfe424cc00875653820` | Docs app, manifest, 33 content files incl. `release-compatibility.md` (all four software versions and policy set 2.1.0), `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php`; installation-wizard topic absent |
+| `oxyfit-legal-2.1.0.zip` | 236 KB | `047a5a93c7fa24ec4d8276442674c69191debd0bbce6199c1f2c51753171697b` | Legal site, manifest (siteVersion 2.1.0, policy 2.1.0, draft status), Contact Us header CTA, content, `VERSION`/`release.json`/`CHANGELOG.md`, `_domains.php` |
 
 Final updated archives are stored only in the project root `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS/` as `oxyfit-core-2.1.0.zip`, `oxyfit-public-2.1.0.zip`, `oxyfit-docs-2.1.0.zip` and `oxyfit-legal-2.1.0.zip`; superseded `oxyfit-legal-1.1.0.zip` and temporary test copies were removed. Archives are gitignored and must not be web-served from a docroot.
 
