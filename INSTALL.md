@@ -18,16 +18,24 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
 2. Ensure these directories are writable by PHP: `config/`, `uploads/`, `backups/`.
 3. Create a MySQL database and user in cPanel (recommended for production).
 4. Open `https://your-domain.com/setup` (or `/setup.php`).
-5. Complete the first-run configuration:
+5. Complete the first-run configuration in the collapsible 10-step timeline (completed steps collapse, the active step expands automatically, and draft progress is kept in browser session storage):
    - Requirements check  
    - Database connection (MySQL or SQLite)  
    - **Application Base URL** — auto-detected from the current domain and prefilled; a production FQDN is required. If the detected/entered host is not a valid production FQDN, tick **Is this a demo?** to install only at exactly `https://demo.oxyfit.app`
-   - Platform operator + Administrator accounts  
-   - **Organisation name** and **Business category** (Gym, Yoga, Martial Arts, Cricket, etc.)  
+   - Platform administrator + organisation administrator accounts
+   - **Organisation name** and **Business category** (Gym, Yoga, Martial Arts, Cricket, etc.)
    - Optional branding (logo / icon / login background)
-6. Save the credentials shown on the final step, then open the portal and sign in.
+6. Review the summary and install, save the credentials shown once on the final step, then open the portal and sign in.
 
-On every request after install, schema migrations run **incrementally and non-destructively** (`CREATE TABLE IF NOT EXISTS` + safe column adds). Existing customer data is preserved.
+On every request after install, schema migrations run **incrementally and non-destructively** (`CREATE TABLE IF NOT EXISTS` + safe column adds). Existing customer data is preserved. If an existing database/installation is detected, fresh installation is blocked; an authenticated platform administrator can instead use the installed ecosystem console at `/setup?force=1` (see below).
+
+## Installed maintenance (ecosystem console)
+
+For an existing installation, sign in to the portal as a platform administrator and open `/setup?force=1`. Anonymous visitors and tenant administrators are denied. Every action requires the setup-session CSRF token, rate limiting and (for sensitive actions) recent step-up re-authentication with audit logging.
+
+- **Overwrite Repair & Update** (non-destructive): creates and verifies a `pre_repair` backup, locks deployment, snapshots the current release, re-applies code/schema/table/database changes and optionally applies a staged release package while preserving protected files, `config/` secrets, uploads and customer data. Requires explicit authorisation and the exact phrase `REPAIR AND UPDATE`. Blocked for active locks, incomplete/ambiguous states or recovery-required installations.
+- **Clean Reset** (destructive, never silent): validates the Application Base URL before any drop, creates and verifies a `pre_reset` backup, locks deployment, drops and recreates all tables, re-provisions the platform and organisation administrator accounts (supplied or strong generated passwords shown once), reapplies organisation/module/settings, and preserves protected config/secrets and uploads. Requires step-up, warning acknowledgement, explicit authorisation and the exact phrase `CLEAN RESET ALL DATA`; it is rate-limited and audit logged.
+- **Release package deployment, backups, restore, runs and logs**: upload a validated Core release ZIP, preview compatibility/migrations/blocking checks, deploy with automatic code-only rollback on health failure, create/verify backups, restore a verified backup only with separate explicit authorisation, restore a previous release, and inspect sanitized run/log history. See `DEPLOYMENT.md` §6.
 
 ## Configuration templates
 - `config/database.php.example` → copy to `config/database.php`
@@ -37,8 +45,8 @@ Never commit real `config/database.php`, `config/app_key.php`, `config/.bootstra
 
 ## Security notes
 - Set `OXYFIT_ENV=production` on live hosts and serve over HTTPS.
-- Privileged maintenance actions require an authenticated platform-operator session.
-- Migrations are additive/non-destructive. This release adds nullable `users.oauthIssuer` and `users.oauthSubject` columns for OIDC account binding, `public_bug_reports`, platform modules (dynamic forms, helpdesk comments/attachments, Personal Training, monthly BMI analytics), `email_identities`, new support ticket tracking columns and new RBAC permissions; existing member, staff, payment, CRM, admission, attendance, exam, audit, tenant, branch and historical data is untouched. Take a database backup before upgrading; rollback instructions are in `DEPLOYMENT.md` §9.
+- Privileged maintenance actions require an authenticated platform administrator session; the installed setup console (`/setup?force=1`) additionally requires setup-session CSRF, step-up authentication and exact confirmation phrases for repair/clean reset, with tenant administrators denied.
+- Migrations are additive/non-destructive. This release adds nullable `users.oauthIssuer` and `users.oauthSubject` columns for OIDC account binding, `public_bug_reports`, platform modules (dynamic forms, helpdesk comments/attachments, Personal Training, monthly BMI analytics), `email_identities`, new support ticket tracking columns and new RBAC permissions; existing member, staff, payment, CRM, admission, attendance, exam, audit, tenant, branch and historical data is untouched. Take a database backup before upgrading; rollback and recovery instructions are in `DEPLOYMENT.md` §6 and §10.
 - First boot after upgrade applies migrations automatically; keep `config/`, `uploads/`, and `backups/` writable by PHP, and block direct web access to `config/`, `includes/`, `tests/`, and database files (root `.htaccess` does this for Apache/LiteSpeed).
 
 ## Verify the installation
@@ -48,6 +56,8 @@ php tests/run_tests.php
 php tests/test_fitness_platform.php
 php tests/test_security_policy.php
 php tests/test_hardening_regressions.php
+php tests/test_deployment_engine.php
+php tests/test_deployment_api.php
 ```
 
 ## Cron (recommended)
@@ -56,6 +66,9 @@ Every 5 minutes, run either:
 - Or URL cron with the cron secret from the application configuration
 
 ## Upgrade
+**Preferred (built-in engine):** sign in as a platform administrator and use **System & Admin → Deployment** or `/setup?force=1` → Release Package Deployment. Upload the new Core release ZIP, review preview/compatibility/migration warnings, then deploy. A verified pre-deployment backup and release snapshot are created first; health-check failures restore previous code automatically. For a non-destructive in-place repair/update preserving data, use **Overwrite Repair & Update** (`REPAIR AND UPDATE`, verified `pre_repair` backup). Use **Clean Reset** only when a full destructive rebuild is explicitly intended (`CLEAN RESET ALL DATA`, verified `pre_reset` backup, protected uploads/secrets preserved). See `DEPLOYMENT.md` §6.
+
+**Manual fallback:**
 1. Take a backup (Admin → Database Health, or `mysqldump` / copy the SQLite file).
 2. Upload the new files **over** the existing install (do not delete `config/`, `uploads/`, or the database).
 3. Reload the site — migrations apply automatically.
@@ -67,6 +80,7 @@ Every 5 minutes, run either:
 | Redirect loop to HTTPS on localhost | Local hosts are excluded in `.htaccess`; clear browser HSTS if needed |
 | Blank page after upload | Check PHP version and `error_log`; ensure `display_errors` stays Off in production |
 | Setup says not writable | `chmod 755` on `config`, `uploads`, `backups` (or ownership to the web user) |
+| Existing database blocks fresh install | Sign in as platform administrator and use `/setup?force=1` for Overwrite Repair & Update, Clean Reset or package deployment; never drop production tables manually without a verified backup |
 | 403 on `/api/...` | Confirm `mod_rewrite` / LiteSpeed rewrite is enabled |
 | WhatsApp QR unavailable | Use Meta Cloud API, or install the optional `whatsapp-bridge` |
 

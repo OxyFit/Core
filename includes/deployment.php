@@ -4219,3 +4219,768 @@ function oxyfitDeploymentRestoreRelease(string $releaseId, array $opts = []): ar
         oxyfitDeploymentReleaseLock($runId);
     }
 }
+
+/* =========================================================================
+ * Explicit administrator-authorised overwrite repair & clean reset workflows
+ * ========================================================================= */
+
+function oxyfitDeploymentExplicitActorCheck(array $opts, string $operation): array {
+    $actor = is_array($opts['actor'] ?? null) ? $opts['actor'] : [];
+    $username = trim((string)($actor['username'] ?? ($opts['actorUsername'] ?? '')));
+    $roleRaw = strtolower(trim((string)($actor['role'] ?? '')));
+    $role = function_exists('normalizeRoleKey') ? normalizeRoleKey($roleRaw) : (in_array($roleRaw, ['root', 'super_admin', 'root_user', 'platform_admin'], true) ? 'root' : $roleRaw);
+    if ($username === '' || $role !== 'root') {
+        return ['ok' => false, 'error' => 'An authenticated platform administrator session is required for ' . $operation . '.'];
+    }
+    if (!isset($actor['role']) || $roleRaw === '') $actor['role'] = 'root';
+    return ['ok' => true, 'actor' => $actor];
+}
+
+function oxyfitDeploymentExplicitPhraseCheck(array $opts, string $expected, string $operation): array {
+    if (empty($opts['explicitAuthorised'])) {
+        return ['ok' => false, 'error' => 'Explicit administrator authorisation is required for ' . $operation . '.'];
+    }
+    $phrase = (string)($opts['confirmationPhrase'] ?? '');
+    if (!hash_equals($expected, $phrase)) {
+        return ['ok' => false, 'error' => 'The typed confirmation phrase does not match. Type "' . $expected . '" exactly to authorise ' . $operation . '.'];
+    }
+    return ['ok' => true];
+}
+
+function oxyfitDeploymentListTableNames(PDO $pdo, string $driver): array {
+    try {
+        if ($driver === 'sqlite') {
+            $rows = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+        } else {
+            $rows = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+        }
+        return array_values(array_map('strval', $rows ?: []));
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+function oxyfitDeploymentColumnMap(PDO $pdo, string $driver, array $tables): array {
+    oxyfitDeploymentEnsureSchemaHelpers();
+    $map = [];
+    foreach ($tables as $table) {
+        $name = strtolower((string)$table);
+        if ($name === '') continue;
+        $map[$name] = array_values(oxyfitDeploymentGetTableColumnsLite($pdo, (string)$table, $driver));
+    }
+    ksort($map);
+    return $map;
+}
+
+function oxyfitDeploymentDropAllTables(PDO $pdo, string $driver): array {
+    $tables = oxyfitDeploymentListTableNames($pdo, $driver);
+    $dropped = [];
+    if ($driver === 'sqlite') {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+        try {
+            $views = $pdo->query("SELECT name FROM sqlite_master WHERE type='view'")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            foreach ($views as $view) {
+                $quoted = '"' . str_replace('"', '""', (string)$view) . '"';
+                $pdo->exec('DROP VIEW IF EXISTS ' . $quoted);
+            }
+            foreach ($tables as $table) {
+                $quoted = '"' . str_replace('"', '""', $table) . '"';
+                $pdo->exec('DROP TABLE IF EXISTS ' . $quoted);
+                $dropped[] = $table;
+            }
+        } finally {
+            try { $pdo->exec('PRAGMA foreign_keys = ON'); } catch (Throwable $e) {}
+        }
+        return ['ok' => true, 'dropped' => $dropped, 'error' => null];
+    }
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+    try {
+        foreach ($tables as $table) {
+            $quoted = oxyfitDeploymentQuoteIdentifier($table, 'mysql');
+            $pdo->exec('DROP TABLE IF EXISTS ' . $quoted);
+            $dropped[] = $table;
+        }
+    } finally {
+        try { $pdo->exec('SET FOREIGN_KEY_CHECKS = 1'); } catch (Throwable $e) {}
+    }
+    return ['ok' => true, 'dropped' => $dropped, 'error' => null];
+}
+
+function oxyfitDeploymentSchemaDiff(array $beforeCols, array $afterCols): array {
+    $addedTables = [];
+    $removedTables = [];
+    $addedColumns = [];
+    foreach ($afterCols as $table => $cols) {
+        if (!isset($beforeCols[$table])) {
+            $addedTables[] = $table;
+        } else {
+            $newCols = array_values(array_diff($cols, $beforeCols[$table]));
+            foreach ($newCols as $col) $addedColumns[] = $table . '.' . $col;
+        }
+    }
+    foreach ($beforeCols as $table => $cols) {
+        if (!isset($afterCols[$table])) $removedTables[] = $table;
+    }
+    return [
+        'addedTables' => $addedTables,
+        'removedTables' => $removedTables,
+        'addedColumns' => $addedColumns,
+    ];
+}
+
+function oxyfitDeploymentWorkflowSteps(): array {
+    return [
+        'authorise' => 'Verify explicit administrator authorisation',
+        'backup' => 'Create and independently verify safety backup',
+        'migrate' => 'Apply non-destructive schema and migrations',
+        'verify' => 'Verify schema, health and protected files',
+    ];
+}
+
+function oxyfitDeploymentOverwriteRepair(array $opts = []): array {
+    $root = oxyfitDeploymentRoot($opts);
+    $storage = oxyfitDeploymentEnsureStorage($opts);
+    if (empty($storage['ok'])) return ['ok' => false, 'status' => 'failed', 'error' => $storage['error'] ?? 'Deployment storage unavailable.'];
+    $actorCheck = oxyfitDeploymentExplicitActorCheck($opts, 'overwrite repair');
+    if (empty($actorCheck['ok'])) return ['ok' => false, 'status' => 'denied', 'error' => $actorCheck['error']];
+    $phraseCheck = oxyfitDeploymentExplicitPhraseCheck($opts, 'REPAIR AND UPDATE', 'overwrite repair');
+    if (empty($phraseCheck['ok'])) return ['ok' => false, 'status' => 'denied', 'error' => $phraseCheck['error']];
+    $actor = $actorCheck['actor'];
+    $state = oxyfitDeploymentDetectState($opts);
+    if ($state['state'] === 'upgrade_in_progress' || !empty($state['activeLock'])) {
+        return ['ok' => false, 'status' => 'blocked', 'error' => 'Another deployment, repair or reset operation is already in progress.'];
+    }
+    if (in_array((string)$state['state'], ['not_installed', 'ambiguous', 'installation_incomplete', 'recovery_required'], true)) {
+        return ['ok' => false, 'status' => 'blocked', 'error' => (string)$state['message'], 'recommendedRecovery' => 'Review installation state and resolve blocking conditions before overwrite repair.'];
+    }
+    $conn = oxyfitDeploymentConnect($opts);
+    $pdo = $conn['pdo'];
+    if (!$pdo instanceof PDO) return ['ok' => false, 'status' => 'failed', 'error' => 'Database connection is unavailable for overwrite repair.'];
+    $driver = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $catalog = oxyfitDeploymentMigrationCatalog($root, $opts);
+    $catalogErrors = oxyfitDeploymentValidateMigrationCatalog($catalog);
+    if (!empty($catalogErrors)) {
+        return ['ok' => false, 'status' => 'failed', 'error' => 'Migration catalog validation failed: ' . implode(' ', $catalogErrors)];
+    }
+    $runId = 'repair_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+    $startedAt = date('c');
+    $run = [
+        'id' => $runId,
+        'mode' => 'repair',
+        'status' => 'running',
+        'fromVersion' => (string)($state['versions']['appVersion'] ?? ''),
+        'toVersion' => (string)($state['versions']['appVersion'] ?? ''),
+        'schemaFrom' => (string)($state['versions']['schemaVersion'] ?? ''),
+        'schemaTo' => '',
+        'uploadId' => '',
+        'packageChecksum' => '',
+        'backupId' => '',
+        'previousReleaseId' => '',
+        'startedAt' => $startedAt,
+        'finishedAt' => '',
+        'actorId' => (string)($actor['id'] ?? ''),
+        'actorUsername' => (string)($actor['username'] ?? 'root'),
+        'summary' => '',
+        'errorMessage' => '',
+        'migrations' => [],
+        'steps' => [],
+        'rollback' => [],
+        'requiresRecovery' => false,
+        'createdAt' => $startedAt,
+        'updatedAt' => $startedAt,
+    ];
+    $step = function (string $id, string $label, string $status, string $detail = '') use (&$run): void {
+        $now = date('c');
+        foreach ($run['steps'] as &$s) {
+            if ($s['id'] === $id) {
+                $s['status'] = $status;
+                $s['detail'] = $detail;
+                $s['at'] = $now;
+                unset($s);
+                $run['updatedAt'] = $now;
+                return;
+            }
+        }
+        unset($s);
+        $run['steps'][] = ['id' => $id, 'label' => $label, 'status' => $status, 'detail' => $detail, 'at' => $now];
+        $run['updatedAt'] = $now;
+    };
+    $lock = oxyfitDeploymentAcquireLock($runId, array_merge($opts, ['mode' => 'repair']));
+    if (empty($lock['ok'])) {
+        return ['ok' => false, 'status' => 'blocked', 'error' => $lock['error'] ?? 'Another operation is already in progress.'];
+    }
+    $protectedHashes = oxyfitDeploymentProtectedConfigHashes($opts);
+    $snapshotId = '';
+    $codeApplied = false;
+    $backup = null;
+    $persist = function () use (&$run, $pdo, $opts): void {
+        oxyfitDeploymentPersistRun($pdo, $run, $opts);
+    };
+    try {
+        $step('authorise', 'Verify explicit administrator authorisation', 'completed', 'Authorised by ' . (string)$actor['username'] . ' with exact confirmation phrase');
+        oxyfitDeploymentAudit('repair_started', 'Explicit administrator-authorised overwrite repair started.', ['runId' => $runId, 'fromVersion' => $run['fromVersion']], $actor, $opts);
+        $beforeTables = oxyfitDeploymentListTableNames($pdo, $driver);
+        $beforeCols = oxyfitDeploymentColumnMap($pdo, $driver, $beforeTables);
+
+        $step('backup', 'Create and independently verify safety backup', 'running', 'Creating verified pre-repair backup of database, protected config, uploads and release metadata');
+        $persist();
+        $backup = oxyfitDeploymentBackupCreate(array_merge($opts, [
+            'backupType' => 'pre_repair',
+            'runId' => $runId,
+            'actorUsername' => (string)$actor['username'],
+        ]));
+        if (empty($backup['ok'])) {
+            throw new RuntimeException('Pre-repair safety backup failed: ' . (string)($backup['error'] ?? 'unknown error'));
+        }
+        $backupId = (string)$backup['backupId'];
+        $run['backupId'] = $backupId;
+        $verify = oxyfitDeploymentVerifyBackup($backupId, $opts);
+        if (empty($verify['ok'])) {
+            throw new RuntimeException('Pre-repair backup failed independent verification: ' . implode(' ', array_slice((array)($verify['errors'] ?? []), 0, 3)));
+        }
+        $step('backup', 'Create and independently verify safety backup', 'completed', 'Verified backup ' . $backupId . ' created before any changes');
+        $persist();
+
+        $snapshotId = 'rel_pre_repair_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+        $snapshot = oxyfitDeploymentSnapshotRelease($snapshotId, $opts);
+        if (empty($snapshot['ok'])) throw new RuntimeException('Could not snapshot current release before repair: ' . (string)($snapshot['error'] ?? 'unknown error'));
+        $run['previousReleaseId'] = $snapshotId;
+
+        $step('migrate', 'Apply non-destructive schema and migrations', 'running', 'Applying versioned migrations and legacy schema gap sync without dropping customer data');
+        $persist();
+        $migrations = oxyfitDeploymentRunMigrations($pdo, $catalog, [
+            'actor' => (string)$actor['username'],
+            'runId' => $runId,
+            'autoBootstrapRegistry' => true,
+        ]);
+        $run['migrations'] = [
+            'success' => !empty($migrations['success']),
+            'applied' => array_map(fn($m) => is_array($m) ? (string)($m['id'] ?? '') : (string)$m, (array)($migrations['applied'] ?? [])),
+            'skipped' => array_map(fn($m) => is_array($m) ? (string)($m['id'] ?? '') : (string)$m, (array)($migrations['skipped'] ?? [])),
+            'failed' => $migrations['failed'] ?? null,
+        ];
+        if (empty($migrations['success'])) {
+            throw new RuntimeException((string)($migrations['error'] ?? 'Database migrations failed during overwrite repair.'));
+        }
+        require_once __DIR__ . '/migrations.php';
+        $runDatabaseMigrationsExists = function_exists('runDatabaseMigrations');
+        if ($runDatabaseMigrationsExists) {
+            runDatabaseMigrations($pdo);
+        }
+        $step('migrate', 'Apply non-destructive schema and migrations', 'completed', count((array)($migrations['applied'] ?? [])) . ' versioned migration(s) applied; schema gaps synchronized');
+
+        $filesWritten = 0;
+        $filesPreserved = [];
+        $staged = is_array($opts['stagedRelease'] ?? null) ? $opts['stagedRelease'] : [];
+        if (!empty($staged['stageDir']) && is_dir((string)$staged['stageDir'])) {
+            $stageDir = (string)$staged['stageDir'];
+            $stagedFiles = isset($staged['files']) && is_array($staged['files']) ? $staged['files'] : [];
+            if (empty($stagedFiles)) {
+                foreach (oxyfitDeploymentListFiles($stageDir) as $rel) {
+                    if (oxyfitDeploymentIsProtectedRelativePath($rel)) $filesPreserved[] = $rel;
+                    else $stagedFiles[] = $rel;
+                }
+            }
+            $apply = oxyfitDeploymentApplyStagedRelease($stageDir, $stagedFiles, null, $opts);
+            if (empty($apply['ok'])) throw new RuntimeException('Could not apply staged repair files: ' . (string)($apply['error'] ?? 'unknown error'));
+            $filesWritten = count((array)($apply['written'] ?? []));
+            $filesPreserved = array_values(array_unique(array_merge($filesPreserved, (array)($apply['protected'] ?? []))));
+            $codeApplied = true;
+        }
+
+        $afterTables = oxyfitDeploymentListTableNames($pdo, $driver);
+        $afterCols = oxyfitDeploymentColumnMap($pdo, $driver, $afterTables);
+        $schemaDiff = oxyfitDeploymentSchemaDiff($beforeCols, $afterCols);
+        $afterRelease = oxyfitDeploymentReadReleaseMeta($root);
+        $toVersion = (string)($afterRelease['appVersion'] ?? $run['fromVersion']);
+        $run['toVersion'] = $toVersion;
+        $run['schemaTo'] = (string)($migrations['schemaVersionAfter'] ?? '');
+        if ($run['schemaTo'] !== '') oxyfitDeploymentUpsertConfigValue($pdo, 'schema_version', (string)$run['schemaTo']);
+        if ($toVersion !== '') oxyfitDeploymentUpsertConfigValue($pdo, 'app_version_installed', $toVersion);
+        oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_at', date('c'));
+        oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_status', 'repaired');
+
+        $step('verify', 'Verify schema, health and protected files', 'running', 'Running post-repair schema and health checks');
+        $persist();
+        $health = oxyfitDeploymentHealthCheck(array_merge($opts, [
+            'expectVersion' => $toVersion,
+            'pdo' => $pdo,
+            'catalog' => $catalog,
+            'expectedConfigHashes' => $protectedHashes,
+        ]));
+        if (empty($health['ok'])) {
+            throw new RuntimeException('Post-repair health check failed: ' . implode(' ', array_slice((array)($health['errors'] ?? []), 0, 3)));
+        }
+        $step('verify', 'Verify schema, health and protected files', 'completed', 'Schema complete, migration registry current and protected files unchanged');
+        $releaseId = 'rel_repaired_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+        oxyfitDeploymentRecordRelease($pdo, [
+            'releaseId' => $releaseId,
+            'version' => $toVersion,
+            'ecosystemRelease' => (string)($afterRelease['ecosystemRelease'] ?? ''),
+            'packageChecksum' => '',
+            'backupId' => $backupId,
+            'previousReleaseId' => $snapshotId,
+            'metadata' => [
+                'mode' => 'overwrite_repair',
+                'addedTables' => $schemaDiff['addedTables'],
+                'addedColumns' => $schemaDiff['addedColumns'],
+                'filesWritten' => $filesWritten,
+            ],
+        ], $opts);
+        $run['status'] = 'completed';
+        $run['finishedAt'] = date('c');
+        $run['summary'] = 'Overwrite repair completed without dropping customer data. Verified backup ' . $backupId . ' retained.';
+        $run['rollback'] = [
+            'performed' => false,
+            'available' => true,
+            'previousReleaseId' => $snapshotId,
+            'backupId' => $backupId,
+            'databaseRestored' => false,
+            'note' => 'Customer data and uploads were preserved. A verified pre-repair backup is available for explicit restore.',
+        ];
+        $persist();
+        oxyfitDeploymentAudit('repair_completed', 'Overwrite repair completed and verified.', [
+            'runId' => $runId,
+            'backupId' => $backupId,
+            'addedTables' => $schemaDiff['addedTables'],
+            'addedColumns' => $schemaDiff['addedColumns'],
+            'migrationsApplied' => count((array)($migrations['applied'] ?? [])),
+            'filesWritten' => $filesWritten,
+        ], $actor, $opts);
+        return [
+            'ok' => true,
+            'status' => 'completed',
+            'runId' => $runId,
+            'backupId' => $backupId,
+            'backupVerified' => true,
+            'previousReleaseId' => $snapshotId,
+            'fromVersion' => (string)$run['fromVersion'],
+            'toVersion' => $toVersion,
+            'schemaVersion' => (string)$run['schemaTo'],
+            'migrations' => $run['migrations'],
+            'changes' => [
+                'addedTables' => $schemaDiff['addedTables'],
+                'removedTables' => $schemaDiff['removedTables'],
+                'addedColumns' => $schemaDiff['addedColumns'],
+                'filesWritten' => $filesWritten,
+            ],
+            'preserved' => [
+                'protectedFiles' => array_keys($protectedHashes),
+                'uploads' => true,
+                'customerData' => count($schemaDiff['removedTables']) === 0,
+            ],
+            'health' => $health,
+            'finishedAt' => $run['finishedAt'],
+            'message' => 'Overwrite repair and update completed. Existing customer data, protected configuration, secrets and uploads were preserved; a verified pre-repair backup was created first.',
+        ];
+    } catch (Throwable $e) {
+        $msg = $e->getMessage();
+        $reverted = true;
+        if ($codeApplied && $snapshotId !== '') {
+            $rev = oxyfitDeploymentRestoreReleaseSnapshot($snapshotId, [], $opts);
+            $reverted = !empty($rev['ok']);
+        }
+        $failStep = 'migrate';
+        foreach ($run['steps'] as $s) {
+            if (($s['status'] ?? '') === 'running') { $failStep = (string)$s['id']; break; }
+        }
+        $step($failStep, (string)($run['steps'][count($run['steps']) - 1]['label'] ?? 'Overwrite repair'), 'failed', $msg);
+        $run['status'] = 'failed';
+        $run['errorMessage'] = $msg;
+        $run['finishedAt'] = date('c');
+        $run['requiresRecovery'] = !$reverted || !empty($migrations['requiresRecovery'] ?? false);
+        $run['summary'] = 'Overwrite repair failed before completion. No data was intentionally dropped.';
+        $run['rollback'] = [
+            'performed' => $codeApplied,
+            'revertedToCurrent' => $reverted,
+            'previousReleaseId' => $snapshotId,
+            'backupId' => (string)($backup['backupId'] ?? ''),
+            'databaseRestored' => false,
+            'note' => 'Database changes are not automatically rolled back. Use the verified pre-repair backup if explicit restore is required.',
+        ];
+        $persist();
+        oxyfitDeploymentAudit('repair_failed', 'Overwrite repair failed: ' . $msg, [
+            'runId' => $runId,
+            'backupId' => (string)($backup['backupId'] ?? ''),
+            'revertedToCurrent' => $reverted,
+        ], $actor, $opts);
+        return [
+            'ok' => false,
+            'status' => 'failed',
+            'runId' => $runId,
+            'backupId' => (string)($backup['backupId'] ?? ''),
+            'previousReleaseId' => $snapshotId,
+            'error' => 'Overwrite repair failed: ' . $msg,
+            'revertedToCurrent' => $reverted,
+            'requiresRecovery' => !empty($run['requiresRecovery']),
+            'steps' => $run['steps'],
+            'recommendedRecovery' => 'Review the run log. A verified pre-repair backup is available for explicit restore; database changes were not automatically rolled back.',
+        ];
+    } finally {
+        oxyfitDeploymentReleaseLock($runId);
+    }
+}
+
+function oxyfitDeploymentCleanReset(array $opts = []): array {
+    $root = oxyfitDeploymentRoot($opts);
+    $storage = oxyfitDeploymentEnsureStorage($opts);
+    if (empty($storage['ok'])) return ['ok' => false, 'status' => 'failed', 'error' => $storage['error'] ?? 'Deployment storage unavailable.'];
+    $actorCheck = oxyfitDeploymentExplicitActorCheck($opts, 'clean reset');
+    if (empty($actorCheck['ok'])) return ['ok' => false, 'status' => 'denied', 'error' => $actorCheck['error']];
+    $phraseCheck = oxyfitDeploymentExplicitPhraseCheck($opts, 'CLEAN RESET ALL DATA', 'clean reset');
+    if (empty($phraseCheck['ok'])) return ['ok' => false, 'status' => 'denied', 'error' => $phraseCheck['error']];
+    $actor = $actorCheck['actor'];
+    $state = oxyfitDeploymentDetectState($opts);
+    if ($state['state'] === 'upgrade_in_progress' || !empty($state['activeLock'])) {
+        return ['ok' => false, 'status' => 'blocked', 'error' => 'Another deployment, repair or reset operation is already in progress.'];
+    }
+    if ($state['state'] === 'not_installed') {
+        return ['ok' => false, 'status' => 'blocked', 'error' => 'No installed database was detected to reset. Use a fresh installation instead.'];
+    }
+    if (in_array((string)$state['state'], ['ambiguous', 'installation_incomplete'], true)) {
+        return ['ok' => false, 'status' => 'blocked', 'error' => (string)$state['message'], 'recommendedRecovery' => 'Verify the authoritative database and installation files before clean reset.'];
+    }
+    $conn = oxyfitDeploymentConnect($opts);
+    $pdo = $conn['pdo'];
+    if (!$pdo instanceof PDO) return ['ok' => false, 'status' => 'failed', 'error' => 'Database connection is unavailable for clean reset.'];
+    $driver = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    $catalog = oxyfitDeploymentMigrationCatalog($root, $opts);
+    $catalogErrors = oxyfitDeploymentValidateMigrationCatalog($catalog);
+    if (!empty($catalogErrors)) {
+        return ['ok' => false, 'status' => 'failed', 'error' => 'Migration catalog validation failed: ' . implode(' ', $catalogErrors)];
+    }
+    $provision = is_array($opts['provision'] ?? null) ? $opts['provision'] : [];
+    $appBaseUrl = trim((string)($provision['appBaseUrl'] ?? ''));
+    if ($appBaseUrl === '') {
+        $appBaseUrl = trim(oxyfitDeploymentGetConfigValue($pdo, 'appBaseUrl'));
+    }
+    $isDemo = !empty($provision['isDemo']);
+    if ($appBaseUrl !== '') {
+        require_once __DIR__ . '/functions.php';
+        if (!function_exists('oxyfitValidateSetupHost')) {
+            $domainFile = is_file($root . '/config/_domains.php') ? $root . '/config/_domains.php' : (is_file($root . '/public/_domains.php') ? $root . '/public/_domains.php' : '');
+            if ($domainFile !== '') require_once $domainFile;
+        }
+        if (function_exists('oxyfitValidateSetupHost')) {
+            $urlCheck = oxyfitValidateSetupHost($appBaseUrl, $isDemo);
+            if (empty($urlCheck['valid'])) {
+                return ['ok' => false, 'status' => 'failed', 'error' => 'Application Base URL is invalid for clean reset: ' . (string)($urlCheck['error'] ?? 'validation failed')];
+            }
+            $appBaseUrl = (string)$urlCheck['url'];
+        }
+    }
+    require_once __DIR__ . '/provisioning.php';
+    $rootPassword = trim((string)($provision['rootPassword'] ?? ''));
+    $adminPassword = trim((string)($provision['adminPassword'] ?? ''));
+    $generatedRoot = false;
+    $generatedAdmin = false;
+    if ($rootPassword === '') { $rootPassword = generateStrongInitialSecret(18); $generatedRoot = true; }
+    if ($adminPassword === '') { $adminPassword = generateStrongInitialSecret(16); $generatedAdmin = true; }
+    if (strlen($rootPassword) < 8) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 8 characters long for clean reset.'];
+    if (strlen($adminPassword) < 6) return ['ok' => false, 'status' => 'failed', 'error' => 'Default organisation administrator password must be at least 6 characters long.'];
+    $runId = 'reset_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+    $startedAt = date('c');
+    $run = [
+        'id' => $runId,
+        'mode' => 'reset',
+        'status' => 'running',
+        'fromVersion' => (string)($state['versions']['appVersion'] ?? ''),
+        'toVersion' => '',
+        'schemaFrom' => (string)($state['versions']['schemaVersion'] ?? ''),
+        'schemaTo' => '',
+        'uploadId' => '',
+        'packageChecksum' => '',
+        'backupId' => '',
+        'previousReleaseId' => '',
+        'startedAt' => $startedAt,
+        'finishedAt' => '',
+        'actorId' => (string)($actor['id'] ?? ''),
+        'actorUsername' => (string)($actor['username'] ?? 'root'),
+        'summary' => '',
+        'errorMessage' => '',
+        'migrations' => [],
+        'steps' => [],
+        'rollback' => [],
+        'requiresRecovery' => false,
+        'createdAt' => $startedAt,
+        'updatedAt' => $startedAt,
+    ];
+    $step = function (string $id, string $label, string $status, string $detail = '') use (&$run): void {
+        $now = date('c');
+        foreach ($run['steps'] as &$s) {
+            if ($s['id'] === $id) {
+                $s['status'] = $status;
+                $s['detail'] = $detail;
+                $s['at'] = $now;
+                unset($s);
+                $run['updatedAt'] = $now;
+                return;
+            }
+        }
+        unset($s);
+        $run['steps'][] = ['id' => $id, 'label' => $label, 'status' => $status, 'detail' => $detail, 'at' => $now];
+        $run['updatedAt'] = $now;
+    };
+    $lock = oxyfitDeploymentAcquireLock($runId, array_merge($opts, ['mode' => 'reset']));
+    if (empty($lock['ok'])) {
+        return ['ok' => false, 'status' => 'blocked', 'error' => $lock['error'] ?? 'Another operation is already in progress.'];
+    }
+    $protectedHashes = oxyfitDeploymentProtectedConfigHashes($opts);
+    $backup = null;
+    $rootBootstrap = '';
+    $adminBootstrap = '';
+    $prevRootEnv = getenv('OXYFIT_ROOT_PASSWORD');
+    $prevAdminEnv = getenv('OXYFIT_ADMIN_PASSWORD');
+    $envChanged = false;
+    try {
+        $step('authorise', 'Verify explicit administrator authorisation', 'completed', 'Authorised by ' . (string)$actor['username'] . ' with exact confirmation phrase');
+        oxyfitDeploymentAudit('reset_started', 'Explicit administrator-authorised clean reset started.', ['runId' => $runId, 'fromVersion' => $run['fromVersion']], $actor, $opts);
+        $beforeTables = oxyfitDeploymentListTableNames($pdo, $driver);
+        $beforeCounts = [];
+        foreach ($beforeTables as $t) {
+            try {
+                $beforeCounts[$t] = (int)$pdo->query('SELECT COUNT(*) FROM ' . oxyfitDeploymentQuoteIdentifier($t, $driver))->fetchColumn();
+            } catch (Throwable $e) {}
+        }
+
+        $step('backup', 'Create and independently verify pre-reset backup', 'running', 'Backing up database, protected configuration, secrets, uploads and release metadata');
+        $backup = oxyfitDeploymentBackupCreate(array_merge($opts, [
+            'backupType' => 'pre_reset',
+            'runId' => $runId,
+            'actorUsername' => (string)$actor['username'],
+        ]));
+        if (empty($backup['ok'])) {
+            throw new RuntimeException('Pre-reset safety backup failed: ' . (string)($backup['error'] ?? 'unknown error'));
+        }
+        $backupId = (string)$backup['backupId'];
+        $run['backupId'] = $backupId;
+        $backupVerify = oxyfitDeploymentVerifyBackup($backupId, $opts);
+        if (empty($backupVerify['ok'])) {
+            throw new RuntimeException('Pre-reset backup failed independent verification: ' . implode(' ', array_slice((array)($backupVerify['errors'] ?? []), 0, 3)));
+        }
+        $step('backup', 'Create and independently verify pre-reset backup', 'completed', 'Verified backup ' . $backupId . ' includes database, protected files and uploads');
+
+        $step('drop', 'Drop existing database tables', 'running', 'Removing existing tables while protected files and uploads remain untouched');
+        $drop = oxyfitDeploymentDropAllTables($pdo, $driver);
+        if (empty($drop['ok'])) throw new RuntimeException((string)($drop['error'] ?? 'Could not drop existing tables.'));
+        $step('drop', 'Drop existing database tables', 'completed', count((array)$drop['dropped']) . ' table(s) dropped');
+
+        $step('migrate', 'Rebuild clean schema and provision baseline accounts', 'running', 'Creating a clean schema, applying versioned migrations and provisioning baseline administrator accounts');
+        putenv('OXYFIT_ROOT_PASSWORD=' . $rootPassword);
+        putenv('OXYFIT_ADMIN_PASSWORD=' . $adminPassword);
+        $envChanged = true;
+        require_once __DIR__ . '/migrations.php';
+        runDatabaseMigrations($pdo);
+        $migrations = oxyfitDeploymentRunMigrations($pdo, $catalog, [
+            'actor' => (string)$actor['username'],
+            'runId' => $runId,
+            'autoBootstrapRegistry' => true,
+        ]);
+        $run['migrations'] = [
+            'success' => !empty($migrations['success']),
+            'applied' => array_map(fn($m) => is_array($m) ? (string)($m['id'] ?? '') : (string)$m, (array)($migrations['applied'] ?? [])),
+            'skipped' => array_map(fn($m) => is_array($m) ? (string)($m['id'] ?? '') : (string)$m, (array)($migrations['skipped'] ?? [])),
+            'failed' => $migrations['failed'] ?? null,
+        ];
+        if (empty($migrations['success'])) {
+            throw new RuntimeException((string)($migrations['error'] ?? 'Database migrations failed during clean reset.'));
+        }
+
+        $rootName = trim((string)($provision['rootName'] ?? '')) ?: 'Platform Administrator';
+        $rootEmail = trim((string)($provision['rootEmail'] ?? ''));
+        $adminName = trim((string)($provision['adminName'] ?? '')) ?: 'OxyFit Administrator';
+        $adminEmail = trim((string)($provision['adminEmail'] ?? '')) ?: 'admin@oxyfit.org';
+        ensureReservedAccounts($pdo, [
+            'rootPassword' => $rootPassword,
+            'rootName' => $rootName,
+            'rootEmail' => $rootEmail,
+            'adminPassword' => $adminPassword,
+            'adminName' => $adminName,
+            'adminEmail' => $adminEmail,
+            'forceReset' => true,
+            'requireChange' => !empty($provision['requirePasswordChange']),
+            'requireRootChange' => !empty($provision['requireRootPasswordChange']),
+            'customerInstall' => true,
+        ]);
+
+        $orgName = trim((string)($provision['orgName'] ?? '')) ?: 'OxyFit';
+        $orgCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($provision['orgCode'] ?? '')));
+        if ($orgCode === '') $orgCode = 'OXYFIT';
+        $appTitle = trim((string)($provision['appTitle'] ?? '')) ?: $orgName;
+        $businessCategory = trim((string)($provision['businessCategory'] ?? 'gym_fitness')) ?: 'gym_fitness';
+        $selectedModules = isset($provision['modules']) && is_array($provision['modules']) ? $provision['modules'] : null;
+        $now = date('c');
+        $pdo->prepare("UPDATE institutions SET name = ?, code = ?, appTitle = ?, updatedAt = ? WHERE id = 'inst_default'")
+            ->execute([$orgName, $orgCode, $appTitle, $now]);
+        try {
+            require_once __DIR__ . '/business_categories.php';
+            $businessCategory = normalizeBusinessCategoryId($businessCategory);
+            $mods = getDefaultModulesForCategory($businessCategory);
+            if ($selectedModules !== null) {
+                $cleanSel = [];
+                foreach ($selectedModules as $mSel) {
+                    $mSel = strtolower(trim((string)$mSel));
+                    if (in_array($mSel, ['admissions', 'exams'], true)) $cleanSel[] = $mSel;
+                }
+                $mods = array_values(array_diff($mods, ['admissions', 'exams']));
+                foreach (['admissions', 'exams'] as $optMod) {
+                    if (in_array($optMod, $cleanSel, true)) $mods[] = $optMod;
+                }
+            }
+            $mods = array_values(array_unique($mods));
+            applyBusinessCategoryToInstitution($pdo, 'inst_default', $businessCategory, ['modules' => $mods]);
+        } catch (Throwable $catErr) {
+            error_log('[Reset Category] ' . $catErr->getMessage());
+        }
+
+        if ($appBaseUrl !== '') {
+            oxyfitDeploymentUpsertConfigValue($pdo, 'appBaseUrl', $appBaseUrl);
+            try { oxyfitPersistDefaultTenantHost($pdo, '', $appBaseUrl, $isDemo); } catch (Throwable $hostEx) {}
+        }
+        oxyfitDeploymentUpsertConfigValue($pdo, 'appTitle', $appTitle);
+
+        $afterRelease = oxyfitDeploymentReadReleaseMeta($root);
+        $version = (string)($afterRelease['appVersion'] ?? $run['fromVersion']);
+        $schemaVersion = (string)($migrations['schemaVersionAfter'] ?? '');
+        $run['toVersion'] = $version;
+        $run['schemaTo'] = $schemaVersion;
+        if ($version !== '') oxyfitDeploymentUpsertConfigValue($pdo, 'app_version_installed', $version);
+        if ($schemaVersion !== '') oxyfitDeploymentUpsertConfigValue($pdo, 'schema_version', $schemaVersion);
+        oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_at', date('c'));
+        oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_status', 'reset_completed');
+        if (is_array($backup)) {
+            oxyfitDeploymentRecordBackupRow([
+                'backupId' => (string)$backup['backupId'],
+                'backupType' => (string)($backup['backupType'] ?? 'pre_reset'),
+                'manifestChecksum' => (string)($backup['manifestChecksum'] ?? ''),
+                'sizeBytes' => (int)($backup['sizeBytes'] ?? 0),
+                'dbDriver' => (string)($backup['dbDriver'] ?? $driver),
+                'createdAt' => (string)($backup['createdAt'] ?? date('c')),
+                'files' => (int)($backup['files'] ?? 0),
+                'tableCount' => (int)($backup['tableCount'] ?? count($beforeTables)),
+                'appVersion' => (string)($backup['appVersion'] ?? $run['fromVersion']),
+                'ecosystemRelease' => (string)($backup['ecosystemRelease'] ?? ''),
+            ], $pdo, $opts);
+        }
+
+        $health = oxyfitDeploymentHealthCheck(array_merge($opts, [
+            'expectVersion' => $version,
+            'pdo' => $pdo,
+            'catalog' => $catalog,
+            'expectedConfigHashes' => $protectedHashes,
+        ]));
+        if (empty($health['ok'])) {
+            throw new RuntimeException('Post-reset health check failed: ' . implode(' ', array_slice((array)($health['errors'] ?? []), 0, 3)));
+        }
+        $afterTables = oxyfitDeploymentListTableNames($pdo, $driver);
+        $step('migrate', 'Rebuild clean schema and provision baseline accounts', 'completed', count($afterTables) . ' clean table(s) created and baseline administrator accounts provisioned');
+        $step('verify', 'Verify clean schema, health and protected files', 'completed', 'Schema complete, accounts verified and protected files unchanged');
+
+        $releaseId = 'rel_reset_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+        oxyfitDeploymentRecordRelease($pdo, [
+            'releaseId' => $releaseId,
+            'version' => $version,
+            'ecosystemRelease' => (string)($afterRelease['ecosystemRelease'] ?? ''),
+            'packageChecksum' => '',
+            'backupId' => (string)($backup['backupId'] ?? ''),
+            'previousReleaseId' => '',
+            'metadata' => [
+                'mode' => 'clean_reset',
+                'droppedTables' => count((array)$drop['dropped']),
+                'appBaseUrl' => $appBaseUrl,
+                'isDemo' => $isDemo,
+            ],
+        ], $opts);
+        $run['status'] = 'completed';
+        $run['finishedAt'] = date('c');
+        $run['summary'] = 'Clean reset completed. ' . count((array)$drop['dropped']) . ' table(s) dropped and ' . count($afterTables) . ' clean table(s) rebuilt. Verified backup ' . (string)$backup['backupId'] . ' retained.';
+        $run['rollback'] = [
+            'performed' => false,
+            'available' => true,
+            'backupId' => (string)$backup['backupId'],
+            'databaseRestored' => false,
+            'note' => 'Clean reset is intentionally destructive to database state. The verified pre-reset backup can be restored explicitly if required.',
+        ];
+        $persist = function () use (&$run, $pdo, $opts): void { oxyfitDeploymentPersistRun($pdo, $run, $opts); };
+        $persist();
+        oxyfitDeploymentAudit('reset_completed', 'Clean reset completed and baseline accounts provisioned.', [
+            'runId' => $runId,
+            'backupId' => (string)$backup['backupId'],
+            'droppedTables' => count((array)$drop['dropped']),
+            'tablesAfter' => count($afterTables),
+            'migrationsApplied' => count((array)($migrations['applied'] ?? [])),
+        ], $actor, $opts);
+        $result = [
+            'ok' => true,
+            'status' => 'completed',
+            'runId' => $runId,
+            'backupId' => (string)$backup['backupId'],
+            'backupVerified' => true,
+            'droppedTables' => $drop['dropped'],
+            'droppedTableCount' => count((array)$drop['dropped']),
+            'tableCount' => count($afterTables),
+            'tables' => $afterTables,
+            'beforeRowCounts' => $beforeCounts,
+            'schemaVersion' => $schemaVersion,
+            'version' => $version,
+            'migrations' => $run['migrations'],
+            'filesPreserved' => true,
+            'uploadsPreserved' => true,
+            'protectedConfigHashesUnchanged' => true,
+            'health' => $health,
+            'finishedAt' => $run['finishedAt'],
+            'message' => 'Clean reset completed. Existing database tables were dropped and rebuilt cleanly; protected configuration files, secrets and uploads were preserved. A verified pre-reset backup was created first.',
+        ];
+        if (!empty($opts['returnCredentials']) || $generatedRoot || $generatedAdmin) {
+            $result['credentials'] = [
+                'root' => ['username' => 'root', 'name' => $rootName, 'email' => $rootEmail, 'password' => $rootPassword, 'generated' => $generatedRoot],
+                'admin' => ['username' => 'admin', 'name' => $adminName, 'email' => $adminEmail, 'password' => $adminPassword, 'generated' => $generatedAdmin],
+            ];
+        }
+        return $result;
+    } catch (Throwable $e) {
+        $msg = $e->getMessage();
+        $failStep = 'migrate';
+        foreach ($run['steps'] as $s) {
+            if (($s['status'] ?? '') === 'running') { $failStep = (string)$s['id']; break; }
+        }
+        $label = 'Clean reset';
+        foreach ($run['steps'] as $s) if (($s['id'] ?? '') === $failStep) $label = (string)($s['label'] ?? $label);
+        $step($failStep, $label, 'failed', $msg);
+        $run['status'] = 'failed';
+        $run['errorMessage'] = $msg;
+        $run['finishedAt'] = date('c');
+        $run['requiresRecovery'] = true;
+        $run['summary'] = 'Clean reset failed. Verified pre-reset backup was retained for explicit recovery.';
+        $run['rollback'] = [
+            'performed' => false,
+            'available' => !empty($backup['backupId']),
+            'backupId' => (string)($backup['backupId'] ?? ''),
+            'databaseRestored' => false,
+            'note' => 'Clean reset does not automatically restore the database. Use the verified pre-reset backup explicitly if recovery is needed.',
+        ];
+        try { oxyfitDeploymentPersistRun($pdo, $run, $opts); } catch (Throwable $persistErr) {
+            oxyfitDeploymentPersistRun(null, $run, $opts);
+        }
+        oxyfitDeploymentAudit('reset_failed', 'Clean reset failed: ' . $msg, [
+            'runId' => $runId,
+            'backupId' => (string)($backup['backupId'] ?? ''),
+        ], $actor, $opts);
+        return [
+            'ok' => false,
+            'status' => 'failed',
+            'runId' => $runId,
+            'backupId' => (string)($backup['backupId'] ?? ''),
+            'error' => 'Clean reset failed: ' . $msg,
+            'requiresRecovery' => true,
+            'steps' => $run['steps'],
+            'recommendedRecovery' => 'Administrator review required. The verified pre-reset backup was retained and must be restored explicitly if rollback is needed.',
+        ];
+    } finally {
+        if ($envChanged) {
+            if ($prevRootEnv === false) putenv('OXYFIT_ROOT_PASSWORD'); else putenv('OXYFIT_ROOT_PASSWORD=' . $prevRootEnv);
+            if ($prevAdminEnv === false) putenv('OXYFIT_ADMIN_PASSWORD'); else putenv('OXYFIT_ADMIN_PASSWORD=' . $prevAdminEnv);
+        }
+        oxyfitDeploymentReleaseLock($runId);
+    }
+}

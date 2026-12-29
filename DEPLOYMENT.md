@@ -108,10 +108,11 @@ The Core ZIP is accepted only when it:
 Never include `config/database.php`, `config/app_key.php`, `config/installed.lock`, `.env`, runtime `*.sqlite*` databases, customer `uploads/` content, backups, credentials, `.cpanel.yml` or test/temp files in a release ZIP. Release-placeholder files (`uploads/.htaccess`, `uploads/.gitkeep`, `backups/.htaccess`, `backups/.gitkeep`) are allowed and never overwrite existing customer files.
 
 ### 6.2 Access, storage and locking
-- The Deployment panel is shown only to the platform administrator role. All `/api/deployment/*` routes are server-side restricted to that role, CSRF-protected, rate-limited and require recent step-up re-authentication for mutating actions. Tenant administrators and customers are denied.
+- The Deployment panel and the installed setup ecosystem console (`/setup?force=1`) are shown only to platform administrator sessions. All `/api/deployment/*` routes are server-side restricted to that role, CSRF-protected, rate-limited and require recent step-up re-authentication for mutating actions. Setup console actions additionally require the setup-session CSRF token, recent step-up authentication and an exact typed confirmation phrase where applicable. Tenant administrators and customers are denied with `403`.
+- Installed `/setup` still redirects to the portal; `/setup?force=1` requires an active platform administrator session and returns an administrator-access page (not raw setup controls) to anonymous or non-platform callers.
 - Responses and logs are sanitized: server paths, database credentials, secrets and customer data are never returned to the browser or written to deployment logs.
 - Deployment storage defaults to a sibling `.oxyfit-deployment/` directory outside the application webroot when the parent directory is writable; otherwise it falls back to `backups/deployment/`. It contains `uploads/`, `staging/`, `releases/`, `backups/`, `runs/` and `logs/` with deny rules for web servers.
-- A single deployment lock (`config/deployment.lock`) prevents concurrent runs. While the lock exists (active or stale), automatic migrations in `getDB()` are suppressed so a half-deployed state cannot drift. Stale locks are never silently cleared; they surface as recovery required for administrator review. Releasing the lock restores normal bootstrap behaviour.
+- A single deployment lock (`config/deployment.lock`) prevents concurrent runs across deployment, overwrite repair and clean reset. While the lock exists (active or stale), automatic migrations in `getDB()` are suppressed so a half-deployed state cannot drift. Stale locks are never silently cleared; they surface as recovery required for administrator review. Releasing the lock restores normal bootstrap behaviour.
 
 ### 6.3 Installation states
 The setup wizard and Deployment panel detect state from multiple independent signals (configuration file, install lock, live database schema, migration registry, release metadata, tenants/admin records):
@@ -125,7 +126,7 @@ The setup wizard and Deployment panel detect state from multiple independent sig
 - `recovery_required` — stale lock, partial/interrupted migration, checksum mismatch or failed rollback; manual review required.
 - `ambiguous` — conflicting signals (for example database records without installation files); deployment and setup stop for administrator review.
 
-An existing production database/installation is never treated as a fresh install. The setup wizard does not offer destructive overwrite/reset options and refuses fresh installation after any installation signal exists.
+An existing production database/installation is never treated as a fresh install. Fresh installation is refused after any installation signal exists. Installed systems instead expose the authenticated ecosystem console at `/setup?force=1` for non-destructive overwrite repair/update, explicit destructive clean reset and verified package deployment; unauthenticated visitors receive an administrator-access page and tenant administrators are denied.
 
 ### 6.4 First-time installation
 1. Upload/extract the Core release package to the target document root (or use the Deployment panel on a clean target directory).
@@ -136,7 +137,7 @@ An existing production database/installation is never treated as a fresh install
 A fresh package deployment through the Deployment panel installs validated release files only; it never creates a database, fake credentials or an install lock.
 
 ### 6.5 Upgrading an existing installation
-Use **System & Admin → Deployment**:
+Use **System & Admin → Deployment** or the installed setup ecosystem console (`/setup?force=1` → Release Package Deployment):
 1. **Upload release ZIP** — the archive is validated and stored under protected deployment storage; uploaded version, file count and checksum are shown.
 2. **Preview** — shows current vs uploaded version, detected installation state, compatibility checks (PHP/extensions, writable directories, disk space, database connectivity/schema), migration preview (IDs, transactionality, MySQL implicit-commit flags, destructive screening, conflicts/checksums) and blocking issues.
 3. **Start deployment** — the engine runs in order:
@@ -148,6 +149,7 @@ Use **System & Admin → Deployment**:
    - Run post-deployment health checks (release metadata, critical files, PHP syntax, DB/schema/tenant/migration state, protected config hashes, uploads/storage, configured URL).
    - Release lock, record audit history/release row and report success.
 4. **Failure handling** — any critical failure stops the run. The previous release code is restored from the verified snapshot and health-checked. The database backup is never restored automatically because newer customer transactions may exist. The failure, rollback result and recommended recovery are recorded and shown to the administrator.
+5. **Overwrite repair & update** — if the installed files/schema drifted or need a non-destructive repair/update without a full package replacement, use the ecosystem console action in §6.11. For a full release package with migrations, the workflow above remains the primary upgrade path.
 
 ### 6.6 Backup and verification
 Pre-deployment backups contain:
@@ -177,7 +179,48 @@ Deployment migrations live in `includes/deployment_migrations.php` and are valid
 - Migrations check existence before creating structures, record status/timestamps/partial state in `schema_migrations`, avoid duplicate rows, and halt on partial non-transactional failures.
 - MySQL DDL implicit commits are marked `mysqlImplicitCommit` and non-transactional; failures are reported as partial/recovery required instead of being blindly retried.
 
-### 6.10 Troubleshooting
+### 6.10 Setup timeline & installed ecosystem console
+- The setup wizard is an accessible 10-step collapsible timeline: completed steps collapse, the active step expands automatically, and future steps stay visible but gated until earlier requirements are met. The current draft is persisted in browser session storage (`oxyfit_setup_draft_v2`) so refreshes keep progress without leaking credentials to the server or other tabs.
+- Timeline controls expose `aria-expanded`, `aria-controls`, `aria-current`, tab/region roles and keyboard navigation (arrow keys, Home/End) with focus management. Styling follows the OxyFit responsive design system (Plus Jakarta Sans, Material Symbols, `#DA092D`, ink `#0F172B`, max 10px radius).
+- The Application Base URL auto-detection and **Is this a demo?** behaviour are unchanged: a normal fresh install requires a production FQDN, while a confirmed demo accepts only exactly `https://demo.oxyfit.app`.
+- After installation, open `/setup?force=1` as a platform administrator to use the ecosystem console. It provides sanitized views of installation status, health checks, pending migrations, backups, releases/uploads, runs and logs, plus controls for backup creation, verified database restore, previous-release restore, overwrite repair/update, clean reset and release package upload/preview/deployment. Tenant administrators and anonymous callers are denied.
+
+### 6.11 Overwrite repair & update (non-destructive)
+The **Overwrite Repair & Update** action is for an installed system that needs code/schema/table/database changes re-applied without deleting customer data.
+- **Authorisation gate**: requires an installed system, an active platform administrator portal session, the setup-session CSRF token, recent step-up authentication, explicit authorisation checkbox, the exact confirmation phrase `REPAIR AND UPDATE`, rate limiting (5 requests / 10 minutes) and audit logging.
+- **State gate**: blocks if a deployment lock is active or the installation state is `upgrade_in_progress`, `not_installed`, `ambiguous`, `installation_incomplete` or `recovery_required`. Resolve the reported state first instead of forcing a repair.
+- **Execution order**:
+  1. Acquire the deployment lock in `repair` mode.
+  2. Create and independently verify a `pre_repair` backup of the database, config/secrets, uploads and release metadata; abort before changing code if verification fails.
+  3. Snapshot the previous release code for rollback/health comparison.
+  4. Run the append-only deployment migration catalog and `runDatabaseMigrations()` gap sync so new tables/columns/indexes and database changes are applied idempotently.
+  5. Optionally stage an uploaded release package (`repair_upload_id`) and apply its validated files while preserving protected files, `config/` secrets, `uploads/` and customer data.
+  6. Update release/config metadata and run post-repair health checks including protected config hashes.
+  7. Release the lock, record release/run/audit entries and return a change report (added/removed tables and columns, files written, preserved paths, migrations, health status).
+- Repair never drops tables and never overwrites protected files. If a critical step fails, the previous release snapshot is restored where applicable, the failure and recommended recovery are reported, and no automatic database restore is attempted.
+
+### 6.12 Clean reset (destructive)
+A clean reset drops all application tables and rebuilds the database from the current code while preserving secrets and uploads. It is never silent and must only be run after reviewing warnings and taking/verifying the automatic pre-reset backup.
+- **Authorisation gate**: requires an installed system, an active platform administrator portal session, setup-session CSRF token, recent step-up authentication, acknowledgement of the destructive warning, explicit authorisation checkbox, the exact confirmation phrase `CLEAN RESET ALL DATA`, rate limiting (2 requests / 15 minutes) and audit logging.
+- **State gate**: blocks for active/in-progress locks, `not_installed`, `ambiguous` and `installation_incomplete`; a `recovery_required` installation may be reset only through this explicit authorised path.
+- **Pre-flight**: the Application Base URL is validated before any data is dropped (using the supplied URL or the stored `appBaseUrl` fallback) with the same production FQDN and confirmable-demo (`https://demo.oxyfit.app`) rules as setup. Invalid URLs return a validation error with no data loss.
+- **Execution order**:
+  1. Acquire the deployment lock in `reset` mode.
+  2. Create and independently verify a `pre_reset` backup of the database, config/secrets, uploads and release metadata; abort on verification failure.
+  3. Drop all application tables with foreign-key checks safely disabled for the operation (SQLite `PRAGMA foreign_keys = OFF`, MySQL/MariaDB `SET FOREIGN_KEY_CHECKS = 0`).
+  4. Recreate the schema via `runDatabaseMigrations()` and the deployment migration catalog with the bootstrap registry, then provision the reserved platform administrator and organisation administrator accounts using the supplied passwords or strong generated passwords. Passwords are passed only through temporary environment variables restored in `finally`; generated credentials are returned once to the authorised administrator and never written to a discovered file.
+  5. Apply organisation identity, code, title, business category, enabled modules, validated `appBaseUrl` and default-tenant host binding.
+  6. Re-run health checks, verify protected config hashes and uploads are unchanged, record backup/release/run/audit entries, clear the setup step-up/backup session state and return the result with generated credentials only when generated.
+- Dropping the `sessions` table invalidates existing portal sessions, so administrators must sign in again with the reset credentials. Protected files (`config/`, secrets), customer uploads and release metadata storage remain intact outside the database drop; keep independent off-server backups for disaster recovery.
+
+### 6.13 Recommended maintenance workflow
+1. **Fresh host**: upload/extract the Core release, run the timeline wizard at `/setup`, complete database/account/base-URL steps and save the credentials shown once.
+2. **Existing install with new code/database/table changes**: usually upload the release package in the Deployment panel/ecosystem console, review preview and migration warnings, and deploy (§6.5). Use **Overwrite Repair & Update** (§6.11) when you need to re-apply code/schema changes in place while preserving data, optionally applying a staged release; verify the change report and health status afterwards.
+3. **Damaged or drifted schema where additive repair is insufficient**: review the clean-reset warnings and backup verification, then use **Clean Reset** (§6.12) with the exact phrase and re-provision accounts/configuration. Uploads and protected config/secrets are preserved; the pre-reset backup remains available for separately authorised restore (§6.7).
+4. **Release package deployment to a clean target**: use the Deployment panel/ecosystem console; a package deployment installs validated release files only and never creates a database, fake credentials or an install lock.
+5. **Rehearse destructive or upgrade steps** on an isolated sanitized copy of the production database/files whenever possible, keep independent off-server backups, and verify login, dashboards, uploads, payments and a test backup after maintenance.
+
+### 6.14 Troubleshooting
 | Symptom | Meaning | Recommended action |
 |---|---|---|
 | `ambiguous` / `installation_incomplete` | Conflicting install signals | Compare `config/`, install lock and database contents; restore the correct configuration or resolve with an authorised maintenance step. Do not run a fresh install. |
@@ -187,6 +230,8 @@ Deployment migrations live in `includes/deployment_migrations.php` and are valid
 | ZIP rejected | Path/security/packaging/version/size rule | Rebuild with `scripts/package-release.sh` and check the reported reasons (required files, metadata, forbidden/protected paths, downgrade). |
 | Health check failed | Post-switch verification failed | Engine restores previous code automatically. Inspect the health check error, fix the release package and retry; verify protected files and database remain intact. |
 | Restore refused | Missing step-up/confirmation or backup verification failed | Re-authenticate, verify the backup, use the exact confirmation phrase and ensure no deployment lock is active. |
+| Repair blocked | Active lock, recovery required, incomplete or ambiguous state | Resolve the installation state and stale lock first; repair never forces over an unsafe state. |
+| Clean reset refused | Invalid URL, password rule, phrase/acknowledgement or rate limit | Fix the reported validation error before any drop; re-authenticate step-up, type `CLEAN RESET ALL DATA` exactly and wait for the rate-limit window if throttled. |
 
 Run the isolated deployment engine test suite (never touches workspace runtime data):
 ```bash
@@ -204,6 +249,7 @@ php tests/test_security_policy.php
 php tests/test_hardening_regressions.php
 php tests/test_migration_rbac.php
 php tests/test_deployment_engine.php
+php tests/test_deployment_api.php
 ```
 Static checks used during release verification:
 ```bash
@@ -214,7 +260,7 @@ node --check app.js && node --check public/assets/site.js
 ## 8. Security Hardening Summary (this release)
 - **RBAC ceiling**: non-platform callers cannot edit their own permissions, cannot modify `admin`/`global_manager` targets, and cannot grant permissions they do not themselves hold. Role matrix saves are clamped; only platform operator/Administrator manages global managers, only management creates branch managers, and the `admin` role is reserved. The six canonical roles are Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member; custom roles are retired and legacy aliases normalise to canonical roles.
 - **Tenant & branch isolation**: API routes enforce institution/branch ownership; `/api/db` returns redacted/role-projected payloads (no staff email/phone/salary/permissions without `users:view`, no bank/UPI/tax/payment secrets or hidden branches for unprivileged roles, masked secrets, stripped `local_dev_*` keys).
-- **Installer**: `/setup` privileged actions require an installed platform-operator session; `fix_perms` is POST-only with setup-session CSRF; DB password whitespace is preserved; bootstrap credential write failures fail loudly; dynamic installer output is escaped.
+- **Installer & ecosystem console**: `/setup` privileged actions require an installed platform administrator session; `/setup?force=1` denies anonymous/tenant access, and repair/clean-reset actions require setup-session CSRF, recent step-up authentication, explicit authorisation, exact typed confirmation phrases (`REPAIR AND UPDATE` / `CLEAN RESET ALL DATA`), rate limiting, verified pre-operation backups, deployment locking and audit logging. Repair preserves protected files/data/secrets/uploads and never drops tables; clean reset validates the base URL before any drop and preserves protected secrets/uploads. `fix_perms` is POST-only with setup-session CSRF; DB password whitespace is preserved; bootstrap credential write failures fail loudly; dynamic installer output is escaped.
 - **OIDC / Google sign-in**: fail-closed ID token validation (RS256 only, HTTPS JWKS only, issuer/audience/expiry/nonce/`email_verified` required). Accounts bind by `(oauthIssuer, oauthSubject)`; verified-email linking applies only to non-platform-operator accounts; the platform operator account can never be linked or signed in via OIDC; new OIDC users are provisioned as pending members.
 - **Member & payments**: member routes are member-role only; payer identity comes solely from explicit `users.linkedStudentId` within the same institution (unlinked accounts get 403 on payment initiation). Gateway completion verifies provider order ID, authoritative amount/currency and idempotency; redirect signatures or API failures never mark an order paid. Partial-payment approvals expire.
 - **Communications & uploads**: HTML email bodies are sanitized and previewed in a sandboxed iframe; WhatsApp secrets are masked; uploaded documents are normalized/validated (extension/MIME/size) with safe client-side previews.

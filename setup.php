@@ -41,12 +41,13 @@ function setupScenarioForState(array $state, int $existingTables): array {
 function setupPublicState(array $state, int $existingTables = 0): array {
     $scenario = setupScenarioForState($state, $existingTables);
     $checks = [];
+    $pathOpts = ['root' => __DIR__];
     foreach ((array)($state['checks'] ?? []) as $c) {
         $checks[] = [
             'id' => (string)($c['id'] ?? ''),
-            'label' => (string)($c['label'] ?? ''),
+            'label' => oxyfitDeploymentStripPaths((string)($c['label'] ?? ''), $pathOpts),
             'ok' => !empty($c['ok']),
-            'detail' => (string)($c['detail'] ?? ''),
+            'detail' => oxyfitDeploymentStripPaths((string)($c['detail'] ?? ''), $pathOpts),
         ];
     }
     $pending = [];
@@ -56,7 +57,7 @@ function setupPublicState(array $state, int $existingTables = 0): array {
             'description' => (string)($m['description'] ?? ''),
             'status' => (string)($m['status'] ?? ''),
             'blocking' => !empty($m['blocking']),
-            'reason' => (string)($m['reason'] ?? ''),
+            'reason' => oxyfitDeploymentStripPaths((string)($m['reason'] ?? ''), $pathOpts),
         ];
     }
     return [
@@ -120,7 +121,7 @@ function buildSetupRequirements() {
             'kind' => 'ext'
         ],
         'root_writable' => [
-            'name' => 'Application Root Writable',
+            'name' => 'Application Directory Writable',
             'pass' => is_writable(__DIR__),
             'current' => is_writable(__DIR__) ? 'Writable' : 'Not Writable (chmod 755)',
             'kind' => 'perm'
@@ -147,7 +148,7 @@ function buildSetupRequirements() {
 }
 
 // Privileged setup actions (fix_perms, test_db, forced re-install) require an
-// authenticated ROOT / SUPER_ADMIN session against the installed database.
+// authenticated platform administrator / SUPER_ADMIN session against the installed database.
 // Fresh installations (no DB yet) are exempt so the wizard keeps working.
 function setup_is_installed() {
     $lockFile = __DIR__ . '/config/installed.lock';
@@ -155,9 +156,11 @@ function setup_is_installed() {
     return file_exists($lockFile) && file_exists($configFile) && filesize($configFile) > 50;
 }
 
-function setup_is_root_session_installed() {
+function setup_root_session_user() {
+    static $resolved = false;
     static $cached = null;
-    if ($cached !== null) return $cached;
+    if ($resolved) return $cached;
+    $resolved = true;
     $cfgFile = __DIR__ . '/config/database.php';
     $db = null;
     if (is_readable($cfgFile)) {
@@ -168,52 +171,147 @@ function setup_is_root_session_installed() {
             $db = null;
         }
     }
-    if (!$db instanceof PDO) {
-        $cached = false;
-        return false;
-    }
+    if (!$db instanceof PDO) return null;
     try {
         $token = '';
         $auth = trim((string)($_SERVER['HTTP_AUTHORIZATION'] ?? ''));
         if (stripos($auth, 'Bearer ') === 0) $token = substr($auth, 7);
         if ($token === '') $token = (string)($_COOKIE['oxyfit_session'] ?? '');
         if ($token === '') $token = (string)($_SESSION['token'] ?? '');
-        if ($token === '' || !preg_match('/^[a-f0-9]{48}$/i', $token)) {
-            $cached = false;
-            return false;
-        }
+        if ($token === '' || !preg_match('/^[a-f0-9]{48}$/i', $token)) return null;
         $st = $db->prepare("SELECT s.expiresAt, s.userJson FROM sessions s WHERE s.token = ? AND s.expiresAt > ? LIMIT 1");
         $st->execute([$token, date('c')]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
-        if (!$row) {
-            $cached = false;
-            return false;
-        }
+        if (!$row) return null;
         $u = json_decode((string)$row['userJson'], true);
-        if (!is_array($u)) {
-            $cached = false;
-            return false;
+        if (!is_array($u)) return null;
+        $roleRaw = strtolower(trim((string)($u['role'] ?? ($u['user']['role'] ?? ''))));
+        if (function_exists('normalizeRoleKey')) {
+            $isRoot = normalizeRoleKey($roleRaw) === 'root';
+        } else {
+            $isRoot = in_array($roleRaw, ['root', 'super_admin', 'root_user', 'platform_admin'], true);
         }
-        $role = strtolower((string)($u['role'] ?? ($u['user']['role'] ?? '')));
-        $cached = in_array($role, ['root', 'super_admin'], true);
+        if (!$isRoot) return null;
+        $cached = [
+            'id' => (string)($u['id'] ?? ''),
+            'username' => (string)($u['username'] ?? 'root'),
+            'name' => (string)($u['name'] ?? 'Platform Administrator'),
+            'email' => (string)($u['email'] ?? ''),
+            'role' => 'root',
+            'rawRole' => $roleRaw,
+        ];
+        return $cached;
     } catch (Throwable $e) {
-        $cached = false;
+        return null;
     }
-    return (bool)$cached;
 }
 
-function setup_require_root_or_deny() {
+function setup_is_root_session_installed() {
+    return setup_root_session_user() !== null;
+}
+
+function setup_deny_html_page(string $message, int $code = 403): void {
+    http_response_code($code);
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, private');
+    $safe = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">'
+        . '<title>Administrator Access Required • OxyFit</title><style>'
+        . 'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F8FAFC;color:#0F172B;font-family:"Plus Jakarta Sans",system-ui,-apple-system,sans-serif;padding:24px}'
+        . '.card{max-width:520px;width:100%;background:#fff;border:1px solid #E2E8F0;border-radius:10px;padding:28px;box-shadow:0 10px 30px rgba(15,23,43,.08)}'
+        . '.badge{display:inline-flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:#DA092D;background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:4px 10px}'
+        . 'h1{font-size:20px;margin:14px 0 8px}p{font-size:13px;line-height:1.6;color:#475569}a{display:inline-block;margin-top:16px;background:#DA092D;color:#fff;text-decoration:none;font-size:12px;font-weight:700;border-radius:10px;padding:10px 16px}'
+        . '</style></head><body><main class="card" role="main"><span class="badge">Administrator access required</span>'
+        . '<h1>Installed setup is protected</h1><p>' . $safe . '</p>'
+        . '<p>Sign in to the portal with a platform administrator account, then reopen the setup console from the installed application.</p>'
+        . '<a href="./">Go to sign in</a></main></body></html>';
+    exit;
+}
+
+function setup_require_root_or_deny(bool $htmlDeny = false) {
     // Fresh installs are allowed through so the wizard works on first run.
-    if (!setup_is_installed()) return;
-    header('Content-Type: application/json');
-    if (!setup_is_root_session_installed()) {
-        http_response_code(403);
-        echo json_encode([
-            'success' => false,
-            'error' => 'This action requires an active Root (administrator) session in the portal. Sign in as root and retry from the installed application.'
-        ]);
-        exit;
+    if (!setup_is_installed()) return null;
+    $user = setup_root_session_user();
+    if ($user) return $user;
+    if ($htmlDeny) {
+        setup_deny_html_page('This action requires an active platform administrator session in the portal. Sign in as an administrator and retry from the installed application.');
     }
+    header('Content-Type: application/json');
+    http_response_code(403);
+    echo json_encode([
+        'success' => false,
+        'error' => 'This action requires an active platform administrator session in the portal. Sign in as an administrator and retry from the installed application.'
+    ]);
+    exit;
+}
+
+function setup_action_json(array $payload, int $code = 200): void {
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, private');
+    header('X-Content-Type-Options: nosniff');
+    echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function setup_audit_safe(string $action, string $summary, array $details = [], $actor = null): void {
+    try {
+        if (!function_exists('logAudit')) require_once __DIR__ . '/includes/functions.php';
+        if (function_exists('logAudit')) {
+            logAudit('deployment', $action, 'deployment', (string)($details['runId'] ?? 'setup'), $summary, $details, is_array($actor) ? $actor : null);
+        }
+    } catch (Throwable $e) {
+        // Audit failures must not break setup safeguards.
+    }
+}
+
+function setup_require_stepup_for_action($actor, string $actionLabel): array {
+    require_once __DIR__ . '/includes/security_policy.php';
+    if (oxyfitRootStepUpValid()) return ['ok' => true, 'verified' => false];
+    $clientIp = function_exists('getClientIp') ? (string)getClientIp() : 'cli';
+    $rateKey = 'setup_stepup_' . (string)($actor['id'] ?? $actor['username'] ?? 'admin') . '_' . $clientIp;
+    if (function_exists('checkRateLimit') && !checkRateLimit($rateKey, 6, 300)) {
+        return ['ok' => false, 'error' => 'Too many step-up authentication attempts. Wait a few minutes and try again.', 'code' => 429];
+    }
+    $pass = (string)($_POST['confirm_password'] ?? ($_POST['confirmPassword'] ?? ''));
+    if ($pass === '') {
+        return ['ok' => false, 'error' => 'Additional authentication required. Re-enter your administrator password to continue with ' . $actionLabel . '.', 'code' => 403, 'stepUpRequired' => true];
+    }
+    try {
+        $db = getDB(true);
+        if (!$db instanceof PDO) {
+            return ['ok' => false, 'error' => 'Database connection is unavailable for step-up verification.', 'code' => 503];
+        }
+        $stmt = $db->prepare("SELECT id, username, role, password FROM users WHERE id = ? OR LOWER(username) = ? LIMIT 1");
+        $stmt->execute([(string)($actor['id'] ?? ''), strtolower((string)($actor['username'] ?? 'root'))]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row || !oxyfitVerifyStoredPassword($pass, (string)$row['password'])) {
+            setup_audit_safe('stepup_failed', 'Administrator step-up password verification failed during setup console action.', ['action' => $actionLabel], $actor);
+            return ['ok' => false, 'error' => 'Invalid administrator password. Sensitive action aborted.', 'code' => 403];
+        }
+        oxyfitMarkRootStepUp();
+        setup_audit_safe('stepup_ok', 'Administrator step-up authentication succeeded during setup console action.', ['action' => $actionLabel], $actor);
+        return ['ok' => true, 'verified' => true];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'error' => 'Step-up verification could not be completed.', 'code' => 500];
+    }
+}
+
+function setup_clean_ecosystem_value($value, int $depth = 0) {
+    if ($depth > 8) return '[truncated]';
+    if (is_array($value)) {
+        $out = [];
+        foreach ($value as $k => $v) {
+            if (in_array((string)$k, ['root', 'storageRoot', 'pdo', 'stageDir', 'zipPath', '_dir', 'prevRootEnv', 'prevAdminEnv'], true)) continue;
+            $out[$k] = setup_clean_ecosystem_value($v, $depth + 1);
+        }
+        return $out;
+    }
+    if (is_string($value)) {
+        $opts = ['root' => __DIR__];
+        return oxyfitDeploymentStripPaths(oxyfitDeploymentSanitizeData($value), $opts);
+    }
+    return $value;
 }
 
 // Resolve a user-supplied SQLite path to a file directly inside the app root.
@@ -263,7 +361,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
     if (!is_array($payload) || $expires < time()) {
         unset($_SESSION['setup_backup_payload'], $_SESSION['setup_backup_expires']);
         http_response_code(410);
-        echo json_encode(['success' => false, 'error' => 'Credentials backup is no longer available. Sign in as root to manage credentials.']);
+        echo json_encode(['success' => false, 'error' => 'Credentials backup is no longer available. Sign in as a platform administrator to manage credentials.']);
         exit;
     }
     $format = strtolower(trim((string)($_POST['format'] ?? 'json')));
@@ -285,7 +383,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
         'Installed At : ' . ($payload['installedAt'] ?? ''),
         'Portal URL   : ' . ($payload['appUrl'] ?? ''),
         '',
-        '[1. ROOT USER ACCOUNT]',
+        '[1. PLATFORM ADMINISTRATOR ACCOUNT]',
         'Username     : ' . ($payload['rootAccount']['username'] ?? ''),
         'Display Name : ' . ($payload['rootAccount']['name'] ?? ''),
         'Email        : ' . (($payload['rootAccount']['email'] ?? '') !== '' ? $payload['rootAccount']['email'] : '(none)'),
@@ -393,7 +491,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
                 'needsMigration' => $audit['needsMigration'],
                 'installationState' => $publicState,
                 'message' => $audit['existingCount'] > 0
-                    ? "Connected to existing SQLite DB ({$audit['existingCount']} tables found). Existing customer data is protected; fresh overwrite is disabled."
+                    ? "Connected to existing SQLite DB ({$audit['existingCount']} tables found). Existing customer data is protected and fresh installation is blocked; an authenticated platform administrator can use Overwrite Repair & Update (preserves data) or Clean Reset (destructive, verified backup first) from the ecosystem console."
                     : 'SQLite database path verified cleanly and ready for fresh installation.'
             ]);
             exit;
@@ -435,7 +533,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
         }
 
         $msg = $audit['existingCount'] > 0
-            ? "Connected to '{$dbName}' ({$audit['existingCount']} existing tables detected). Existing customer data is protected; fresh overwrite is disabled."
+            ? "Connected to '{$dbName}' ({$audit['existingCount']} existing tables detected). Existing customer data is protected and fresh installation is blocked; an authenticated platform administrator can use Overwrite Repair & Update (preserves data) or Clean Reset (destructive, verified backup first) from the ecosystem console."
             : "Database connection & credentials verified for '{$dbName}'. Ready to build fresh schema.";
         $targetState = setupDetectionState($dbSelected ? $pdo : null);
         $publicState = setupPublicState($targetState, (int)$audit['existingCount']);
@@ -457,17 +555,202 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
     }
 }
 
+// Action: Explicit administrator-authorised overwrite repair/update (non-destructive).
+if (isset($_GET['action']) && $_GET['action'] === 'repair') {
+    $actor = setup_require_root_or_deny();
+    if (!setup_is_installed()) setup_action_json(['success' => false, 'error' => 'Overwrite repair is only available for an installed OxyFit system.'], 409);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') setup_action_json(['success' => false, 'error' => 'POST required.'], 405);
+    $postedCsrf = (string)($_POST['csrf_token'] ?? '');
+    $sessToken = (string)($_SESSION['setup_csrf_token'] ?? '');
+    if ($sessToken === '' || !hash_equals($sessToken, $postedCsrf)) {
+        setup_action_json(['success' => false, 'error' => 'Security token mismatch. Refresh the page and try again.'], 403);
+    }
+    require_once __DIR__ . '/includes/functions.php';
+    $clientIp = function_exists('getClientIp') ? (string)getClientIp() : 'cli';
+    if (function_exists('checkRateLimit') && !checkRateLimit('setup_repair_' . (string)($actor['id'] ?? 'admin') . '_' . $clientIp, 5, 600)) {
+        setup_action_json(['success' => false, 'error' => 'Too many repair requests. Wait a few minutes and try again.'], 429);
+    }
+    $stepUp = setup_require_stepup_for_action($actor, 'overwrite repair');
+    if (empty($stepUp['ok'])) {
+        setup_action_json(array_filter([
+            'success' => false,
+            'error' => (string)$stepUp['error'],
+            'stepUpRequired' => !empty($stepUp['stepUpRequired']),
+        ], fn($v) => $v !== null), (int)($stepUp['code'] ?? 403));
+    }
+    $explicit = filter_var($_POST['explicit_authorised'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    $phrase = (string)($_POST['confirm_phrase'] ?? '');
+    if (!$explicit || !hash_equals('REPAIR AND UPDATE', $phrase)) {
+        setup_audit_safe('repair_denied', 'Overwrite repair request denied before execution due to missing explicit authorisation or confirmation phrase.', ['reason' => 'confirmation'], $actor);
+        setup_action_json(['success' => false, 'error' => 'Explicit authorisation is required. Tick the authorisation checkbox and type "REPAIR AND UPDATE" exactly.'], 400);
+    }
+    $opts = [
+        'root' => __DIR__,
+        'actor' => $actor,
+        'actorUsername' => (string)($actor['username'] ?? 'root'),
+        'explicitAuthorised' => true,
+        'confirmationPhrase' => $phrase,
+    ];
+    $stageDir = '';
+    $uploadId = trim((string)($_POST['repair_upload_id'] ?? ''));
+    try {
+        if ($uploadId !== '') {
+            if (!oxyfitDeploymentValidateId($uploadId)) {
+                setup_action_json(['success' => false, 'error' => 'Selected release package identifier is invalid.'], 400);
+            }
+            $prep = oxyfitDeploymentPrepareStagedUpload($uploadId, $opts);
+            if (empty($prep['ok'])) {
+                $errs = array_map(fn($e) => oxyfitDeploymentStripPaths((string)$e, $opts), (array)($prep['errors'] ?? ['Selected release package could not be staged.']));
+                setup_action_json(['success' => false, 'error' => 'Release package staging failed: ' . implode(' ', array_slice($errs, 0, 4))], 422);
+            }
+            $stageDir = (string)($prep['stageDir'] ?? '');
+            $stagedFiles = [];
+            foreach ((array)($prep['validation']['archive'] ?? []) as $entry) {
+                if (empty($entry['dir']) && !empty($entry['path'])) $stagedFiles[] = (string)$entry['path'];
+            }
+            $opts['catalog'] = $prep['catalog'] ?? oxyfitDeploymentMigrationCatalog();
+            $opts['catalogRoot'] = $stageDir;
+            $opts['stagedRelease'] = ['stageDir' => $stageDir, 'files' => $stagedFiles];
+        }
+        $res = oxyfitDeploymentOverwriteRepair($opts);
+        $ok = !empty($res['ok']);
+        $status = (string)($res['status'] ?? ($ok ? 'completed' : 'failed'));
+        $code = $ok ? 200 : ($status === 'blocked' ? 409 : ($status === 'denied' ? 403 : 422));
+        $safe = setup_clean_ecosystem_value($res);
+        setup_action_json([
+            'success' => $ok,
+            'status' => $status,
+            'message' => $ok ? (string)($res['message'] ?? 'Overwrite repair completed.') : (string)($res['error'] ?? 'Overwrite repair failed.'),
+            'result' => $safe,
+            'stepUpValid' => function_exists('oxyfitRootStepUpValid') ? oxyfitRootStepUpValid() : false,
+        ], $code);
+    } finally {
+        if ($stageDir !== '' && is_dir($stageDir) && function_exists('oxyfitDeploymentRemoveTree')) {
+            oxyfitDeploymentRemoveTree($stageDir);
+        }
+    }
+}
+
+// Action: Explicit administrator-authorised destructive clean reset.
+if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
+    $actor = setup_require_root_or_deny();
+    if (!setup_is_installed()) setup_action_json(['success' => false, 'error' => 'Clean reset is only available for an installed OxyFit system. Use fresh installation instead.'], 409);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') setup_action_json(['success' => false, 'error' => 'POST required.'], 405);
+    $postedCsrf = (string)($_POST['csrf_token'] ?? '');
+    $sessToken = (string)($_SESSION['setup_csrf_token'] ?? '');
+    if ($sessToken === '' || !hash_equals($sessToken, $postedCsrf)) {
+        setup_action_json(['success' => false, 'error' => 'Security token mismatch. Refresh the page and try again.'], 403);
+    }
+    require_once __DIR__ . '/includes/functions.php';
+    $clientIp = function_exists('getClientIp') ? (string)getClientIp() : 'cli';
+    if (function_exists('checkRateLimit') && !checkRateLimit('setup_clean_reset_' . (string)($actor['id'] ?? 'admin') . '_' . $clientIp, 2, 900)) {
+        setup_action_json(['success' => false, 'error' => 'Too many reset requests. Wait several minutes and try again.'], 429);
+    }
+    $stepUp = setup_require_stepup_for_action($actor, 'clean reset');
+    if (empty($stepUp['ok'])) {
+        setup_action_json(array_filter([
+            'success' => false,
+            'error' => (string)$stepUp['error'],
+            'stepUpRequired' => !empty($stepUp['stepUpRequired']),
+        ], fn($v) => $v !== null), (int)($stepUp['code'] ?? 403));
+    }
+    $explicit = filter_var($_POST['explicit_authorised'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    $acknowledged = filter_var($_POST['reset_acknowledge'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    $phrase = (string)($_POST['confirm_phrase'] ?? '');
+    if (!$explicit || !$acknowledged || !hash_equals('CLEAN RESET ALL DATA', $phrase)) {
+        setup_audit_safe('reset_denied', 'Clean reset request denied before execution due to missing explicit authorisation, acknowledgement or confirmation phrase.', ['reason' => 'confirmation'], $actor);
+        setup_action_json(['success' => false, 'error' => 'Explicit authorisation is required. Confirm the warning, tick the authorisation checkbox and type "CLEAN RESET ALL DATA" exactly.'], 400);
+    }
+    $setupDomainFile = is_file(__DIR__ . '/config/_domains.php') ? __DIR__ . '/config/_domains.php' : (is_file(__DIR__ . '/public/_domains.php') ? __DIR__ . '/public/_domains.php' : '');
+    if ($setupDomainFile !== '') require_once $setupDomainFile;
+    $provision = [
+        'rootName' => trim((string)($_POST['reset_root_name'] ?? '')) ?: 'Platform Administrator',
+        'rootEmail' => trim((string)($_POST['reset_root_email'] ?? '')),
+        'rootPassword' => (string)($_POST['reset_root_pass'] ?? ''),
+        'adminName' => trim((string)($_POST['reset_admin_name'] ?? '')) ?: 'OxyFit Administrator',
+        'adminEmail' => trim((string)($_POST['reset_admin_email'] ?? '')) ?: 'admin@oxyfit.org',
+        'adminPassword' => (string)($_POST['reset_admin_pass'] ?? ''),
+        'orgName' => trim((string)($_POST['reset_org_name'] ?? '')) ?: 'OxyFit',
+        'orgCode' => strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($_POST['reset_org_code'] ?? ''))),
+        'appTitle' => trim((string)($_POST['reset_app_title'] ?? '')),
+        'businessCategory' => trim((string)($_POST['reset_business_category'] ?? 'gym_fitness')),
+        'modules' => isset($_POST['reset_modules']) && is_array($_POST['reset_modules']) ? $_POST['reset_modules'] : null,
+        'appBaseUrl' => trim((string)($_POST['reset_app_url'] ?? '')),
+        'isDemo' => filter_var($_POST['reset_is_demo'] ?? false, FILTER_VALIDATE_BOOLEAN),
+    ];
+    if ($provision['rootEmail'] !== '' && !filter_var($provision['rootEmail'], FILTER_VALIDATE_EMAIL)) {
+        setup_action_json(['success' => false, 'error' => 'Enter a valid administrator email address or leave it blank.'], 400);
+    }
+    if ($provision['adminEmail'] !== '' && !filter_var($provision['adminEmail'], FILTER_VALIDATE_EMAIL)) {
+        setup_action_json(['success' => false, 'error' => 'Enter a valid organisation administrator email address or leave it blank.'], 400);
+    }
+    if ($provision['rootPassword'] !== '' && strlen($provision['rootPassword']) < 8) {
+        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to generate a strong one-time password).'], 400);
+    }
+    if ($provision['adminPassword'] !== '' && strlen($provision['adminPassword']) < 6) {
+        setup_action_json(['success' => false, 'error' => 'Organisation administrator password must be at least 6 characters long (or leave blank to generate one).'], 400);
+    }
+    if ($provision['appBaseUrl'] !== '' && function_exists('oxyfitValidateSetupHost')) {
+        $urlCheck = oxyfitValidateSetupHost($provision['appBaseUrl'], $provision['isDemo']);
+        if (empty($urlCheck['valid'])) {
+            setup_action_json(['success' => false, 'error' => 'Application Base URL is invalid for clean reset: ' . (string)($urlCheck['error'] ?? 'validation failed') . ' If this is the demo workspace, tick "Is this a demo?" and use exactly https://demo.oxyfit.app.'], 400);
+        }
+        $provision['appBaseUrl'] = (string)$urlCheck['url'];
+    }
+    $opts = [
+        'root' => __DIR__,
+        'actor' => $actor,
+        'actorUsername' => (string)($actor['username'] ?? 'root'),
+        'explicitAuthorised' => true,
+        'confirmationPhrase' => $phrase,
+        'provision' => $provision,
+    ];
+    $res = oxyfitDeploymentCleanReset($opts);
+    $ok = !empty($res['ok']);
+    $status = (string)($res['status'] ?? ($ok ? 'completed' : 'failed'));
+    $code = $ok ? 200 : ($status === 'blocked' ? 409 : ($status === 'denied' ? 403 : 422));
+    $safe = setup_clean_ecosystem_value($res);
+    $generated = [];
+    if (is_array($res['credentials'] ?? null)) {
+        foreach (['root', 'admin'] as $credKey) {
+            $cred = $res['credentials'][$credKey] ?? null;
+            if (is_array($cred) && !empty($cred['generated'])) {
+                $generated[$credKey] = [
+                    'username' => (string)($cred['username'] ?? $credKey),
+                    'name' => (string)($cred['name'] ?? ''),
+                    'email' => (string)($cred['email'] ?? ''),
+                    'password' => (string)($cred['password'] ?? ''),
+                ];
+            }
+        }
+    }
+    unset($safe['credentials']);
+    if ($ok) {
+        unset($_SESSION['oxyfit_root_stepup_at'], $_SESSION['setup_backup_payload'], $_SESSION['setup_backup_expires']);
+        $safe['signedOut'] = true;
+    }
+    setup_action_json([
+        'success' => $ok,
+        'status' => $status,
+        'message' => $ok ? (string)($res['message'] ?? 'Clean reset completed.') : (string)($res['error'] ?? 'Clean reset failed.'),
+        'result' => $safe,
+        'generatedCredentials' => $generated,
+    ], $code);
+}
+
 // Permanent Lockdown Check unless explicitly forced or not yet installed.
-// Forcing the wizard against an already-installed system requires Root.
+// Forcing the wizard against an already-installed system requires a platform administrator.
 $force = isset($_GET['force']) && $_GET['force'] === '1';
 $installed = setup_is_installed();
+$setupRootUser = null;
 if ($installed && $force) {
-    setup_require_root_or_deny();
+    $setupRootUser = setup_require_root_or_deny(true);
 }
 if (!$force && $installed) {
     header("Location: ./");
     exit;
 }
+$ecosystemMode = $installed && $force && is_array($setupRootUser);
 // Multi-signal installation-state detection. Existing, incomplete, ambiguous or
 // recovery states are surfaced for administrator review and never installed over.
 $setupPreState = setupDetectionState(null, ['setupMode' => true]);
@@ -501,7 +784,7 @@ $dbPass = (string)($_POST['db_pass'] ?? '');
 $sqliteFileRaw = trim($_POST['sqlite_file'] ?? '');
 $sqliteFileInput = setup_resolve_sqlite_path($sqliteFileRaw);
 
-$rootName = trim($_POST['root_name'] ?? 'ROOT');
+$rootName = trim($_POST['root_name'] ?? 'Platform Administrator');
 $rootEmail = trim($_POST['root_email'] ?? '');
 $rootPass = (string)($_POST['root_pass'] ?? '');
 $adminName = trim($_POST['admin_name'] ?? '');
@@ -557,11 +840,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($orgName === '') {
         $error = 'Organisation Name is required.';
     } elseif ($rootName === '' || $rootPass === '') {
-        $error = 'ROOT / Administrator Name and Password are required (Username is locked as root). Owner Email is optional.';
+        $error = 'Platform Administrator Name and Password are required (username is fixed as root). Owner Email is optional.';
     } elseif ($rootEmail !== '' && !filter_var($rootEmail, FILTER_VALIDATE_EMAIL)) {
-        $error = 'Please enter a valid ROOT Email address.';
+        $error = 'Please enter a valid Administrator Email address.';
     } elseif (strlen($rootPass) < 8) {
-        $error = 'ROOT Password must be at least 8 characters long.';
+        $error = 'Administrator Password must be at least 8 characters long.';
     } elseif ($adminPass !== '' && strlen($adminPass) < 6) {
         $error = 'If provided, Default Admin Password must be at least 6 characters long.';
     } elseif ($adminEmail !== '' && !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
@@ -796,7 +1079,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Customer installs never receive localhost default passwords.
             ensureReservedAccounts($pdo, [
                 'rootPassword' => $rootPass,
-                'rootName' => $rootName ?: 'ROOT',
+                'rootName' => $rootName ?: 'Platform Administrator',
                 'rootEmail' => $rootEmail,
                 'adminPassword' => $effectiveAdminPass,
                 'adminName' => $adminName ?: 'OxyFit Administrator',
@@ -1063,12 +1346,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $displaySummary['cron']['secret'] = $installSummary['cron']['secret'] !== '' ? '••••••••' : '';
             $installSummary = $displaySummary;
 
-            $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready), ROOT account initialized, and both reserved logins (root + admin) were verified against the passwords you provided." . ($isDemoSetup ? ' Explicit demo installation confirmed for https://demo.oxyfit.app.' : '') . ($demoImport ? ' ' . $demoSummary['message'] : '');
+            $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready), platform administrator account initialized, and both reserved logins (root + admin) were verified against the passwords you provided." . ($isDemoSetup ? ' Explicit demo installation confirmed for https://demo.oxyfit.app.' : '') . ($demoImport ? ' ' . $demoSummary['message'] : '');
         } catch (Throwable $t) {
             $error = "Installation Error: " . $t->getMessage();
         }
         }
     }
+}
+
+function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
+    $label = (string)($wizardSteps[$i][0] ?? ('Step ' . ($i + 1)));
+    $sub = (string)($wizardSteps[$i][1] ?? '');
+    $state = $i < $activeStep ? 'completed' : ($i === $activeStep ? 'active' : 'future');
+    $expanded = $state === 'active';
+    $badgeClass = $state === 'completed'
+        ? 'bg-emerald-600 text-white shadow-sm'
+        : ($state === 'active' ? 'bg-red-600 text-white shadow-sm' : 'bg-slate-200 text-slate-600');
+    $titleClass = $state === 'completed'
+        ? 'text-emerald-700'
+        : ($state === 'active' ? 'text-slate-900' : 'text-slate-500');
+    echo '<li class="setup-step" data-setup-step="' . $i . '" data-state="' . $state . '">';
+    echo '<button type="button" id="step-tab-' . $i . '" class="step-tab setup-step-head" aria-expanded="' . ($expanded ? 'true' : 'false') . '" aria-controls="step-content-' . $i . '" aria-current="' . ($expanded ? 'step' : 'false') . '" onclick="goToStep(' . $i . ')">';
+    echo '<span id="step-badge-' . $i . '" class="setup-step-badge ' . $badgeClass . '">' . ($state === 'completed' ? '<span class="material-symbols-outlined text-sm">check</span>' : (string)($i + 1)) . '</span>';
+    echo '<span class="setup-step-label"><span class="setup-step-heading"><span id="step-title-' . $i . '" class="setup-step-title ' . $titleClass . '">' . htmlspecialchars($label) . '</span><span class="setup-step-sub">' . htmlspecialchars($sub) . '</span></span></span>';
+    echo '<span class="material-symbols-outlined setup-step-chevron' . ($expanded ? ' rotate-180' : '') . '" aria-hidden="true">expand_more</span>';
+    echo '</button>';
+    echo '<div id="step-content-' . $i . '" role="region" aria-labelledby="step-tab-' . $i . '" class="step-content setup-step-panel space-y-4' . ($expanded ? '' : ' hidden') . '"' . ($expanded ? '' : ' hidden') . '>';
 }
 ?>
 <!DOCTYPE html>
@@ -1076,7 +1379,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Installation Wizard • OxyFit</title>
+  <title><?= $ecosystemMode ? 'Ecosystem Console' : 'Installation Wizard' ?> • OxyFit</title>
   <link rel="icon" type="image/png" href="assets/oxyfit-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1084,6 +1387,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="styles.css" />
+  <style>
+    .setup-timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+    .setup-timeline::before { content: ""; position: absolute; left: 19px; top: 18px; bottom: 18px; width: 2px; background: #E2E8F0; z-index: 0; }
+    .setup-step { position: relative; z-index: 1; background: #fff; border: 1px solid #E2E8F0; border-radius: 10px; transition: border-color .15s ease, box-shadow .15s ease; }
+    .setup-step[data-state="active"] { border-color: #FECACA; box-shadow: 0 8px 24px rgba(218, 9, 45, .08); }
+    .setup-step[data-state="completed"] { background: #F8FAFC; }
+    .setup-step-head { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px; border-radius: 10px; cursor: pointer; background: transparent; }
+    .setup-step-head:focus-visible { outline: 2px solid #DA092D; outline-offset: 2px; }
+    .setup-step-badge { width: 32px; height: 32px; border-radius: 10px; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .setup-step-label { min-width: 0; flex: 1 1 0%; }
+    .setup-step-heading { display: flex; flex-direction: column; gap: 2px; }
+    .setup-step-title { font-size: 13px; font-weight: 700; line-height: 1.25; }
+    .setup-step-sub { font-size: 11px; color: #64748B; line-height: 1.3; }
+    .setup-step-chevron { font-size: 20px; color: #94A3B8; transition: transform .18s ease; flex-shrink: 0; }
+    .setup-step-panel { padding: 0 14px 16px; }
+    .setup-step[data-state="future"] .setup-step-head { opacity: .88; }
+    .setup-step[data-state="future"] .setup-step-head:hover { opacity: 1; }
+    .eco-panel[hidden] { display: none !important; }
+  </style>
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col justify-between p-3 sm:p-4 md:p-8 overflow-x-hidden">
 
@@ -1135,18 +1457,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           <span>OxyFit</span>
           <span class="text-[10px] font-semibold px-2 py-0.5 rounded-[12px] bg-red-50 text-red-600 border border-red-200">Installation Wizard</span>
         </h1>
-        <p class="text-xs text-slate-500">10-step guided setup for hosting, database, tenancy and administrator security</p>
+        <p class="text-xs text-slate-500"><?= $ecosystemMode ? 'Installed ecosystem maintenance for repair, clean reset and verified release deployment' : '10-step guided setup for hosting, database, tenancy and administrator security' ?></p>
       </div>
     </div>
-    <div class="hidden sm:flex items-center gap-2 text-xs font-medium text-slate-600 bg-white px-3 py-1.5 rounded-[12px] border border-slate-200 shadow-sm">
+    <div class="hidden sm:flex items-center gap-2 text-xs font-medium text-slate-600 bg-white px-3 py-1.5 rounded-[10px] border border-slate-200 shadow-sm">
       <span class="material-symbols-outlined text-emerald-600 text-sm">verified_user</span>
-      <span>Secure First-Run Installer</span>
+      <span><?= $ecosystemMode ? 'Administrator Session Verified' : 'Secure First-Run Installer' ?></span>
     </div>
   </header>
 
   <main class="max-w-5xl mx-auto w-full bg-white rounded-[12px] border border-slate-200 shadow-lg overflow-hidden my-auto">
 
-    <?php if ($success && $installSummary): ?>
+    <?php if ($ecosystemMode): ?>
+      <div class="bg-slate-100/80 border-b border-slate-200 p-3 sm:p-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <span class="material-symbols-outlined text-red-600 text-base">hub</span>
+            <span id="wizard-progress-label">Installed ecosystem console</span>
+          </div>
+          <div class="flex items-center gap-2 text-[11px] text-slate-500">
+            <span>Signed in as <strong class="text-slate-700"><?= htmlspecialchars((string)($setupRootUser['username'] ?? 'root')) ?></strong></span>
+            <a href="./" class="px-2.5 py-1 rounded-[10px] bg-white border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50">Open portal</a>
+          </div>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-1">Repair/update preserves customer data, protected configuration, secrets and uploads. Clean reset is destructive and always creates and verifies a pre-reset backup first.</p>
+      </div>
+    <?php elseif ($success && $installSummary): ?>
       <div class="bg-emerald-50/70 border-b border-emerald-200 p-4 sm:p-5">
         <div class="flex items-center justify-between gap-3 text-xs">
           <div class="flex items-center gap-2 font-bold text-emerald-900">
@@ -1159,26 +1495,325 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       </div>
     <?php else: ?>
       <div class="bg-slate-100/80 border-b border-slate-200 p-3 sm:p-4">
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 relative">
-          <?php foreach ($wizardSteps as $si => $st): ?>
-            <button type="button" id="step-tab-<?= $si ?>" class="step-tab relative z-10 flex flex-col items-center text-center cursor-pointer rounded-[12px] px-1.5 py-2 transition hover:bg-white/70" onclick="goToStep(<?= $si ?>)">
-              <div id="step-badge-<?= $si ?>" class="w-8 h-8 rounded-[12px] bg-slate-200 text-slate-600 font-bold text-[11px] flex items-center justify-center"><?= $si + 1 ?></div>
-              <span id="step-title-<?= $si ?>" class="text-[10px] sm:text-[11px] font-medium text-slate-500 mt-1 leading-tight"><?= htmlspecialchars($st[0]) ?></span>
-              <span class="text-[9px] text-slate-400 hidden md:block leading-tight"><?= htmlspecialchars($st[1]) ?></span>
-            </button>
-          <?php endforeach; ?>
-        </div>
-        <div class="mt-3 flex items-center justify-between gap-3">
-          <span id="wizard-progress-label" class="text-[11px] font-semibold text-slate-600">Step 1 of 10 — Welcome</span>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span id="wizard-progress-label" class="text-[11px] font-semibold text-slate-600" aria-live="polite">Step <?= (int)$initialStep + 1 ?> of 10 — <?= htmlspecialchars((string)($wizardSteps[$initialStep][0] ?? 'Welcome')) ?></span>
           <span id="wizard-draft-note" class="text-[10px] text-slate-400">Draft progress is kept in this browser session (passwords are never stored).</span>
         </div>
-        <div class="mt-2 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div id="wizard-progress-bar" class="h-full bg-red-600 rounded-full transition-all" style="width: 10%"></div></div>
+        <div id="wizard-progress" class="mt-2 h-1.5 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-labelledby="wizard-progress-label" aria-valuemin="0" aria-valuemax="10" aria-valuenow="1"><div id="wizard-progress-bar" class="h-full bg-red-600 rounded-full transition-all" style="width: 10%"></div></div>
       </div>
     <?php endif; ?>
 
     <div class="p-4 sm:p-6 md:p-8">
 
-      <?php if ($error): ?>
+      <?php if ($ecosystemMode): ?>
+        <?php
+        $ecoUploads = [];
+        $ecoStorageReady = false;
+        try {
+            $ecoStorage = oxyfitDeploymentEnsureStorage(['root' => __DIR__]);
+            $ecoStorageReady = !empty($ecoStorage['ok']);
+            if ($ecoStorageReady) $ecoUploads = oxyfitDeploymentListUploads(['root' => __DIR__]);
+        } catch (Throwable $ecoErr) {
+            $ecoStorageReady = false;
+            $ecoUploads = [];
+        }
+        $ecoState = $setupPreStatePublic;
+        ?>
+        <div class="space-y-5" id="ecosystem-console" data-csrf="<?= htmlspecialchars($csrfToken) ?>">
+          <div class="p-4 sm:p-5 rounded-[10px] border border-slate-200 bg-slate-50 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div>
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span class="material-symbols-outlined text-red-600 text-xl">hub</span>
+                  <span>Installed Ecosystem Console</span>
+                </h2>
+                <p class="text-xs text-slate-500 mt-1">Choose the safe repair/update workflow, deploy a verified release package, or perform a destructive clean reset with verified pre-reset backup.</p>
+              </div>
+              <a href="./" class="shrink-0 text-xs font-semibold text-red-600 hover:text-red-700 inline-flex items-center gap-1">
+                <span class="material-symbols-outlined text-sm">arrow_back</span>
+                <span>Back to portal</span>
+              </a>
+            </div>
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+              <div class="p-3 rounded-[10px] bg-white border border-slate-200">
+                <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Installation state</div>
+                <div id="eco-install-state" class="font-bold text-slate-900 mt-1"><?= htmlspecialchars((string)($ecoState['label'] ?? $ecoState['state'] ?? 'Unknown')) ?></div>
+              </div>
+              <div class="p-3 rounded-[10px] bg-white border border-slate-200">
+                <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Current version</div>
+                <div id="eco-current-version" class="font-bold text-slate-900 mt-1"><?= htmlspecialchars(($ecoState['versions']['appVersion'] ?? '') !== '' ? 'v' . $ecoState['versions']['appVersion'] : '—') ?></div>
+              </div>
+              <div class="p-3 rounded-[10px] bg-white border border-slate-200">
+                <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Schema version</div>
+                <div id="eco-schema-version" class="font-bold text-slate-900 mt-1"><?= htmlspecialchars(($ecoState['versions']['schemaVersion'] ?? '') !== '' ? $ecoState['versions']['schemaVersion'] : 'Not recorded') ?></div>
+              </div>
+              <div class="p-3 rounded-[10px] bg-white border border-slate-200">
+                <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Deployment storage</div>
+                <div id="eco-storage-note" class="font-bold <?= $ecoStorageReady ? 'text-emerald-700' : 'text-amber-700' ?> mt-1"><?= $ecoStorageReady ? 'Protected storage ready' : 'Needs administrator review' ?></div>
+              </div>
+            </div>
+            <div id="eco-state-banner" class="p-3.5 rounded-[10px] border text-xs <?= !empty($ecoState['requiresAdminReview']) ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900' ?>">
+              <strong class="block text-sm mb-0.5"><?= htmlspecialchars((string)($ecoState['label'] ?? 'Installation state')) ?></strong>
+              <span id="eco-state-message"><?= htmlspecialchars((string)($ecoState['message'] ?? '')) ?></span>
+            </div>
+          </div>
+
+          <ol class="setup-timeline space-y-3" id="ecosystem-timeline" aria-label="Ecosystem maintenance workflow">
+            <li class="setup-step" data-eco-step="0" data-state="active">
+              <button type="button" id="eco-tab-0" class="setup-step-head" aria-expanded="true" aria-controls="eco-panel-0" onclick="ecoGoTab(0)">
+                <span class="setup-step-badge bg-red-600 text-white shadow-sm">1</span>
+                <span class="setup-step-label"><span class="setup-step-heading"><span class="setup-step-title text-slate-900">Verify installation &amp; create verified backup</span><span class="setup-step-sub">Health checks, schema gaps and protected backups</span></span></span>
+                <span class="material-symbols-outlined setup-step-chevron rotate-180" aria-hidden="true">expand_more</span>
+              </button>
+              <div id="eco-panel-0" role="region" aria-labelledby="eco-tab-0" class="eco-panel setup-step-panel space-y-3">
+                <div id="eco-checks-list" class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                  <?php foreach ((array)($ecoState['checks'] ?? []) as $chk): ?>
+                    <div class="flex items-start gap-2 p-2.5 rounded-[10px] border <?= !empty($chk['ok']) ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60' ?>">
+                      <span class="material-symbols-outlined text-[16px] <?= !empty($chk['ok']) ? 'text-emerald-600' : 'text-amber-600' ?>"><?= !empty($chk['ok']) ? 'check_circle' : 'warning' ?></span>
+                      <div class="min-w-0"><strong class="block text-slate-900"><?= htmlspecialchars((string)($chk['label'] ?? $chk['id'] ?? '')) ?></strong><span class="text-slate-600"><?= htmlspecialchars((string)($chk['detail'] ?? '')) ?></span></div>
+                    </div>
+                  <?php endforeach; ?>
+                </div>
+                <div class="rounded-[10px] border border-slate-200 overflow-hidden">
+                  <div class="px-3 py-2 bg-slate-50 text-[11px] font-bold text-slate-700">Pending database migrations</div>
+                  <div id="eco-pending-list" class="divide-y divide-slate-100 text-xs">
+                    <?php if (empty($ecoState['pendingMigrations'])): ?>
+                      <div class="px-3 py-2.5 text-slate-400">No pending migrations. Current database schema matches the release catalog.</div>
+                    <?php else: ?>
+                      <?php foreach ((array)$ecoState['pendingMigrations'] as $pm): ?>
+                        <div class="px-3 py-2 flex items-center justify-between gap-2"><span class="font-mono text-[11px] text-slate-800"><?= htmlspecialchars((string)($pm['id'] ?? '')) ?></span><span class="text-[11px] text-slate-500"><?= htmlspecialchars((string)($pm['description'] ?? '')) ?></span></div>
+                      <?php endforeach; ?>
+                    <?php endif; ?>
+                  </div>
+                </div>
+                <div class="flex flex-col sm:flex-row sm:items-end gap-2 text-xs">
+                  <div class="flex-1">
+                    <label for="eco-backup-password" class="block text-xs font-semibold text-slate-700 mb-1">Administrator password (step-up)</label>
+                    <input type="password" id="eco-backup-password" autocomplete="current-password" placeholder="Re-enter your administrator password" class="w-full font-mono" />
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" onclick="ecoRefreshStatus()" class="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold text-xs rounded-[10px] inline-flex items-center gap-1.5">
+                      <span class="material-symbols-outlined text-sm">refresh</span><span>Refresh Status</span>
+                    </button>
+                    <button type="button" onclick="ecoCreateBackup()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[10px] inline-flex items-center gap-1.5">
+                      <span class="material-symbols-outlined text-sm">backup</span><span>Create Verified Backup</span>
+                    </button>
+                  </div>
+                </div>
+                <div id="eco-backup-result" class="hidden p-3 rounded-[10px] text-xs border"></div>
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="text-[11px] font-bold text-slate-700">Verified backups</div>
+                    <span class="text-[10px] text-slate-400">Protected outside webroot · explicit restore requires exact phrase + step-up</span>
+                  </div>
+                  <div id="eco-backups-list" class="space-y-2 text-xs"><div class="text-slate-400">Loading verified backups…</div></div>
+                </div>
+              </div>
+            </li>
+
+            <li class="setup-step" data-eco-step="1" data-state="future">
+              <button type="button" id="eco-tab-1" class="setup-step-head" aria-expanded="false" aria-controls="eco-panel-1" onclick="ecoGoTab(1)">
+                <span class="setup-step-badge bg-slate-200 text-slate-600">2</span>
+                <span class="setup-step-label"><span class="setup-step-heading"><span class="setup-step-title text-slate-900">Overwrite Repair &amp; Update</span><span class="setup-step-sub">Non-destructive code, schema, table and database repair (preserves data)</span></span></span>
+                <span class="material-symbols-outlined setup-step-chevron" aria-hidden="true">expand_more</span>
+              </button>
+              <div id="eco-panel-1" role="region" aria-labelledby="eco-tab-1" class="eco-panel setup-step-panel space-y-3" hidden>
+                <div class="p-3.5 rounded-[10px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 space-y-1">
+                  <p class="font-bold">Safe update and repair behavior</p>
+                  <p>Creates and independently verifies a pre-repair backup first, snapshots current release files, applies new database migrations and schema/table/column gap synchronization, and can optionally overwrite application code from a validated release package. Protected configuration, secrets, uploads, backups and customer data are always preserved. No tables are dropped.</p>
+                </div>
+                <form id="eco-repair-form" onsubmit="return ecoRunRepair(event)" class="space-y-3 text-xs" autocomplete="off">
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label for="repair-upload-id" class="block text-xs font-semibold text-slate-700 mb-1">Optional release package (code update)</label>
+                      <select id="repair-upload-id" name="repair_upload_id" class="w-full">
+                        <option value="">— Repair code, schema and database only (no package) —</option>
+                        <?php foreach ($ecoUploads as $u): ?>
+                          <option value="<?= htmlspecialchars((string)($u['uploadId'] ?? '')) ?>"><?= htmlspecialchars((string)($u['originalName'] ?? 'release.zip')) ?><?= !empty($u['version']) ? ' · v' . htmlspecialchars((string)$u['version']) : '' ?></option>
+                        <?php endforeach; ?>
+                      </select>
+                      <p class="text-[11px] text-slate-500 mt-1">Uploaded packages are validated before staging; protected paths cannot be overwritten.</p>
+                    </div>
+                    <div>
+                      <label for="eco-repair-password" class="block text-xs font-semibold text-slate-700 mb-1">Administrator password (step-up) <span class="text-red-600">*</span></label>
+                      <input type="password" id="eco-repair-password" autocomplete="current-password" placeholder="Re-enter your administrator password" class="w-full font-mono" />
+                    </div>
+                  </div>
+                  <label class="flex items-start gap-2 p-3 rounded-[10px] bg-amber-50 border border-amber-200 cursor-pointer">
+                    <input type="checkbox" id="eco-repair-auth" class="mt-0.5 text-red-600" />
+                    <span class="text-amber-950">I am an authorised platform administrator and explicitly authorise this overwrite repair/update. I understand existing customer data is preserved, a verified pre-repair backup is created first, and schema migrations will be applied.</span>
+                  </label>
+                  <div>
+                    <label for="eco-repair-phrase" class="block text-xs font-semibold text-slate-700 mb-1">Type <span class="font-mono text-red-600">REPAIR AND UPDATE</span> to confirm <span class="text-red-600">*</span></label>
+                    <input type="text" id="eco-repair-phrase" autocomplete="off" placeholder="REPAIR AND UPDATE" class="w-full font-mono" />
+                  </div>
+                  <button type="submit" id="eco-repair-submit" class="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                    <span class="material-symbols-outlined text-sm">build</span><span>Run Overwrite Repair &amp; Update</span>
+                  </button>
+                </form>
+                <div id="eco-repair-result" class="hidden p-3.5 rounded-[10px] text-xs border"></div>
+              </div>
+            </li>
+
+            <li class="setup-step" data-eco-step="2" data-state="future">
+              <button type="button" id="eco-tab-2" class="setup-step-head" aria-expanded="false" aria-controls="eco-panel-2" onclick="ecoGoTab(2)">
+                <span class="setup-step-badge bg-slate-200 text-slate-600">3</span>
+                <span class="setup-step-label"><span class="setup-step-heading"><span class="setup-step-title text-slate-900">Release Package Deployment</span><span class="setup-step-sub">Upload validated ZIP, preview changes, deploy with backup and rollback</span></span></span>
+                <span class="material-symbols-outlined setup-step-chevron" aria-hidden="true">expand_more</span>
+              </button>
+              <div id="eco-panel-2" role="region" aria-labelledby="eco-tab-2" class="eco-panel setup-step-panel space-y-3" hidden>
+                <div class="p-3.5 rounded-[10px] bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                  Packages are stored outside the webroot and scanned for unsafe paths, executables, protected files, version metadata and runtime compatibility before any change. Deploying creates a verified backup and previous-release snapshot; failed health checks restore previous code automatically. Database restore is never automatic and requires explicit approval.
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div class="p-3.5 rounded-[10px] border border-slate-200 space-y-2">
+                    <div class="font-bold text-slate-800">Upload release ZIP</div>
+                    <input type="file" id="eco-release-file" accept=".zip,application/zip" class="w-full text-[11px]" />
+                    <label for="eco-release-password" class="block text-xs font-semibold text-slate-700">Administrator password (step-up)</label>
+                    <input type="password" id="eco-release-password" autocomplete="current-password" placeholder="Re-enter your administrator password" class="w-full font-mono" />
+                    <button type="button" onclick="ecoUploadRelease()" id="eco-upload-btn" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] inline-flex items-center gap-2 disabled:opacity-60">
+                      <span class="material-symbols-outlined text-sm">upload</span><span>Upload &amp; Validate Package</span>
+                    </button>
+                    <div id="eco-upload-note" class="text-[10px] text-slate-400">Max upload limit is shown after status refresh.</div>
+                  </div>
+                  <div class="p-3.5 rounded-[10px] border border-slate-200 space-y-2">
+                    <div class="font-bold text-slate-800">Preview &amp; deploy</div>
+                    <div id="eco-preview" class="text-[11px] text-slate-500">Upload or select a validated package to preview changes.</div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <button type="button" id="eco-deploy-btn" onclick="ecoDeploySelected()" class="hidden px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[10px] inline-flex items-center gap-2 disabled:opacity-60">
+                        <span class="material-symbols-outlined text-sm">rocket_launch</span><span>Deploy Selected Package</span>
+                      </button>
+                    </div>
+                    <div id="eco-deploy-result" class="hidden p-3 rounded-[10px] text-[11px] border"></div>
+                  </div>
+                </div>
+                <div class="space-y-2">
+                  <div class="text-[11px] font-bold text-slate-700">Uploaded release packages</div>
+                  <div id="eco-uploads-list" class="space-y-2 text-xs"><div class="text-slate-400">Loading uploaded packages…</div></div>
+                </div>
+                <div class="space-y-2">
+                  <div class="text-[11px] font-bold text-slate-700">Previous release snapshots</div>
+                  <div id="eco-releases-list" class="space-y-2 text-xs"><div class="text-slate-400">Loading release snapshots…</div></div>
+                </div>
+              </div>
+            </li>
+
+            <li class="setup-step" data-eco-step="3" data-state="future">
+              <button type="button" id="eco-tab-3" class="setup-step-head" aria-expanded="false" aria-controls="eco-panel-3" onclick="ecoGoTab(3)">
+                <span class="setup-step-badge bg-slate-200 text-slate-600">4</span>
+                <span class="setup-step-label"><span class="setup-step-heading"><span class="setup-step-title text-slate-900">Clean Reset (Destructive)</span><span class="setup-step-sub">Drop and rebuild all database tables after a verified pre-reset backup</span></span></span>
+                <span class="material-symbols-outlined setup-step-chevron" aria-hidden="true">expand_more</span>
+              </button>
+              <div id="eco-panel-3" role="region" aria-labelledby="eco-tab-3" class="eco-panel setup-step-panel space-y-3" hidden>
+                <div class="p-3.5 rounded-[10px] bg-red-50 border border-red-200 text-[11px] text-red-900 space-y-1">
+                  <p class="font-bold">Explicit destructive confirmation required — this cannot be undone without restoring the verified backup</p>
+                  <p>This permanently deletes all customers, members, staff, fees, attendance, admissions, exams, config rows and other tenant data by dropping database tables and rebuilding a clean schema. Protected configuration files, secrets and uploads remain untouched. A verified pre-reset backup is created first, and your session is signed out on completion.</p>
+                </div>
+                <form id="eco-reset-form" onsubmit="return ecoRunReset(event)" class="space-y-3 text-xs" autocomplete="off">
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label for="reset-org-name" class="block text-xs font-semibold text-slate-700 mb-1">Organisation name</label>
+                      <input type="text" id="reset-org-name" name="reset_org_name" placeholder="OxyFit" class="w-full" />
+                    </div>
+                    <div>
+                      <label for="reset-org-code" class="block text-xs font-semibold text-slate-700 mb-1">Organisation code</label>
+                      <input type="text" id="reset-org-code" name="reset_org_code" placeholder="OXYFIT" class="w-full font-mono uppercase" />
+                    </div>
+                    <div>
+                      <label for="reset-app-title" class="block text-xs font-semibold text-slate-700 mb-1">Application title</label>
+                      <input type="text" id="reset-app-title" name="reset_app_title" placeholder="Defaults to organisation name" class="w-full" />
+                    </div>
+                    <div>
+                      <label for="reset-business-category" class="block text-xs font-semibold text-slate-700 mb-1">Business category</label>
+                      <select id="reset-business-category" name="reset_business_category" class="w-full">
+                        <?php foreach ($setupCats as $cid => $cdef): ?>
+                          <option value="<?= htmlspecialchars($cid) ?>"<?= $cid === $selectedCat ? ' selected' : '' ?>><?= htmlspecialchars($cdef['name']) ?></option>
+                        <?php endforeach; ?>
+                      </select>
+                    </div>
+                    <div class="md:col-span-2">
+                      <label for="reset-app-url" class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL</label>
+                      <input type="url" id="reset-app-url" name="reset_app_url" value="" placeholder="<?= htmlspecialchars($detectedAppBaseUrl ?: 'https://app.yourcompany.com') ?>" class="w-full font-mono" />
+                      <p class="text-[11px] text-slate-500 mt-1">Leave blank to preserve the currently configured base URL. Production FQDN validation applies; localhost, IPs and reserved hosts are rejected.</p>
+                      <label class="mt-2 inline-flex items-start gap-2 p-2.5 rounded-[10px] bg-amber-50 border border-amber-200 cursor-pointer">
+                        <input type="checkbox" id="reset-is-demo" name="reset_is_demo" value="1" class="mt-0.5 text-red-600" onchange="ecoResetDemoToggle()" />
+                        <span class="text-amber-950"><strong>Is this a demo?</strong> Tick only for https://demo.oxyfit.app (locks the URL to exactly that address).</span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 rounded-[10px] bg-slate-50 border border-slate-200">
+                    <div class="md:col-span-2 text-[11px] font-bold text-slate-700 uppercase tracking-wider">Re-provision baseline accounts (blank password generates a strong one-time password shown after reset)</div>
+                    <div>
+                      <label for="reset-root-name" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator name</label>
+                      <input type="text" id="reset-root-name" name="reset_root_name" placeholder="Platform Administrator" class="w-full" />
+                    </div>
+                    <div>
+                      <label for="reset-root-email" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator email</label>
+                      <input type="email" id="reset-root-email" name="reset_root_email" placeholder="Optional" class="w-full" />
+                    </div>
+                    <div>
+                      <label for="reset-root-pass" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator password</label>
+                      <input type="password" id="reset-root-pass" name="reset_root_pass" autocomplete="new-password" placeholder="Blank = generate · min 8 characters" class="w-full font-mono" />
+                    </div>
+                    <div>
+                      <label for="reset-admin-name" class="block text-xs font-semibold text-slate-700 mb-1">Organisation administrator name</label>
+                      <input type="text" id="reset-admin-name" name="reset_admin_name" placeholder="OxyFit Administrator" class="w-full" />
+                    </div>
+                    <div>
+                      <label for="reset-admin-email" class="block text-xs font-semibold text-slate-700 mb-1">Organisation administrator email</label>
+                      <input type="email" id="reset-admin-email" name="reset_admin_email" placeholder="admin@oxyfit.org" class="w-full" />
+                    </div>
+                    <div>
+                      <label for="reset-admin-pass" class="block text-xs font-semibold text-slate-700 mb-1">Organisation administrator password</label>
+                      <input type="password" id="reset-admin-pass" name="reset_admin_pass" autocomplete="new-password" placeholder="Blank = generate · min 6 characters" class="w-full font-mono" />
+                    </div>
+                    <div class="md:col-span-2 flex flex-wrap items-center gap-4">
+                      <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-admissions" value="admissions" checked class="text-red-600" /> <span>Admissions module</span></label>
+                      <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-exams" value="exams" class="text-red-600" /> <span>Belt Exams module</span></label>
+                    </div>
+                  </div>
+                  <div class="space-y-2 p-3.5 rounded-[10px] bg-red-50/60 border border-red-200">
+                    <label class="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" id="reset-acknowledge" class="mt-0.5 text-red-600" />
+                      <span class="text-red-900"><strong>I understand this permanently deletes all tenant/business data.</strong> I have reviewed the warnings and understand the verified pre-reset backup must be restored explicitly if recovery is needed.</span>
+                    </label>
+                    <label class="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" id="reset-explicit-auth" class="mt-0.5 text-red-600" />
+                      <span class="text-red-900">I am an authorised platform administrator and explicitly authorise this destructive clean reset.</span>
+                    </label>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label for="eco-reset-password" class="block text-xs font-semibold text-slate-700 mb-1">Administrator password (step-up) <span class="text-red-600">*</span></label>
+                        <input type="password" id="eco-reset-password" autocomplete="current-password" placeholder="Re-enter your administrator password" class="w-full font-mono" />
+                      </div>
+                      <div>
+                        <label for="eco-reset-phrase" class="block text-xs font-semibold text-slate-700 mb-1">Type <span class="font-mono text-red-600">CLEAN RESET ALL DATA</span> to confirm <span class="text-red-600">*</span></label>
+                        <input type="text" id="eco-reset-phrase" autocomplete="off" placeholder="CLEAN RESET ALL DATA" class="w-full font-mono" />
+                      </div>
+                    </div>
+                  </div>
+                  <button type="submit" id="eco-reset-submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                    <span class="material-symbols-outlined text-sm">delete_forever</span><span>Run Clean Reset (Destructive)</span>
+                  </button>
+                </form>
+                <div id="eco-reset-result" class="hidden p-3.5 rounded-[10px] text-xs border"></div>
+              </div>
+            </li>
+          </ol>
+
+          <div class="p-4 rounded-[10px] border border-slate-200 bg-slate-50 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-bold text-slate-800">Deployment run history</div>
+              <button type="button" onclick="ecoRefreshStatus()" class="text-[11px] font-semibold text-red-600 hover:text-red-700 inline-flex items-center gap-1"><span class="material-symbols-outlined text-sm">refresh</span><span>Refresh</span></button>
+            </div>
+            <div id="eco-runs-list" class="space-y-2 text-xs"><div class="text-slate-400">Loading deployment runs…</div></div>
+          </div>
+          <div class="p-4 rounded-[10px] border border-slate-200 bg-slate-50 space-y-2">
+            <div class="text-xs font-bold text-slate-800">Sanitized deployment log</div>
+            <div id="eco-logs-list" class="max-h-64 overflow-y-auto space-y-1 text-[11px] font-mono text-slate-600"><div class="text-slate-400">Loading sanitized logs…</div></div>
+          </div>
+        </div>
+      <?php elseif ($error): ?>
         <div class="p-4 rounded-[12px] bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-3 mb-6">
           <span class="material-symbols-outlined text-red-600 text-lg">error</span>
           <div>
@@ -1189,7 +1824,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
       <?php endif; ?>
 
-      <?php if ($success && $installSummary): ?>
+      <?php if ($ecosystemMode): ?>
+      <?php elseif ($success && $installSummary): ?>
         <div class="p-6 rounded-[12px] bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-5">
           <div class="text-center space-y-2">
             <div class="w-14 h-14 rounded-[12px] bg-emerald-600 text-white mx-auto flex items-center justify-center shadow">
@@ -1340,7 +1976,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           <div class="text-[11px] text-amber-900 bg-white p-3 rounded-[12px] border border-amber-200 space-y-1">
             <div class="font-bold">Required next step for administrator</div>
             <?php if ($installed): ?>
-              <p>Sign in to the portal as ROOT and open <strong>Administration → Deployment</strong> to preview, back up and apply upgrades safely. Setup never overwrites an existing installation or its database.</p>
+              <p>Sign in to the portal as a platform administrator and open <strong>Administration → Deployment</strong> to preview, back up and apply upgrades safely. Setup never overwrites an existing installation or its database.</p>
             <?php elseif (!empty($setupPreState['staleLock']) || ($setupPreStatePublic['state'] ?? '') === 'recovery_required'): ?>
               <p>An interrupted deployment may have left a protection lock. Review deployment logs and follow the recovery procedure before any further changes. Automatic fresh installation remains blocked.</p>
             <?php else: ?>
@@ -1354,7 +1990,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>" />
 
           <!-- STEP 1: WELCOME -->
-          <div id="step-content-0" class="step-content space-y-4">
+          <ol id="setup-timeline" class="setup-timeline space-y-2" aria-label="Installation timeline">
+          <?php setupTimelineOpen(0, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">waving_hand</span>
@@ -1382,10 +2019,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
               Have your database details ready if you plan to use MySQL. SQLite works out of the box on local hosting. Demo data is optional and can be skipped.
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 2: ENVIRONMENT CHECK -->
-          <div id="step-content-1" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(1, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1415,10 +2052,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div id="perm-warning-banner" class="<?= $allRequirementsPassed ? 'hidden' : '' ?> p-3.5 rounded-[12px] bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
               One or more prerequisites or folder permissions failed. Click <strong>Create &amp; Fix Permissions</strong> or set <code>chmod 755</code> on your server folders, then refresh.
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 3: DATABASE CONFIGURATION -->
-          <div id="step-content-2" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(2, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">database</span>
@@ -1475,10 +2112,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <span>Test Database Connection</span>
               </button>
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 4: APPLICATION CONFIGURATION -->
-          <div id="step-content-3" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(3, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">palette</span>
@@ -1581,10 +2218,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
               </div>
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 5: ORGANISATION / TENANT SETUP -->
-          <div id="step-content-4" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(4, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">apartment</span>
@@ -1617,14 +2254,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
               The default organisation receives the <code>inst_default</code> identifier. Additional customer tenants and custom domains can be added after installation and resolved securely by hostname.
             </div>
-          </div>
+          </div></li>
 
-          <!-- STEP 6: ROOT / ADMINISTRATOR ACCOUNT -->
-          <div id="step-content-5" class="step-content space-y-4 hidden">
+          <!-- STEP 6: ADMINISTRATOR ACCOUNT -->
+          <?php setupTimelineOpen(5, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">admin_panel_settings</span>
-                <span>Step 6 of 10: ROOT / Administrator Account</span>
+                <span>Step 6 of 10: Administrator Account</span>
               </h2>
               <p class="text-xs text-slate-500">Create the platform owner account (username <code>root</code> is fixed) and optional default organisation administrator. No universal passwords exist.</p>
             </div>
@@ -1637,7 +2274,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
                 <div>
                   <label class="block text-xs font-semibold text-slate-700 mb-1">Full Name <span class="text-red-600">*</span></label>
-                  <input type="text" name="root_name" id="root_name" value="<?= htmlspecialchars($rootName ?: 'ROOT') ?>" required placeholder="Platform Owner" class="w-full font-semibold" />
+                  <input type="text" name="root_name" id="root_name" value="<?= htmlspecialchars($rootName ?: 'Platform Administrator') ?>" placeholder="Platform Owner" required class="w-full font-semibold" />
                 </div>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -1670,10 +2307,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <input type="password" name="admin_pass" id="admin_pass" value="" autocomplete="new-password" placeholder="Min. 6 characters, or leave blank to auto-generate" class="w-full font-mono" />
               </div>
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 7: MODULE SELECTION -->
-          <div id="step-content-6" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(6, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">toggle_on</span>
@@ -1702,10 +2339,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <span class="material-symbols-outlined text-sm">info</span>
               <span>Core modules (members, attendance, fees, staff, reports and settings) are always included. You can adjust module defaults after installation in Branding &amp; Config.</span>
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 8: OPTIONAL DEMO DATA IMPORT -->
-          <div id="step-content-7" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(7, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">dataset</span>
@@ -1724,10 +2361,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <span class="material-symbols-outlined text-sm">warning</span>
               <span>Skip this step for a clean production install. Demo data can be added or removed at any time without affecting real business records.</span>
             </div>
-          </div>
+          </div></li>
 
           <!-- STEP 9: REVIEW & APPLY -->
-          <div id="step-content-8" class="step-content space-y-4 hidden">
+          <?php setupTimelineOpen(8, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">rocket_launch</span>
@@ -1748,7 +2385,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="p-3.5 rounded-[12px] bg-red-50/60 border border-red-200 text-[11px] text-red-800 font-medium">
               <strong>Important:</strong> installation writes database configuration and a lock file, creates and verifies the reserved <code>root</code> and <code>admin</code> accounts with the passwords you entered, and closes this wizard. Credentials are downloadable only once from the next screen.
             </div>
-          </div>
+          </div></li>
+
+          <li class="setup-step" data-setup-step="9" data-state="future" aria-disabled="true">
+            <div class="setup-step-head cursor-default">
+              <span id="step-badge-9" class="setup-step-badge bg-slate-200 text-slate-500">10</span>
+              <span class="setup-step-label"><span class="setup-step-heading"><span id="step-title-9" class="setup-step-title text-slate-400">Installation Complete</span><span class="setup-step-sub">Download credentials &amp; launch</span></span></span>
+              <span class="material-symbols-outlined setup-step-chevron" aria-hidden="true">flag</span>
+            </div>
+          </li>
+          </ol>
 
           <!-- Navigation Footer -->
           <div class="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
@@ -1864,6 +2510,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         const modeRadio = document.querySelector(`input[name="db_mode"][value="${d.db_mode}"]`);
         if (modeRadio) modeRadio.checked = true;
       }
+      if (currentStep === 0 && Number.isInteger(d.step) && d.step > 0 && d.step <= 8) currentStep = d.step;
       const note = document.getElementById('wizard-draft-note');
       if (note) note.textContent = 'Restored your saved non-secret draft from this browser session (passwords must be re-entered).';
       toggleDbDriverFields();
@@ -1871,7 +2518,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     function stepTitleLabel(step) {
-      const labels = ['Welcome', 'Environment Check', 'Database Configuration', 'Application Configuration', 'Organisation / Tenant Setup', 'ROOT / Administrator Account', 'Module Selection', 'Optional Demo Data Import', 'Review & Apply', 'Installation Complete'];
+      const labels = ['Welcome', 'Environment Check', 'Database Configuration', 'Application Configuration', 'Organisation / Tenant Setup', 'Administrator Account', 'Module Selection', 'Optional Demo Data Import', 'Review & Apply', 'Installation Complete'];
       return labels[step] || '';
     }
 
@@ -1882,35 +2529,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         const badge = document.getElementById('step-badge-' + i);
         const title = document.getElementById('step-title-' + i);
         const tab = document.getElementById('step-tab-' + i);
-        if (content) content.classList.toggle('hidden', i !== currentStep);
+        const item = document.querySelector(`[data-setup-step="${i}"]`);
+        const isActive = i === currentStep;
+        const isCompleted = i < currentStep;
+        const state = isCompleted ? 'completed' : (isActive ? 'active' : 'future');
+        if (item) item.dataset.state = state;
+        if (content) {
+          content.classList.toggle('hidden', !isActive);
+          content.hidden = !isActive;
+        }
+        if (tab) {
+          tab.setAttribute('aria-expanded', isActive ? 'true' : 'false');
+          if (isActive) tab.setAttribute('aria-current', 'step');
+          else tab.removeAttribute('aria-current');
+          const chev = tab.querySelector('.setup-step-chevron');
+          if (chev) chev.classList.toggle('rotate-180', isActive);
+        }
         if (badge && title) {
-          if (i < currentStep) {
-            badge.className = 'w-8 h-8 rounded-[12px] bg-emerald-600 text-white font-bold text-[11px] flex items-center justify-center shadow-sm';
+          if (isCompleted) {
+            badge.className = 'setup-step-badge bg-emerald-600 text-white shadow-sm';
             badge.innerHTML = '<span class="material-symbols-outlined text-sm">check</span>';
-            title.className = 'text-[10px] sm:text-[11px] font-semibold text-emerald-700 mt-1 leading-tight';
-          } else if (i === currentStep) {
-            badge.className = 'w-8 h-8 rounded-[12px] bg-red-600 text-white font-bold text-[11px] flex items-center justify-center shadow-sm';
+            title.className = 'setup-step-title text-emerald-700';
+          } else if (isActive) {
+            badge.className = 'setup-step-badge bg-red-600 text-white shadow-sm';
             badge.textContent = String(i + 1);
-            title.className = 'text-[10px] sm:text-[11px] font-bold text-slate-900 mt-1 leading-tight';
+            title.className = 'setup-step-title text-slate-900';
           } else {
-            badge.className = 'w-8 h-8 rounded-[12px] bg-slate-200 text-slate-600 font-bold text-[11px] flex items-center justify-center';
+            badge.className = 'setup-step-badge bg-slate-200 text-slate-600';
             badge.textContent = String(i + 1);
-            title.className = 'text-[10px] sm:text-[11px] font-medium text-slate-500 mt-1 leading-tight';
+            title.className = 'setup-step-title text-slate-500';
           }
         }
-        if (tab) tab.classList.toggle('bg-white', i === currentStep);
-        if (tab) tab.classList.toggle('shadow-sm', i === currentStep);
       }
       const lastBadge = document.getElementById('step-badge-9');
       const lastTitle = document.getElementById('step-title-9');
       if (lastBadge && lastTitle) {
-        lastBadge.className = 'w-8 h-8 rounded-[12px] bg-slate-200 text-slate-500 font-bold text-[11px] flex items-center justify-center';
-        lastTitle.className = 'text-[10px] sm:text-[11px] font-medium text-slate-400 mt-1 leading-tight';
+        lastBadge.className = 'setup-step-badge bg-slate-200 text-slate-500';
+        lastTitle.className = 'setup-step-title text-slate-400';
       }
       const label = document.getElementById('wizard-progress-label');
       if (label) label.textContent = `Step ${currentStep + 1} of ${SETUP_TOTAL_STEPS} — ${stepTitleLabel(currentStep)}`;
       const bar = document.getElementById('wizard-progress-bar');
       if (bar) bar.style.width = Math.max(8, Math.round(((currentStep + 1) / SETUP_TOTAL_STEPS) * 100)) + '%';
+      const progress = document.getElementById('wizard-progress');
+      if (progress) progress.setAttribute('aria-valuenow', String(currentStep + 1));
 
       const btnPrev = document.getElementById('btn-prev');
       const btnNext = document.getElementById('btn-next');
@@ -1927,6 +2589,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       }
       if (currentStep === 8) populateReviewSummary();
       saveSetupDraft();
+    }
+
+    function focusActiveSetupStep() {
+      const tab = document.getElementById('step-tab-' + currentStep);
+      if (!tab) return;
+      try { tab.focus({ preventScroll: false }); } catch (_) { tab.focus(); }
     }
 
     function populateReviewSummary() {
@@ -2119,6 +2787,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       }
       currentStep = step;
       updateStepUI();
+      focusActiveSetupStep();
     }
 
     function handleSetupBrandUpload(input, slot) {
@@ -2277,6 +2946,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       if (currentStep < 8) {
         currentStep++;
         updateStepUI();
+        focusActiveSetupStep();
       }
     }
 
@@ -2284,6 +2954,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       if (currentStep > 0) {
         currentStep--;
         updateStepUI();
+        focusActiveSetupStep();
       }
     }
 
@@ -2334,6 +3005,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     });
 
     document.addEventListener('DOMContentLoaded', () => {
+      if (document.getElementById('ecosystem-console')) {
+        ecoInit();
+        return;
+      }
+      const setupTimelineEl = document.getElementById('setup-timeline');
+      if (setupTimelineEl) {
+        setupTimelineEl.addEventListener('keydown', (ev) => {
+          const tab = ev.target.closest('.step-tab');
+          if (!tab) return;
+          const tabs = Array.from(setupTimelineEl.querySelectorAll('.step-tab'));
+          const idx = tabs.indexOf(tab);
+          if (idx < 0) return;
+          let nextIdx = -1;
+          if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') nextIdx = Math.min(tabs.length - 1, idx + 1);
+          else if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') nextIdx = Math.max(0, idx - 1);
+          else if (ev.key === 'Home') nextIdx = 0;
+          else if (ev.key === 'End') nextIdx = tabs.length - 1;
+          if (nextIdx >= 0) {
+            ev.preventDefault();
+            tabs[nextIdx].focus();
+          }
+        });
+      }
+      if (!document.getElementById('wizard-form')) return;
       if (document.getElementById('app_url') && !setupVal('app_url') && SETUP_DETECTED_URL) {
         document.getElementById('app_url').value = SETUP_DETECTED_URL;
       }
@@ -2391,6 +3086,640 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       toggleDbDriverFields();
       updateStepUI();
     });
+
+    /* ======================================================================
+       Installed Ecosystem Console (repair, clean reset, release deployment)
+       ====================================================================== */
+    let ecoCsrf = '';
+    let ecoStateData = null;
+    let ecoPreviewData = null;
+    let ecoPreviewUploadId = '';
+    let ecoBusy = false;
+    let ecoResetCompleted = false;
+
+    function ecoReadCookie(name) {
+      const parts = (typeof document !== 'undefined' && document.cookie ? document.cookie : '').split('; ');
+      const found = parts.find(c => c.startsWith(name + '='));
+      return found ? decodeURIComponent(found.split('=').slice(1).join('=')) : '';
+    }
+
+    function ecoResultBox(id, ok, message, extraHtml = '') {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.className = 'p-3.5 rounded-[10px] text-xs border ' + (ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-red-50 border-red-200 text-red-900');
+      el.innerHTML = `<div class="flex items-start gap-2"><span class="material-symbols-outlined text-base ${ok ? 'text-emerald-600' : 'text-red-600'}">${ok ? 'check_circle' : 'error'}</span><div class="min-w-0 space-y-1.5"><div class="font-bold">${ecoEsc(ok ? 'Completed' : 'Action did not complete')}</div><div>${ecoEsc(message || '')}</div>${extraHtml || ''}</div></div>`;
+      el.classList.remove('hidden');
+    }
+
+    function ecoRenderStepList(steps) {
+      if (!Array.isArray(steps) || !steps.length) return '';
+      return `<ul class="space-y-1 mt-2">${steps.map(s => {
+        const st = String(s.status || '');
+        const icon = st === 'completed' || st === 'skipped' ? 'check_circle' : (st === 'failed' ? 'error' : 'pending');
+        const cls = st === 'completed' || st === 'skipped' ? 'text-emerald-600' : (st === 'failed' ? 'text-red-600' : 'text-amber-600');
+        return `<li class="flex items-start gap-2"><span class="material-symbols-outlined text-[15px] ${cls}">${icon}</span><span><strong>${ecoEsc(s.label || s.id || 'Step')}:</strong> ${ecoEsc(s.detail || st)}</span></li>`;
+      }).join('')}</ul>`;
+    }
+
+    function ecoRenderChanges(changes) {
+      if (!changes || typeof changes !== 'object') return '';
+      const addedT = Array.isArray(changes.addedTables) ? changes.addedTables : [];
+      const addedC = Array.isArray(changes.addedColumns) ? changes.addedColumns : [];
+      const bits = [];
+      if (addedT.length) bits.push(`${addedT.length} new table(s): ${addedT.map(ecoEsc).join(', ')}`);
+      if (addedC.length) bits.push(`${addedC.length} new column(s)`);
+      if (changes.filesWritten !== undefined) bits.push(`${Number(changes.filesWritten) || 0} file(s) updated`);
+      return bits.length ? `<div class="mt-2 p-2.5 rounded-[10px] bg-white/70 border border-slate-200 text-[11px]"><strong>Change report:</strong> ${bits.join(' · ')}</div>` : '';
+    }
+
+    function ecoRenderGeneratedCredentials(creds) {
+      if (!creds || typeof creds !== 'object') return '';
+      const rows = [];
+      ['root', 'admin'].forEach(key => {
+        const c = creds[key];
+        if (c && c.password) rows.push(`<div><span class="font-sans">${key === 'root' ? 'Platform administrator' : 'Organisation administrator'} (${ecoEsc(c.username || key)}):</span> <strong class="font-mono">${ecoEsc(c.password)}</strong></div>`);
+      });
+      if (!rows.length) return '';
+      return `<div class="mt-2 p-3 rounded-[10px] bg-amber-50 border border-amber-300 text-amber-950 font-mono break-all"><div class="font-sans font-bold mb-1">One-time generated credentials — copy now, they are not stored in this page or browser storage</div>${rows.join('')}</div>`;
+    }
+
+    async function ecoApiFetch(path, opts = {}) {
+      const method = String(opts.method || 'GET').toUpperCase();
+      if (!ecoCsrf) ecoCsrf = ecoReadCookie('oxyfit_csrf');
+      if (method !== 'GET' && method !== 'HEAD' && !ecoCsrf) {
+        try {
+          const bootstrap = await fetch('/api/deployment/status', { method: 'GET', credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+          ecoCsrf = bootstrap.headers.get('X-CSRF-Token') || ecoReadCookie('oxyfit_csrf') || '';
+        } catch (_) {}
+      }
+      const headers = Object.assign({ 'Accept': 'application/json' }, opts.headers || {});
+      if (ecoCsrf) headers['X-CSRF-Token'] = ecoCsrf;
+      const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts, { headers }));
+      const headerToken = res.headers.get('X-CSRF-Token');
+      if (headerToken) ecoCsrf = headerToken;
+      else { const c = ecoReadCookie('oxyfit_csrf'); if (c) ecoCsrf = c; }
+      let data = {};
+      try { data = await res.json(); } catch (_) { data = {}; }
+      return { res, data };
+    }
+
+    function ecoJsonFetch(path, payload) {
+      return ecoApiFetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {})
+      });
+    }
+
+    function ecoBadge(status) {
+      const s = String(status || 'unknown').toLowerCase();
+      const ok = ['completed', 'existing_installation', 'upgrade_completed', 'verified', 'validated', 'safe'].includes(s);
+      const bad = ['failed', 'recovery_required', 'ambiguous', 'rejected', 'blocked', 'error'].includes(s);
+      const warn = ['upgrade_available', 'upgrade_in_progress', 'upgrade_failed', 'pending', 'running', 'not_installed', 'installation_incomplete'].includes(s);
+      const cls = ok ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (bad ? 'bg-red-50 text-red-700 border-red-200' : (warn ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200'));
+      return `<span class="px-2 py-0.5 rounded-[10px] text-[10px] font-bold border ${cls}">${ecoEsc(String(status || 'unknown').replace(/_/g, ' ').toUpperCase())}</span>`;
+    }
+
+    function ecoFmtDate(v) {
+      if (!v) return '—';
+      const d = new Date(v);
+      return isNaN(d.getTime()) ? String(v) : d.toLocaleString();
+    }
+
+    function ecoRenderStatus(data) {
+      const inst = data.installation || {};
+      const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+      setText('eco-install-state', inst.label || String(inst.state || 'unknown').replace(/_/g, ' '));
+      const versions = inst.versions || {};
+      setText('eco-current-version', versions.appVersion ? 'v' + versions.appVersion : '—');
+      setText('eco-schema-version', versions.schemaVersion ? versions.schemaVersion : 'Not recorded');
+      setText('eco-storage-note', data.storageReady ? 'Protected storage ready' : 'Needs administrator review');
+      const banner = document.getElementById('eco-state-banner');
+      if (banner) {
+        const bad = ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_failed'].includes(inst.state);
+        const warn = ['upgrade_in_progress', 'upgrade_available', 'not_installed'].includes(inst.state);
+        banner.className = 'p-3.5 rounded-[10px] border text-xs ' + (bad ? 'border-red-200 bg-red-50 text-red-900' : (warn ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'));
+        const lockNote = inst.activeLock && inst.activeLock.runId ? ` Deployment in progress (${inst.activeLock.mode || 'operation'}), started ${ecoFmtDate(inst.activeLock.startedAt)}.` : (inst.staleLock ? ' A stale deployment lock requires administrator review before continuing.' : '');
+        const reviewNote = inst.requiresAdminReview ? ' Administrator review is required before changes can be made.' : '';
+        banner.innerHTML = `<strong class="block text-sm mb-0.5">${ecoEsc(inst.label || 'Installation state')}</strong><span>${ecoEsc(inst.message || '')}${ecoEsc(lockNote + reviewNote)}</span>`;
+      }
+      const checksEl = document.getElementById('eco-checks-list');
+      if (checksEl) {
+        const checks = Array.isArray(inst.checks) ? inst.checks : [];
+        checksEl.innerHTML = checks.length ? checks.map(c => `
+          <div class="flex items-start gap-2 p-2.5 rounded-[10px] border ${c.ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60'}">
+            <span class="material-symbols-outlined text-[16px] ${c.ok ? 'text-emerald-600' : 'text-amber-600'}">${c.ok ? 'check_circle' : 'warning'}</span>
+            <div class="min-w-0"><strong class="block text-slate-900">${ecoEsc(c.label || c.id || '')}</strong><span class="text-slate-600">${ecoEsc(c.detail || '')}</span></div>
+          </div>`).join('') : '<div class="text-slate-400">No checks available.</div>';
+      }
+      const pendingEl = document.getElementById('eco-pending-list');
+      if (pendingEl) {
+        const pending = Array.isArray(inst.pendingMigrations) ? inst.pendingMigrations : [];
+        pendingEl.innerHTML = pending.length ? pending.map(m => `<div class="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1"><span class="font-mono text-[11px] text-slate-800">${ecoEsc(m.id)}</span><span class="text-[11px] text-slate-500">${ecoEsc(m.description || '')}${m.reason ? ' — ' + ecoEsc(m.reason) : ''}</span></div>`).join('') : '<div class="px-3 py-2.5 text-slate-400">No pending migrations. Current database schema matches the release catalog.</div>';
+      }
+      const note = document.getElementById('eco-upload-note');
+      if (note && data.limits) note.textContent = `Upload limit: ${Number(data.limits.maxUploadMb || 0)} MB. Packages are scanned for unsafe paths, executables, protected files and runtime compatibility before any change.`;
+      ecoUpdateRepairOptions(Array.isArray(data.uploads) ? data.uploads : []);
+    }
+
+    function ecoUpdateRepairOptions(uploads) {
+      const select = document.getElementById('repair-upload-id');
+      if (!select) return;
+      const current = select.value;
+      select.innerHTML = '<option value="">— Repair code, schema and database only (no package) —</option>' + uploads.map(u => `<option value="${ecoEsc(u.uploadId || '')}">${ecoEsc(u.originalName || 'release.zip')}${u.version ? ' · v' + ecoEsc(u.version) : ''}</option>`).join('');
+      if (current && Array.from(select.options).some(o => o.value === current)) select.value = current;
+    }
+
+    function ecoRenderUploads(uploads) {
+      const el = document.getElementById('eco-uploads-list');
+      if (!el) return;
+      if (!uploads.length) { el.innerHTML = '<div class="text-slate-400">No uploaded release packages yet.</div>'; return; }
+      el.innerHTML = uploads.map(u => `
+        <div class="p-3 rounded-[10px] border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-semibold text-slate-900 truncate">${ecoEsc(u.originalName || 'release.zip')} ${u.version ? '<span class="text-slate-500 font-normal">v' + ecoEsc(u.version) + '</span>' : ''}</div>
+            <div class="text-[10px] text-slate-500">${ecoEsc(u.uploadId || '')} · ${ecoFmtDate(u.uploadedAt)} · ${(Number(u.sizeBytes || 0) / 1048576).toFixed(2)} MB</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            ${ecoBadge(u.status || 'validated')}
+            ${u.zipPresent ? `<button type="button" onclick="ecoPreviewUpload('${ecoEsc(u.uploadId || '')}')" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-[10px] text-[11px] font-semibold text-slate-700">Preview</button>` : '<span class="text-[11px] text-slate-400">ZIP unavailable</span>'}
+          </div>
+        </div>`).join('');
+    }
+
+    function ecoRenderReleases(releases) {
+      const el = document.getElementById('eco-releases-list');
+      if (!el) return;
+      if (!releases.length) { el.innerHTML = '<div class="text-slate-400">No previous release snapshots recorded yet.</div>'; return; }
+      el.innerHTML = releases.map(r => `
+        <div class="p-3 rounded-[10px] border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-semibold text-slate-900">${ecoEsc(r.releaseId || '')}</div>
+            <div class="text-[10px] text-slate-500">${ecoFmtDate(r.createdAt)} ${r.appVersion ? '· v' + ecoEsc(r.appVersion) : ''} · ${Number(r.fileCount || 0)} file(s)</div>
+          </div>
+          <button type="button" onclick="ecoRestoreRelease('${ecoEsc(r.releaseId || '')}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-[10px] text-[11px] font-semibold text-amber-900 shrink-0">Restore Previous Release…</button>
+        </div>`).join('');
+    }
+
+    function ecoRenderBackups(backups) {
+      const el = document.getElementById('eco-backups-list');
+      if (!el) return;
+      if (!backups.length) { el.innerHTML = '<div class="text-slate-400">No verified backups yet. Create one before repair or reset.</div>'; return; }
+      el.innerHTML = backups.map(b => `
+        <div class="p-3 rounded-[10px] border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-semibold text-slate-900">${ecoEsc(b.backupId || '')}</div>
+            <div class="text-[10px] text-slate-500">${ecoEsc(String(b.backupType || 'backup').replace(/_/g, ' '))} · ${ecoFmtDate(b.createdAt)} ${b.appVersion ? '· v' + ecoEsc(b.appVersion) : ''}</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            ${ecoBadge(b.verified ? 'verified' : 'pending')}
+            <button type="button" onclick="ecoVerifyBackup('${ecoEsc(b.backupId || '')}')" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-[10px] text-[11px] font-semibold text-slate-700">Verify</button>
+            <button type="button" onclick="ecoOpenRestoreBackup('${ecoEsc(b.backupId || '')}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-300 rounded-[10px] text-[11px] font-semibold text-red-800">Restore…</button>
+          </div>
+        </div>`).join('');
+    }
+
+    function ecoRenderRuns(runs) {
+      const el = document.getElementById('eco-runs-list');
+      if (!el) return;
+      if (!runs.length) { el.innerHTML = '<div class="text-slate-400">No deployment runs recorded yet.</div>'; return; }
+      el.innerHTML = runs.slice(0, 10).map(r => `
+        <div class="p-3 rounded-[10px] border border-slate-200 bg-white space-y-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <strong class="text-slate-900">${ecoEsc(r.runId || r.id || '')}</strong>
+            ${ecoBadge(r.status || 'unknown')}
+            <span class="text-[10px] text-slate-500">${ecoEsc(String(r.mode || '').replace(/_/g, ' '))} ${r.fromVersion ? '· v' + ecoEsc(r.fromVersion) + (r.toVersion ? ' → v' + ecoEsc(r.toVersion) : '') : ''} · ${ecoFmtDate(r.startedAt)}</span>
+          </div>
+          <div class="text-[11px] text-slate-700">${ecoEsc(r.summary || '')}</div>
+          ${r.errorMessage ? `<div class="text-[11px] text-red-700">${ecoEsc(r.errorMessage)}</div>` : ''}
+          ${ecoRenderStepList(r.steps || [])}
+        </div>`).join('');
+    }
+
+    function ecoRenderLogs(logs) {
+      const el = document.getElementById('eco-logs-list');
+      if (!el) return;
+      if (!logs.length) { el.innerHTML = '<div class="text-slate-400">No deployment log entries yet.</div>'; return; }
+      el.innerHTML = logs.slice(-100).map(e => {
+        const d = e.data && typeof e.data === 'object' ? JSON.stringify(e.data) : String(e.data || '');
+        return `<div class="whitespace-pre-wrap break-words"><span class="text-slate-400">${ecoEsc(e.at || '')}</span> <strong>${ecoEsc(e.event || '')}</strong> ${ecoEsc(d.slice(0, 400))}</div>`;
+      }).join('');
+    }
+
+    async function ecoRefreshStatus() {
+      try {
+        const { res, data } = await ecoApiFetch('/api/deployment/status', { method: 'GET' });
+        if (!res.ok || !data.success) {
+          const msg = data.error || 'Unable to load deployment status.';
+          const banner = document.getElementById('eco-state-banner');
+          if (banner) { banner.className = 'p-3.5 rounded-[10px] border text-xs border-red-200 bg-red-50 text-red-900'; banner.textContent = msg; }
+          return false;
+        }
+        ecoStateData = data;
+        ecoRenderStatus(data);
+        ecoRenderUploads(Array.isArray(data.uploads) ? data.uploads : []);
+        ecoRenderReleases(Array.isArray(data.releases) ? data.releases : []);
+        ecoRenderBackups(Array.isArray(data.backups) ? data.backups : []);
+        ecoRenderRuns(Array.isArray(data.runs) ? data.runs : []);
+        ecoRenderLogs(Array.isArray(data.logs) ? data.logs : []);
+        if (ecoPreviewData && ecoPreviewUploadId) ecoRenderPreview();
+        return true;
+      } catch (e) {
+        const banner = document.getElementById('eco-state-banner');
+        if (banner) { banner.className = 'p-3.5 rounded-[10px] border text-xs border-red-200 bg-red-50 text-red-900'; banner.textContent = 'Network error while loading deployment status. Refresh and try again.'; }
+        return false;
+      }
+    }
+
+    function ecoRenderPreview() {
+      const el = document.getElementById('eco-preview');
+      const btn = document.getElementById('eco-deploy-btn');
+      if (!el) return;
+      if (!ecoPreviewData) {
+        el.innerHTML = 'Upload or select a validated package to preview changes.';
+        if (btn) btn.classList.add('hidden');
+        return;
+      }
+      const p = ecoPreviewData;
+      const pkg = p.package || {};
+      const cur = p.current || {};
+      const blocking = Array.isArray(p.blocking) ? p.blocking : (Array.isArray(p.blockingIssues) ? p.blockingIssues : []);
+      const migrations = Array.isArray(p.migrationPreview) ? p.migrationPreview : (Array.isArray(p.migrations) ? p.migrations : []);
+      const warnings = Array.isArray(p.warnings) ? p.warnings : [];
+      el.innerHTML = `
+        <div class="space-y-2">
+          <div class="grid grid-cols-2 gap-2 text-[11px]">
+            <div class="p-2 rounded-[10px] bg-slate-50 border border-slate-200"><span class="block text-slate-400 text-[10px]">Uploaded package</span><strong>v${ecoEsc(pkg.version || p.version || '—')}</strong><span class="block text-slate-500">${Number(pkg.fileCount || p.fileCount || 0)} files</span></div>
+            <div class="p-2 rounded-[10px] bg-slate-50 border border-slate-200"><span class="block text-slate-400 text-[10px]">Currently installed</span><strong>v${ecoEsc(cur.version || '—')}</strong><span class="block text-slate-500">${ecoEsc(cur.schemaVersion ? 'Schema ' + cur.schemaVersion : 'Schema not recorded')}</span></div>
+          </div>
+          <div class="flex items-center gap-2">${ecoBadge(p.canDeploy ? 'ready' : 'blocked')} <span class="text-[11px] text-slate-600">${ecoEsc(p.canDeploy ? 'Ready to deploy with backup and rollback protection.' : (blocking[0] && (blocking[0].reason || blocking[0].message)) || 'Resolve blocking checks before deployment.')}</span></div>
+          ${blocking.length ? `<div class="p-2.5 rounded-[10px] border border-red-200 bg-red-50 text-red-800 text-[11px]"><strong>Blocking issues:</strong> ${blocking.map(b => ecoEsc(b.reason || b.message || b)).join('; ')}</div>` : ''}
+          ${warnings.length ? `<div class="p-2.5 rounded-[10px] border border-amber-200 bg-amber-50 text-amber-900 text-[11px]"><strong>Warnings:</strong> ${warnings.map(w => ecoEsc(w)).join('; ')}</div>` : ''}
+          ${migrations.length ? `<div class="text-[11px]"><strong>Planned migrations:</strong> ${migrations.map(m => ecoEsc(m.id || m)).join(', ')}</div>` : '<div class="text-[11px] text-slate-500">No new database migrations required.</div>'}
+        </div>`;
+      if (btn) {
+        btn.classList.toggle('hidden', !ecoPreviewUploadId);
+        btn.disabled = !(p.canDeploy);
+      }
+    }
+
+    function ecoGoTab(index) {
+      const root = document.getElementById('ecosystem-timeline');
+      if (!root) return;
+      root.querySelectorAll('[data-eco-step]').forEach(li => {
+        const idx = String(li.getAttribute('data-eco-step'));
+        const active = idx === String(index);
+        li.dataset.state = active ? 'active' : 'future';
+        const btn = document.getElementById('eco-tab-' + idx);
+        const panel = document.getElementById('eco-panel-' + idx);
+        if (btn) {
+          btn.setAttribute('aria-expanded', active ? 'true' : 'false');
+          const chev = btn.querySelector('.setup-step-chevron');
+          if (chev) chev.classList.toggle('rotate-180', active);
+        }
+        if (panel) { panel.hidden = !active; panel.classList.toggle('hidden', !active); }
+      });
+    }
+
+    async function ecoPreviewUpload(uploadId) {
+      if (!uploadId || ecoBusy) return;
+      ecoBusy = true;
+      try {
+        const { res, data } = await ecoJsonFetch('/api/deployment/preview', { uploadId });
+        if (!res.ok || !data.success) {
+          ecoPreviewData = null; ecoPreviewUploadId = ''; ecoRenderPreview();
+          const p = data.preview || {};
+          const errs = Array.isArray(p.errors) ? p.errors.join(' ') : '';
+          ecoResultBox('eco-deploy-result', false, (data.error || 'Release preview failed.') + (errs ? ' ' + errs : ''));
+          return;
+        }
+        ecoPreviewData = data.preview || null;
+        ecoPreviewUploadId = uploadId;
+        ecoRenderPreview();
+        ecoGoTab(2);
+      } catch (e) {
+        ecoResultBox('eco-deploy-result', false, 'Network error while previewing the release package.');
+      } finally {
+        ecoBusy = false;
+      }
+    }
+
+    async function ecoUploadRelease() {
+      if (ecoBusy) return;
+      const input = document.getElementById('eco-release-file');
+      const file = input && input.files && input.files[0];
+      const passEl = document.getElementById('eco-release-password');
+      const password = passEl ? String(passEl.value || '') : '';
+      if (!file) { ecoResultBox('eco-deploy-result', false, 'Select a release ZIP file first.'); return; }
+      if (!/\.zip$/i.test(file.name)) { ecoResultBox('eco-deploy-result', false, 'Only .zip release archives are accepted.'); return; }
+      if (!password) { ecoResultBox('eco-deploy-result', false, 'Re-enter your administrator password to authorise this upload.'); return; }
+      ecoBusy = true;
+      const btn = document.getElementById('eco-upload-btn');
+      if (btn) btn.disabled = true;
+      let uploadedId = '';
+      try {
+        const fd = new FormData();
+        fd.append('release', file);
+        fd.append('confirmPassword', password);
+        const { res, data } = await ecoApiFetch('/api/deployment/upload', { method: 'POST', body: fd });
+        if (!res.ok || !data.success) {
+          const errs = data.validation && Array.isArray(data.validation.errors) ? data.validation.errors.join(' ') : '';
+          ecoResultBox('eco-deploy-result', false, (data.error || 'Release package upload failed.') + (errs ? ' ' + errs : ''));
+          return;
+        }
+        if (input) input.value = '';
+        if (passEl) passEl.value = '';
+        ecoResultBox('eco-deploy-result', true, data.message || 'Release package uploaded and validated.');
+        await ecoRefreshStatus();
+        uploadedId = data.uploadId || '';
+      } catch (e) {
+        ecoResultBox('eco-deploy-result', false, 'Network error while uploading the release package.');
+      } finally {
+        if (btn) btn.disabled = false;
+        ecoBusy = false;
+      }
+      if (uploadedId) await ecoPreviewUpload(uploadedId);
+    }
+
+    async function ecoDeploySelected() {
+      if (ecoBusy || !ecoPreviewUploadId) return;
+      const passEl = document.getElementById('eco-release-password');
+      const password = passEl ? String(passEl.value || '') : '';
+      if (!password) { ecoResultBox('eco-deploy-result', false, 'Re-enter your administrator password to authorise deployment.'); return; }
+      if (ecoPreviewData && !ecoPreviewData.canDeploy) { ecoResultBox('eco-deploy-result', false, 'Resolve the blocking checks in the preview before starting deployment.'); return; }
+      if (!window.confirm('Deploy this validated release package? A verified backup and previous-release snapshot are created first. Previous code is restored automatically if health checks fail.')) return;
+      ecoBusy = true;
+      const btn = document.getElementById('eco-deploy-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const uploadId = ecoPreviewUploadId;
+        const { res, data } = await ecoJsonFetch('/api/deployment/deploy', {
+          uploadId,
+          confirmUpgrade: true,
+          confirmPassword: password
+        });
+        if (!res.ok || !data.success) {
+          const dep = data.deploy || {};
+          const extra = dep.recommendedRecovery ? ` Recommended recovery: ${dep.recommendedRecovery}` : '';
+          ecoResultBox('eco-deploy-result', false, (data.message || data.error || dep.error || 'Deployment did not complete.') + extra);
+        } else {
+          ecoResultBox('eco-deploy-result', true, data.message || 'Deployment completed successfully.');
+        }
+        ecoPreviewData = null; ecoPreviewUploadId = '';
+        ecoRenderPreview();
+        if (passEl) passEl.value = '';
+        await ecoRefreshStatus();
+      } catch (e) {
+        ecoResultBox('eco-deploy-result', false, 'Network error while deploying the release package.');
+      } finally {
+        ecoBusy = false;
+        const btn2 = document.getElementById('eco-deploy-btn');
+        if (btn2) btn2.disabled = !(ecoPreviewData && ecoPreviewData.canDeploy);
+      }
+    }
+
+    async function ecoCreateBackup() {
+      if (ecoBusy) return;
+      const passEl = document.getElementById('eco-backup-password');
+      const password = passEl ? String(passEl.value || '') : '';
+      if (!password) { ecoResultBox('eco-backup-result', false, 'Re-enter your administrator password to create a verified backup.'); return; }
+      ecoBusy = true;
+      try {
+        const { res, data } = await ecoJsonFetch('/api/deployment/backup', { confirmPassword: password });
+        if (!res.ok || !data.success) {
+          ecoResultBox('eco-backup-result', false, data.error || 'Backup could not be completed.');
+          return;
+        }
+        ecoResultBox('eco-backup-result', true, data.message || 'Verified backup created safely outside the webroot.');
+        if (passEl) passEl.value = '';
+        await ecoRefreshStatus();
+      } catch (e) {
+        ecoResultBox('eco-backup-result', false, 'Network error while creating a verified backup.');
+      } finally {
+        ecoBusy = false;
+      }
+    }
+
+    async function ecoVerifyBackup(backupId) {
+      if (!backupId || ecoBusy) return;
+      ecoBusy = true;
+      try {
+        const { res, data } = await ecoJsonFetch('/api/deployment/backups/verify', { backupId });
+        const v = data.verification || {};
+        if (!res.ok || !data.success) {
+          const errs = Array.isArray(v.errors) ? v.errors.join(' ') : '';
+          ecoResultBox('eco-backup-result', false, (data.error || data.message || 'Backup verification failed.') + (errs ? ' ' + errs : ''));
+          return;
+        }
+        ecoResultBox('eco-backup-result', true, data.message || 'Backup integrity verified successfully.');
+        await ecoRefreshStatus();
+      } catch (e) {
+        ecoResultBox('eco-backup-result', false, 'Network error while verifying the backup.');
+      } finally {
+        ecoBusy = false;
+      }
+    }
+
+    function ecoOpenRestoreBackup(backupId) {
+      const el = document.getElementById('eco-backup-result');
+      if (!el) return;
+      el.className = 'p-3.5 rounded-[10px] text-xs border bg-red-50 border-red-200 text-red-900 space-y-2';
+      el.innerHTML = `
+        <div class="font-bold">Restore verified backup ${ecoEsc(backupId)}</div>
+        <p>Restoring replaces live database state from this verified backup and creates a verified pre-restore safety backup first. This maintenance operation requires step-up authentication and the exact confirmation phrase.</p>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div><label class="block text-[11px] font-semibold mb-1" for="eco-restore-password">Administrator password (step-up)</label><input type="password" id="eco-restore-password" autocomplete="current-password" class="w-full font-mono" /></div>
+          <div><label class="block text-[11px] font-semibold mb-1" for="eco-restore-phrase">Type RESTORE VERIFIED BACKUP</label><input type="text" id="eco-restore-phrase" autocomplete="off" placeholder="RESTORE VERIFIED BACKUP" class="w-full font-mono" /></div>
+        </div>
+        <label class="flex items-start gap-2"><input type="checkbox" id="eco-restore-auth" class="mt-0.5" /><span>I explicitly authorise restoring this verified backup.</span></label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="ecoConfirmRestoreBackup('${ecoEsc(backupId)}')" class="px-3 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px]">Restore Verified Backup</button>
+          <button type="button" onclick="document.getElementById('eco-backup-result').classList.add('hidden')" class="px-3 py-2 bg-white border border-slate-300 rounded-[10px] font-semibold text-xs text-slate-700">Cancel</button>
+        </div>`;
+      el.classList.remove('hidden');
+    }
+
+    async function ecoConfirmRestoreBackup(backupId) {
+      if (!backupId || ecoBusy) return;
+      const password = String(document.getElementById('eco-restore-password')?.value || '');
+      const phrase = String(document.getElementById('eco-restore-phrase')?.value || '').trim().toUpperCase();
+      const auth = !!document.getElementById('eco-restore-auth')?.checked;
+      if (!auth || phrase !== 'RESTORE VERIFIED BACKUP' || !password) {
+        ecoResultBox('eco-backup-result', false, 'Tick explicit authorisation, type RESTORE VERIFIED BACKUP exactly, and re-enter your administrator password.');
+        return;
+      }
+      if (!window.confirm('Restore this verified backup? A pre-restore safety backup will be created first.')) return;
+      ecoBusy = true;
+      try {
+        const { res, data } = await ecoJsonFetch('/api/deployment/restore-backup', {
+          backupId, confirmPassword: password, explicitAuthorised: true, confirmPhrase: phrase
+        });
+        if (!res.ok || !data.success) {
+          ecoResultBox('eco-backup-result', false, data.message || data.error || 'Backup restore failed.');
+          return;
+        }
+        ecoResultBox('eco-backup-result', true, data.message || 'Verified backup restored.');
+        await ecoRefreshStatus();
+      } catch (e) {
+        ecoResultBox('eco-backup-result', false, 'Network error while restoring the verified backup.');
+      } finally {
+        ecoBusy = false;
+      }
+    }
+
+    async function ecoRestoreRelease(releaseId) {
+      if (!releaseId || ecoBusy) return;
+      const passEl = document.getElementById('eco-release-password');
+      const password = passEl ? String(passEl.value || '') : '';
+      if (!password) { ecoResultBox('eco-deploy-result', false, 'Enter your administrator password in the Release Package Deployment panel to restore a previous release.'); ecoGoTab(2); return; }
+      if (!window.confirm('Restore the previous release code snapshot? Current code files are replaced; protected configuration, secrets and uploads are preserved. Databases are not restored automatically.')) return;
+      ecoBusy = true;
+      try {
+        const { res, data } = await ecoJsonFetch('/api/deployment/restore-release', {
+          releaseId, confirmRestore: true, confirmPassword: password
+        });
+        if (!res.ok || !data.success) {
+          ecoResultBox('eco-deploy-result', false, data.message || data.error || 'Previous release restore failed.');
+          return;
+        }
+        ecoResultBox('eco-deploy-result', true, data.message || 'Previous release restored.');
+        if (passEl) passEl.value = '';
+        await ecoRefreshStatus();
+      } catch (e) {
+        ecoResultBox('eco-deploy-result', false, 'Network error while restoring the previous release.');
+      } finally {
+        ecoBusy = false;
+      }
+    }
+
+    async function ecoSetupAction(action, body, resultId) {
+      const res = await fetch('setup?action=' + encodeURIComponent(action), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+        body: body.toString()
+      });
+      let data = {};
+      try { data = await res.json(); } catch (_) { data = {}; }
+      return { res, data };
+    }
+
+    async function ecoRunRepair(event) {
+      if (event) event.preventDefault();
+      if (ecoBusy) return false;
+      const password = String(document.getElementById('eco-repair-password')?.value || '');
+      const auth = !!document.getElementById('eco-repair-auth')?.checked;
+      const phrase = String(document.getElementById('eco-repair-phrase')?.value || '').trim();
+      const uploadId = String(document.getElementById('repair-upload-id')?.value || '');
+      if (!auth) { ecoResultBox('eco-repair-result', false, 'Tick the explicit authorisation checkbox before running overwrite repair.'); return false; }
+      if (phrase !== 'REPAIR AND UPDATE') { ecoResultBox('eco-repair-result', false, 'Type REPAIR AND UPDATE exactly to confirm overwrite repair.'); return false; }
+      if (!password) { ecoResultBox('eco-repair-result', false, 'Re-enter your administrator password for step-up authentication.'); return false; }
+      const body = new URLSearchParams();
+      body.set('csrf_token', __OxyFit_SETUP_CSRF);
+      body.set('confirm_password', password);
+      body.set('explicit_authorised', '1');
+      body.set('confirm_phrase', phrase);
+      if (uploadId) body.set('repair_upload_id', uploadId);
+      ecoBusy = true;
+      const btn = document.getElementById('eco-repair-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const { res, data } = await ecoSetupAction('repair', body, 'eco-repair-result');
+        const result = data.result || {};
+        if (!res.ok || !data.success) {
+          const rec = result.recommendedRecovery ? ` Recommended recovery: ${result.recommendedRecovery}` : '';
+          ecoResultBox('eco-repair-result', false, (data.message || data.error || 'Overwrite repair failed.') + rec, ecoRenderStepList(result.steps || []));
+        } else {
+          const extra = ecoRenderChanges(result.changes || {}) + (result.backupId ? `<div class="mt-2 text-[11px]">Verified pre-repair backup: <strong class="font-mono">${ecoEsc(result.backupId)}</strong></div>` : '') + ecoRenderStepList(result.steps || []);
+          ecoResultBox('eco-repair-result', true, data.message || 'Overwrite repair completed.', extra);
+          const passEl = document.getElementById('eco-repair-password'); if (passEl) passEl.value = '';
+          const phraseEl = document.getElementById('eco-repair-phrase'); if (phraseEl) phraseEl.value = '';
+          const authEl = document.getElementById('eco-repair-auth'); if (authEl) authEl.checked = false;
+          await ecoRefreshStatus();
+        }
+      } catch (e) {
+        ecoResultBox('eco-repair-result', false, 'Network error while running overwrite repair.');
+      } finally {
+        if (btn) btn.disabled = false;
+        ecoBusy = false;
+      }
+      return false;
+    }
+
+    function ecoResetDemoToggle() {
+      const demo = document.getElementById('reset-is-demo');
+      const url = document.getElementById('reset-app-url');
+      if (!demo || !url) return;
+      if (demo.checked) {
+        url.value = 'https://demo.oxyfit.app';
+        url.readOnly = true;
+      } else {
+        url.readOnly = false;
+        if (url.value === 'https://demo.oxyfit.app') url.value = '';
+      }
+    }
+
+    async function ecoRunReset(event) {
+      if (event) event.preventDefault();
+      if (ecoBusy || ecoResetCompleted) return false;
+      const ack = !!document.getElementById('reset-acknowledge')?.checked;
+      const auth = !!document.getElementById('reset-explicit-auth')?.checked;
+      const phrase = String(document.getElementById('eco-reset-phrase')?.value || '').trim();
+      const password = String(document.getElementById('eco-reset-password')?.value || '');
+      if (!ack) { ecoResultBox('eco-reset-result', false, 'Acknowledge that clean reset permanently deletes all tenant/business data.'); return false; }
+      if (!auth) { ecoResultBox('eco-reset-result', false, 'Tick explicit platform administrator authorisation before clean reset.'); return false; }
+      if (phrase !== 'CLEAN RESET ALL DATA') { ecoResultBox('eco-reset-result', false, 'Type CLEAN RESET ALL DATA exactly to confirm this destructive action.'); return false; }
+      if (!password) { ecoResultBox('eco-reset-result', false, 'Re-enter your administrator password for step-up authentication.'); return false; }
+      if (!window.confirm('Clean reset permanently drops all database tables and rebuilds a clean schema after creating and verifying a pre-reset backup. Continue?')) return false;
+      const body = new URLSearchParams();
+      body.set('csrf_token', __OxyFit_SETUP_CSRF);
+      body.set('confirm_password', password);
+      body.set('explicit_authorised', '1');
+      body.set('reset_acknowledge', '1');
+      body.set('confirm_phrase', phrase);
+      const map = {
+        reset_root_name: 'reset-root-name', reset_root_email: 'reset-root-email', reset_root_pass: 'reset-root-pass',
+        reset_admin_name: 'reset-admin-name', reset_admin_email: 'reset-admin-email', reset_admin_pass: 'reset-admin-pass',
+        reset_org_name: 'reset-org-name', reset_org_code: 'reset-org-code', reset_app_title: 'reset-app-title',
+        reset_business_category: 'reset-business-category', reset_app_url: 'reset-app-url'
+      };
+      Object.keys(map).forEach(key => {
+        const el = document.getElementById(map[key]);
+        if (el) body.set(key, String(el.value || '').trim());
+      });
+      if (document.getElementById('reset-is-demo')?.checked) body.set('reset_is_demo', '1');
+      if (document.getElementById('reset-module-admissions')?.checked) body.append('reset_modules[]', 'admissions');
+      if (document.getElementById('reset-module-exams')?.checked) body.append('reset_modules[]', 'exams');
+      ecoBusy = true;
+      const btn = document.getElementById('eco-reset-submit');
+      if (btn) btn.disabled = true;
+      try {
+        const { res, data } = await ecoSetupAction('clean_reset', body, 'eco-reset-result');
+        const result = data.result || {};
+        if (!res.ok || !data.success) {
+          const rec = result.recommendedRecovery ? ` Recommended recovery: ${result.recommendedRecovery}` : '';
+          ecoResultBox('eco-reset-result', false, (data.message || data.error || 'Clean reset failed.') + rec, ecoRenderStepList(result.steps || []));
+        } else {
+          ecoResetCompleted = true;
+          const extra = `${result.backupId ? `<div class="mt-2 text-[11px]">Verified pre-reset backup: <strong class="font-mono">${ecoEsc(result.backupId)}</strong></div>` : ''}${result.droppedTableCount !== undefined ? `<div class="mt-1 text-[11px]">Tables dropped: ${Number(result.droppedTableCount) || 0} · Clean tables rebuilt: ${Number(result.tableCount) || 0}</div>` : ''}${ecoRenderGeneratedCredentials(data.generatedCredentials || {})}${ecoRenderStepList(result.steps || [])}<div class="mt-2 text-[11px]">You have been signed out. <a href="./" class="underline font-semibold">Sign in again</a></div>`;
+          ecoResultBox('eco-reset-result', true, data.message || 'Clean reset completed.', extra);
+          ['reset-root-pass', 'reset-admin-pass', 'eco-reset-password', 'eco-reset-phrase'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+          document.getElementById('reset-acknowledge').checked = false;
+          document.getElementById('reset-explicit-auth').checked = false;
+        }
+      } catch (e) {
+        ecoResultBox('eco-reset-result', false, 'Network error while running clean reset. Check deployment state before retrying.');
+      } finally {
+        ecoBusy = false;
+        if (btn) btn.disabled = false;
+      }
+      return false;
+    }
+
+    function ecoInit() {
+      ecoCsrf = ecoReadCookie('oxyfit_csrf');
+      ecoRefreshStatus();
+    }
   </script>
 </body>
 </html>
