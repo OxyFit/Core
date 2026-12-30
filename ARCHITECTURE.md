@@ -41,7 +41,7 @@ OxyFit is a multi-tenant fitness and business management SaaS for gyms, fitness 
 - **`belt_exams`**: Online belt rank examination candidacy applications and promotion status (`pending`, `approved`, `rejected`).
 - **`enquiries` & `enquiry_activities`**: CRM enquiries and follow-up activity log.
 - **`sessions`**: Bearer token session authentication records.
-- **`rbac_policies`**: Granular per-role permission policies (custom roles are retired and rejected).
+- **`rbac_policies` & `custom_roles`**: Granular per-role permission policies plus tenant-scoped configurable custom roles (`custom_*` keys) clamped to their canonical base-role ceiling, with assignment/history tables (`custom_role_history`, `user_role_history`) and audit logging.
 - **`email_logs` & `notifications`**: System activity notifications, automated email dispatches, and delivery logs.
 - **`config`**: Dynamic system configuration settings, branding, secrets and module flags.
 
@@ -50,14 +50,14 @@ OxyFit is a multi-tenant fitness and business management SaaS for gyms, fitness 
 ## Role-Based Access Control (RBAC) & Navigation Architecture
 
 ### Roles, Scope & Permission Enforcement
-- **Platform Operator (`root`, internal reserved role)**: Platform owner; manages platform-level configuration, institutions, versions, OIDC, security policy, tax/payment platform settings and full backups. It is never assignable through customer staff APIs and is displayed as "Platform Operator", never as a customer role.
+- **ROOT (`root`, internal reserved role)**: Platform owner; manages platform-level configuration, institutions, versions, OIDC, security policy, tax/payment platform settings and full backups. It is never assignable through customer staff APIs, displays as `ROOT`, and is excluded from customer-facing documents/public pages.
 - **Administrator (`admin`)**: Manages the organisation, branches, staff, members, configuration, subscriptions and permissions. Cannot access platform-operator-only settings.
 - **Global Manager (`global_manager`)**: Manages authorised organisation-wide operations, assigned branches, reports, staff and members.
 - **Branch Manager (`branch_manager`)**: Manages only assigned branches, their staff, members, reports and branch settings.
 - **Staff (`staff`)**: Accesses assigned modules and member activities/records; includes trainer capability for assigned Personal Training and BMI work.
 - **Front Desk (`front_desk`)**: Handles reception, member registration/check-in, attendance, enquiries/CRM and permitted member information.
 - **Member (`member`)**: Member portal only — own profile, membership and payments, assigned trainers/plans, own attendance and fitness records, permitted forms and notifications.
-- **Canonical permissions and scope**: `includes/auth.php` centralises roles, legacy aliases and permission policies. Non-platform callers cannot edit their own permissions, modify `admin`/`global_manager` targets, or grant permissions they do not hold; saves are clamped to the caller's ceiling. Custom roles are retired, legacy aliases normalise to canonical roles, and raw deprecated role keys (such as `branch_admin`) are rejected with `400`.
+- **Canonical permissions and scope**: `includes/auth.php` centralises roles, legacy aliases and permission policies. Non-platform callers cannot edit their own permissions, modify `admin`/`global_manager` targets, or grant permissions they do not hold; saves are clamped to the caller's ceiling. Configured active custom roles are supported within base-role ceilings; legacy unconfigured custom roles are retired, legacy aliases normalise to canonical roles, and raw deprecated role keys (such as `branch_admin`) are rejected with `400`.
 - **Tenant/branch isolation**: Routes require tenant/branch ownership. Non-admin `/api/db` payloads are projected/redacted by permission (no staff email/phone/salary/permissions without `users:view`; institutions redacted of bank/UPI/tax/payment secrets; branches hidden unless platform operator/Administrator/`settings:view|configure`; secret config values masked; `local_dev_*` keys stripped).
 - **Sidebar/UI gating**: Navigation links and modules render based on role, granular permissions, and `TAB_MODULES`/`isModuleEnabled` module flags; server-side permission checks remain authoritative. Member portal uses a dedicated member sidebar and member-only APIs.
 

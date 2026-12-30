@@ -43,7 +43,7 @@ The standalone legal policy project lives in [legal/](legal/index.php), is maint
 ## Tests
 
 ```bash
-php tests/run_tests.php && php tests/test_fitness_platform.php && php tests/test_security_policy.php && php tests/test_hardening_regressions.php
+php tests/test_enterprise.php && php tests/test_enterprise_vapt.php && php tests/run_tests.php && php tests/test_fitness_platform.php && php tests/test_security_policy.php && php tests/test_hardening_regressions.php && php tests/test_migration_rbac.php && php tests/test_deployment_engine.php && php tests/test_deployment_api.php
 ```
 
 Release archives for the core app, public website, docs and legal site are built with `./scripts/package-release.sh` (`oxyfit-core`, `oxyfit-public`, `oxyfit-docs`, `oxyfit-legal`).
