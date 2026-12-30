@@ -722,6 +722,7 @@ async function initApp() {
         loadPendingAdmissions().catch(() => {});
       }
       try { await restoreMemberProfileFromLocation(); } catch (e) { console.warn('[Profile Deep Link]', e); }
+      try { if (typeof window.oxyfitInitEnterprise === 'function') window.oxyfitInitEnterprise(); } catch (e) {}
     }
   } catch (err) {
     console.error('[Init Auth Error]', err);
@@ -1209,9 +1210,10 @@ function isMemberApprovalManagerRole(role) {
 function isTabAllowedForRole(tabId, role, adminSec = null) {
   const r = String(role || 'staff').toLowerCase();
   if (adminSec === 'pricing' && tabId === 'admin-settings' && canManagePlatformPricing()) return true;
+  if (tabId === 'enterprise') return !!r && r !== 'guest';
   if (tabId === 'enquiries' && !isSuperAdminRole(r) && !['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(r))) return false;
   if (isSuperAdminRole(r)) {
-    if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
+    if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi' || tabId === 'enterprise') return true;
     if (tabId === 'admin-settings') {
       const removedFromRoot = ['fees', 'students'];
       return !adminSec || !removedFromRoot.includes(adminSec);
@@ -1219,11 +1221,11 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
     return false;
   }
   if (isMemberPortalRole(r)) {
-    return tabId === 'member-portal';
+    return tabId === 'member-portal' || tabId === 'enterprise';
   }
   if (isTenantAdminRole(r)) {
     // Admin is strictly scoped to System Administration (Operations Console & Root Core are hidden deeply)
-    if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi') return true;
+    if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi' || tabId === 'enterprise') return true;
     if (tabId === 'admin-settings') {
       // Core Branding & Config is ROOT-only. Authorised Administrator/pricing managers can manage Platform Pricing.
       const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'deployment', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data'];
@@ -2016,6 +2018,53 @@ async function refreshLoginFormToken() {
   }
 }
 
+let _loginGeoConsentAccepted = false;
+
+function oxyfitGeoAcquireOnce() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('This browser does not support location services. Use a modern browser with location enabled.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        let nonce = '';
+        try {
+          if (window.crypto && typeof window.crypto.randomUUID === 'function') nonce = window.crypto.randomUUID().replace(/-/g, '');
+          else if (window.crypto && window.crypto.getRandomValues) {
+            const arr = new Uint8Array(16);
+            window.crypto.getRandomValues(arr);
+            nonce = Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+          }
+        } catch (e) {}
+        if (!nonce) nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          timestamp: Date.now(),
+          nonce,
+          method: 'browser_geolocation'
+        });
+      },
+      (err) => {
+        const code = err && err.code;
+        let msg = 'Location access was denied. Enable browser location permission for this site and try again.';
+        if (code === 2) msg = 'Your location is currently unavailable. Check device location services and try again.';
+        if (code === 3) msg = 'Location lookup timed out. Please try again.';
+        reject(new Error(msg));
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+}
+
+window.oxyfitAcceptLoginGeoConsent = async function () {
+  _loginGeoConsentAccepted = true;
+  document.getElementById('login-geo-notice')?.classList.add('hidden');
+  return window.handleLoginSubmit();
+};
+
 async function performLogin(username, password, mfaCode) {
   if (_loginInFlight) return false;
   const userVal = String(username || '').trim();
@@ -2025,6 +2074,7 @@ async function performLogin(username, password, mfaCode) {
   const loginErr = document.getElementById('login-error');
   const btn = document.getElementById('btn-login-submit');
   const mfaWrap = document.getElementById('login-mfa-wrap');
+  const geoNotice = document.getElementById('login-geo-notice');
   const formTokenValue = String(document.getElementById('login-form-token')?.value || '').trim();
   const honeypot = String(document.getElementById('login-hp')?.value || '').trim();
   const formTokenErr = document.getElementById('login-form-token-error');
@@ -2046,39 +2096,74 @@ async function performLogin(username, password, mfaCode) {
     return false;
   }
 
+  const showLoginError = (msg) => {
+    if (loginErr) { loginErr.textContent = msg || 'Sign in failed.'; loginErr.classList.remove('hidden'); }
+  };
+
   _loginInFlight = true;
   if (btn) btn.disabled = true;
   try {
     let res;
     let data;
-    if (mfaToken && mfaVal) {
-      res = await fetch(getApiUrl('/api/login/mfa'), {
-        method: 'POST',
-        headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: JSON.stringify({ mfaToken, mfaCode: mfaVal })
-      });
+    let geoPayload = null;
+    let geoAttempts = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const geoFields = {};
+      if (geoPayload) geoFields.geo = geoPayload;
+      if (_loginGeoConsentAccepted) geoFields.geoConsentAccepted = true;
+      if (mfaToken && mfaVal) {
+        res = await fetch(getApiUrl('/api/login/mfa'), {
+          method: 'POST',
+          headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify({ mfaToken, mfaCode: mfaVal, ...geoFields })
+        });
+      } else {
+        res = await fetch(getApiUrl('/api/login'), {
+          method: 'POST',
+          headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify({ username: userVal, password: passVal, mfaCode: mfaVal || undefined, formToken: formTokenValue, website: honeypot, ...geoFields })
+        });
+      }
       data = await res.json().catch(() => null);
-    } else {
-      res = await fetch(getApiUrl('/api/login'), {
-        method: 'POST',
-        headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: JSON.stringify({ username: userVal, password: passVal, mfaCode: mfaVal || undefined, formToken: formTokenValue, website: honeypot })
-      });
-      data = await res.json().catch(() => null);
+      if (data && data.geoRequired && !data.mfaRequired) {
+        if (data.code === 'geo_consent_required' && !_loginGeoConsentAccepted) {
+          if (geoNotice) geoNotice.classList.remove('hidden');
+          if (data.error) document.getElementById('login-geo-notice-text') && (document.getElementById('login-geo-notice-text').textContent = data.error);
+          showLoginError(data.error || 'Location consent is required to sign in.');
+          return false;
+        }
+        if (geoAttempts < 2) {
+          geoAttempts++;
+          try {
+            // Always acquire a brand-new reading (fresh timestamp + nonce) so the
+            // server-side replay protection never rejects a retried payload.
+            geoPayload = await oxyfitGeoAcquireOnce();
+            continue;
+          } catch (geoErr) {
+            showLoginError(geoErr.message || 'Location access is required to sign in.');
+            return false;
+          }
+        }
+        showLoginError(data.error || 'Access denied by location policy.');
+        return false;
+      }
+      break;
     }
     if (data && data.mfaRequired) {
       if (mfaWrap) mfaWrap.classList.remove('hidden');
       const tok = document.getElementById('login-mfa-token');
       if (tok && data.mfaToken) tok.value = data.mfaToken;
       document.getElementById('login-mfa-code')?.focus();
-      if (loginErr) { loginErr.textContent = data.error || 'Multi-factor authentication code required.'; loginErr.classList.remove('hidden'); }
+      showLoginError(data.error || 'Multi-factor authentication code required.');
       return false;
     }
     if (res.ok && data && data.success && data.token && data.user) {
+      _loginGeoConsentAccepted = false;
+      geoNotice?.classList.add('hidden');
       if (mfaWrap) mfaWrap.classList.add('hidden');
       const tok = document.getElementById('login-mfa-token');
       if (tok) tok.value = '';
@@ -2088,22 +2173,22 @@ async function performLogin(username, password, mfaCode) {
       if (!entered) return true; // navigating to the server-rendered authenticated shell
       await loadDatabase();
       await renderAllViews();
+      try { if (typeof window.oxyfitInitEnterprise === 'function') window.oxyfitInitEnterprise(); } catch (e) {}
       if (canUserAccessModule('applications') && !isSuperAdminRole(appState.userRole)) loadPendingAdmissions().catch(() => {});
       showToast(`Signed in as ${data.user.username} (${data.user.role.toUpperCase()})`);
       return true;
     } else {
       if (data && data.fieldErrors && data.fieldErrors.formToken && formTokenErr) {
         formTokenErr.textContent = data.fieldErrors.formToken;
-        if (loginErr) { loginErr.textContent = data.fieldErrors.formToken; loginErr.classList.remove('hidden'); }
-      } else if (loginErr) {
-        loginErr.textContent = (data && data.error) || 'Invalid username or password.';
-        loginErr.classList.remove('hidden');
+        showLoginError(data.fieldErrors.formToken);
+      } else {
+        showLoginError((data && data.error) || 'Invalid username or password.');
       }
       if (!mfaToken) refreshLoginFormToken();
       return false;
     }
   } catch (err) {
-    if (loginErr) { loginErr.textContent = 'Network error connecting to server.'; loginErr.classList.remove('hidden'); }
+    showLoginError('Network error connecting to server.');
     refreshLoginFormToken();
     return false;
   } finally {
@@ -3700,13 +3785,13 @@ function switchTab(tabId, pushHistory = true, options = {}) {
   if (isSuperAdminRole(appState.userRole)) {
     // ROOT may open CRM enquiries in addition to admin surfaces, plus read-only
     // drill-down views opened from dashboard metric cards.
-    if (!['admin-dashboard', 'admin-settings', 'enquiries'].includes(tabId) && !privilegedDrilldown && !platformTabAccess) {
+    if (!['admin-dashboard', 'admin-settings', 'enquiries', 'enterprise'].includes(tabId) && !privilegedDrilldown && !platformTabAccess) {
       tabId = 'admin-dashboard';
     }
   } else if (isMemberPortalRole(appState.userRole)) {
-    tabId = 'member-portal';
+    if (tabId !== 'enterprise') tabId = 'member-portal';
   } else if (isTenantAdminRole(appState.userRole)) {
-    if (tabId === 'enquiries') {
+    if (tabId === 'enquiries' || tabId === 'enterprise') {
       // ADMIN full CRM within tenant
     } else if (!isTabAllowedForRole(tabId, appState.userRole, appState.activeAdminSec) && !privilegedDrilldown && !platformTabAccess) {
       tabId = 'admin-dashboard';
@@ -3773,6 +3858,9 @@ function switchTab(tabId, pushHistory = true, options = {}) {
   if (tabId === 'bmi') loadBmiSection();
   if (tabId === 'enquiries') {
     try { loadEnquiries(); } catch (e) {}
+  }
+  if (tabId === 'enterprise' && typeof window.oxyfitLoadEnterpriseWorkspace === 'function') {
+    try { window.oxyfitLoadEnterpriseWorkspace(); } catch (e) { console.error(e); }
   }
   if (tabId === 'member-portal') {
     const mSec = appState.activeMemberSec || 'profile';

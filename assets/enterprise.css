@@ -1,0 +1,425 @@
+/*
+ * OxyFit Enterprise UI layer
+ * Reusable layout, typography alignment, modal scroll/overflow repair and module styles.
+ * Brand tokens: primary #DA092D, ink #0F172B, max 10px card/control radius for enterprise surfaces.
+ */
+
+:root {
+  --oxy-primary: #DA092D;
+  --oxy-ink: #0F172B;
+  --oxy-line: #E2E8F0;
+  --oxy-muted: #64748B;
+  --oxy-surface: #FFFFFF;
+  --oxy-bg: #F8FAFC;
+}
+
+/* ---------- Page & modal title alignment (left-aligned everywhere) ---------- */
+#app-main-scroll h1,
+#app-main-scroll h2,
+#app-main-scroll h3,
+#app-main-scroll .page-title,
+#app-main-scroll .section-title,
+.modal-box h1,
+.modal-box h2,
+.modal-box h3,
+.modal-box .modal-title,
+[role="dialog"] h1,
+[role="dialog"] h2,
+[role="dialog"] h3,
+.oxy-page-title,
+.oxy-section-title {
+  text-align: left !important;
+  letter-spacing: -0.01em;
+}
+
+#app-main-scroll .text-center > h1,
+#app-main-scroll .text-center > h2,
+#app-main-scroll .text-center > h3 {
+  text-align: left !important;
+  margin-left: 0;
+  margin-right: auto;
+}
+
+/* Modal head alignment & consistent action row */
+.modal-box > div:first-child,
+.modal-box .oxy-modal-head {
+  text-align: left;
+}
+.modal-box .modal-actions,
+.modal-box .modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+/* ---------- Modal scroll / clipping / double-scroll repairs ---------- */
+.modal-backdrop-container {
+  z-index: 90; /* stay above sidebar (z-50) and mobile header, below toasts */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+}
+.modal-backdrop-container .modal-box {
+  max-height: calc(100dvh - 2rem) !important;
+  height: auto !important;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 91;
+}
+.modal-box > div:first-child {
+  flex-shrink: 0;
+}
+.modal-box > .modal-body,
+.modal-box > div.flex-1,
+.modal-box > form.flex-1,
+.modal-box > form.overflow-y-auto,
+.modal-box > div.overflow-y-auto,
+.modal-box > form {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.modal-box > form:only-child {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+@media (max-width: 640px) {
+  .modal-backdrop-container {
+    padding: 0.5rem;
+    align-items: flex-end;
+  }
+  .modal-backdrop-container .modal-box {
+    max-height: calc(100dvh - 1rem) !important;
+    border-radius: 12px;
+  }
+}
+
+/* Prevent accidental nested vertical scrollbars inside content panels */
+#app-main-scroll .tab-content > .overflow-y-auto {
+  max-height: none;
+  overflow: visible;
+}
+
+/* ---------- Mobile navigation / header responsive repairs ---------- */
+@media (max-width: 767px) {
+  #desktop-sidebar {
+    max-width: 85vw;
+    z-index: 60;
+  }
+  #mobile-sidebar-backdrop {
+    z-index: 55;
+  }
+  #app-main-scroll {
+    padding-bottom: 5.25rem; /* clear fixed mobile bottom nav */
+  }
+  .oxy-page-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+}
+
+/* ---------- Reusable enterprise page header ---------- */
+.oxy-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.oxy-page-title {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 700;
+  color: var(--oxy-ink);
+  margin: 0;
+}
+.oxy-page-subtitle {
+  font-size: 0.75rem;
+  line-height: 1.15rem;
+  color: var(--oxy-muted);
+  margin-top: 0.2rem;
+}
+
+/* ---------- Enterprise workspace shell ---------- */
+.oxy-ent-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  text-align: left;
+}
+.oxy-ent-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.oxy-ent-nav {
+  position: sticky;
+  top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  border: 1px solid var(--oxy-line);
+  border-radius: 10px;
+  background: var(--oxy-surface);
+  max-height: calc(100dvh - 8rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.oxy-ent-nav-group {
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94A3B8;
+  padding: 0.55rem 0.5rem 0.2rem;
+}
+.oxy-ent-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.oxy-ent-nav-link:hover { background: #F1F5F9; color: var(--oxy-ink); }
+.oxy-ent-nav-link.is-active { background: #FEF2F2; color: var(--oxy-primary); }
+.oxy-ent-nav-link .material-symbols-outlined { font-size: 17px; width: 20px; height: 20px; }
+.oxy-ent-content { min-width: 0; display: flex; flex-direction: column; gap: 0.85rem; }
+@media (max-width: 1023px) {
+  .oxy-ent-layout { grid-template-columns: 1fr; }
+  .oxy-ent-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    padding: 0.4rem;
+  }
+  .oxy-ent-nav-group { display: none; }
+  .oxy-ent-nav-link { width: auto; white-space: nowrap; flex-shrink: 0; }
+}
+
+/* ---------- Cards, forms, tables, states ---------- */
+.oxy-card {
+  background: var(--oxy-surface);
+  border: 1px solid var(--oxy-line);
+  border-radius: 10px;
+  padding: 1rem;
+  text-align: left;
+}
+.oxy-card-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--oxy-ink);
+  margin: 0 0 0.65rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.oxy-card-subtitle { font-size: 0.6875rem; color: var(--oxy-muted); font-weight: 500; }
+.oxy-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.65rem;
+}
+.oxy-metric {
+  border: 1px solid var(--oxy-line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 0.75rem;
+  min-width: 0;
+}
+.oxy-metric-label {
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--oxy-muted);
+  overflow-wrap: anywhere;
+}
+.oxy-metric-value {
+  margin-top: 0.25rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--oxy-ink);
+  overflow-wrap: anywhere;
+}
+.oxy-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.6rem;
+  align-items: end;
+}
+.oxy-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; text-align: left; }
+.oxy-field label { font-size: 0.6875rem; font-weight: 600; color: #334155; }
+.oxy-input,
+.oxy-select,
+.oxy-textarea {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--oxy-line);
+  border-radius: 8px;
+  background: #F8FAFC;
+  font-size: 0.75rem;
+  color: var(--oxy-ink);
+  outline: none;
+}
+.oxy-input:focus,
+.oxy-select:focus,
+.oxy-textarea:focus {
+  border-color: var(--oxy-primary);
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(218, 9, 45, 0.12);
+}
+.oxy-textarea { min-height: 72px; resize: vertical; }
+.oxy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.oxy-btn .material-symbols-outlined { font-size: 16px; }
+.oxy-btn-primary { background: var(--oxy-primary); color: #fff; }
+.oxy-btn-primary:hover { background: #B80726; }
+.oxy-btn-secondary { background: #fff; border-color: var(--oxy-line); color: #334155; }
+.oxy-btn-secondary:hover { background: #F1F5F9; }
+.oxy-btn-success { background: #059669; color: #fff; }
+.oxy-btn-success:hover { background: #047857; }
+.oxy-btn-danger { background: #fff; border-color: #FECACA; color: #B91C1C; }
+.oxy-btn-danger:hover { background: #FEF2F2; }
+.oxy-btn-sm { padding: 0.3rem 0.55rem; font-size: 0.6875rem; }
+.oxy-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.oxy-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--oxy-line); border-radius: 10px; background: #fff; }
+.oxy-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+.oxy-table th {
+  text-align: left;
+  padding: 0.6rem 0.7rem;
+  background: #F8FAFC;
+  color: #475569;
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--oxy-line);
+  white-space: nowrap;
+}
+.oxy-table td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid #F1F5F9;
+  color: #1E293B;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.oxy-table tr:last-child td { border-bottom: 0; }
+.oxy-table tr:hover td { background: #FAFAFA; }
+.oxy-row-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.oxy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  background: #F1F5F9;
+  color: #475569;
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+.oxy-badge-green { background: #ECFDF5; color: #047857; }
+.oxy-badge-amber { background: #FFFBEB; color: #B45309; }
+.oxy-badge-red { background: #FEF2F2; color: #B91C1C; }
+.oxy-badge-blue { background: #EFF6FF; color: #1D4ED8; }
+.oxy-badge-purple { background: #F5F3FF; color: #6D28D9; }
+.oxy-state {
+  padding: 1rem;
+  border: 1px dashed var(--oxy-line);
+  border-radius: 10px;
+  text-align: left;
+  font-size: 0.75rem;
+  color: var(--oxy-muted);
+  background: #FAFAFA;
+}
+.oxy-state-error { border-color: #FECACA; background: #FEF2F2; color: #B91C1C; }
+.oxy-state-denied { border-color: #FDE68A; background: #FFFBEB; color: #92400E; }
+.oxy-state-success { border-color: #A7F3D0; background: #ECFDF5; color: #047857; }
+.oxy-loading { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.75rem; color: var(--oxy-muted); }
+.oxy-inline-msg { font-size: 0.7rem; font-weight: 600; }
+.oxy-inline-msg.is-error { color: #B91C1C; }
+.oxy-inline-msg.is-success { color: #047857; }
+
+/* ---------- Login system information, geolocation prompt & clock ---------- */
+.oxy-login-card { max-height: calc(100dvh - 2rem); overflow-y: auto; overscroll-behavior: contain; }
+.oxy-login-clock {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 43, 0.72);
+  color: #fff;
+  font-size: 0.6875rem;
+  line-height: 1;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  max-width: calc(100vw - 2rem);
+}
+.oxy-login-clock #login-live-clock-zone {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 14rem;
+}
+@media (max-width: 480px) {
+  .oxy-login-clock { right: 0.5rem; bottom: 0.5rem; padding: 0.35rem 0.55rem; font-size: 0.625rem; }
+  .oxy-login-clock #login-live-clock-zone { max-width: 8rem; }
+}
+
+/* ---------- Details / timeline ---------- */
+.oxy-detail-list { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 0.35rem 0.75rem; font-size: 0.75rem; }
+.oxy-detail-list dt { color: var(--oxy-muted); font-weight: 600; }
+.oxy-detail-list dd { margin: 0; color: var(--oxy-ink); overflow-wrap: anywhere; }
+.oxy-timeline { display: flex; flex-direction: column; gap: 0.5rem; }
+.oxy-timeline-item { border-left: 2px solid #E2E8F0; padding: 0 0 0 0.65rem; font-size: 0.72rem; }
+.oxy-timeline-item time { color: var(--oxy-muted); font-size: 0.65rem; }
+
+/* ---------- Print ---------- */
+@media print {
+  #desktop-sidebar, #mobile-bottom-nav, .oxy-ent-nav, .oxy-no-print { display: none !important; }
+  #app-main-scroll { overflow: visible !important; padding: 0 !important; }
+  .oxy-card, .oxy-table-wrap { border-color: #cbd5e1; break-inside: avoid; }
+}

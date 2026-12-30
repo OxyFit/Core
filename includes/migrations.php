@@ -1044,20 +1044,41 @@ function seedDefaultSystemData(PDO $pdo) {
         foreach ($legacyUserRoleMap as $legacy => $canonical) {
             $updUserRole->execute([$canonical, $legacy]);
         }
-        // Fold any retired custom_* role assignments into their configured base role.
+        // Fold retired legacy custom_* role assignments into their configured base role.
+        // Enterprise-configured custom roles (permissionsJson populated) remain active and
+        // assignable; only unconfigured legacy rows are retired for backward compatibility.
         try {
-            $customRoleRows = $pdo->query("SELECT roleKey, baseRole FROM custom_roles")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $crDriver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $crCols = function_exists('getTableColumns') ? getTableColumns($pdo, 'custom_roles', $crDriver) : [];
+            $hasPermsCol = in_array('permissionsjson', $crCols, true);
+            $crSelect = $hasPermsCol
+                ? "SELECT roleKey, baseRole, status, permissionsJson FROM custom_roles"
+                : "SELECT roleKey, baseRole, status, NULL AS permissionsJson FROM custom_roles";
+            $customRoleRows = $pdo->query($crSelect)->fetchAll(PDO::FETCH_ASSOC) ?: [];
             $allowedBases = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
+            $activeCustomKeys = [];
+            foreach ($customRoleRows as $crRow) {
+                $crKey = strtolower(trim((string)($crRow['roleKey'] ?? '')));
+                $crPerms = trim((string)($crRow['permissionsJson'] ?? ''));
+                if ($crKey !== '' && strpos($crKey, 'custom_') === 0 && strtolower((string)($crRow['status'] ?? '')) === 'active' && $crPerms !== '') {
+                    $activeCustomKeys[$crKey] = true;
+                }
+            }
             foreach ($customRoleRows as $crRow) {
                 $crKey = strtolower(trim((string)($crRow['roleKey'] ?? '')));
                 if ($crKey === '' || strpos($crKey, 'custom_') !== 0) continue;
+                if (isset($activeCustomKeys[$crKey])) continue;
                 $base = strtolower(trim((string)($crRow['baseRole'] ?? 'staff')));
                 $baseMap = ['instructor'=>'staff','trainer'=>'staff','viewer'=>'staff','receptionist'=>'front_desk','manager'=>'global_manager','branch_admin'=>'branch_manager','tenant_admin'=>'admin','student'=>'member','candidate'=>'member'];
                 $base = $baseMap[$base] ?? $base;
                 if (!in_array($base, $allowedBases, true)) $base = 'staff';
                 $pdo->prepare("UPDATE users SET role = ? WHERE LOWER(TRIM(role)) = ?")->execute([$base, $crKey]);
             }
-            $pdo->exec("UPDATE custom_roles SET status = 'retired', updatedAt = '" . date('c') . "' WHERE status <> 'retired'");
+            if ($hasPermsCol) {
+                $pdo->exec("UPDATE custom_roles SET status = 'retired', updatedAt = '" . date('c') . "' WHERE status <> 'retired' AND (permissionsJson IS NULL OR TRIM(permissionsJson) = '')");
+            } else {
+                $pdo->exec("UPDATE custom_roles SET status = 'retired', updatedAt = '" . date('c') . "' WHERE status <> 'retired'");
+            }
         } catch (Throwable $ce) {}
         // Backfill approvalStatus for pre-existing accounts: any account that existed
         // before the approval workflow was introduced is treated as already approved.
@@ -1076,10 +1097,11 @@ function seedDefaultSystemData(PDO $pdo) {
         )->fetchAll(PDO::FETCH_COLUMN);
         if (!empty($unknownRoles)) {
             // Unknown role keys are retired to Staff (least-privilege operational role) and logged.
+            // Configured active custom roles are preserved.
             $updUnknown = $pdo->prepare("UPDATE users SET role = 'staff' WHERE LOWER(TRIM(COALESCE(role, ''))) = ?");
             foreach ($unknownRoles as $unknownRole) {
                 $ur = strtolower(trim((string)$unknownRole));
-                if ($ur === '') continue;
+                if ($ur === '' || isset($activeCustomKeys[$ur])) continue;
                 $updUnknown->execute([$ur]);
                 error_log('[Migration Role] Retired unknown role key to staff: ' . $ur);
             }
@@ -1641,6 +1663,17 @@ function seedDefaultSystemData(PDO $pdo) {
         }
     } catch (Throwable $bcErr) {
         error_log('[Migration Business Category] ' . $bcErr->getMessage());
+    }
+
+    // 12. Enterprise additive schema (CRM ownership/automation, PT confirmation & finance,
+    // payroll, customer invoices, custom roles, geofencing, enriched audit metadata).
+    // Skipped only in minimal fixture copies that do not ship enterprise_schema.php.
+    $enterpriseSchemaFile = __DIR__ . '/enterprise_schema.php';
+    if (file_exists($enterpriseSchemaFile)) {
+        require_once $enterpriseSchemaFile;
+        if (function_exists('oxyfitEnterpriseMigrate')) {
+            oxyfitEnterpriseMigrate($pdo);
+        }
     }
 }
 

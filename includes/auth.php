@@ -7,6 +7,7 @@ require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/services/identifiers.php';
 require_once __DIR__ . '/security_policy.php';
 require_once __DIR__ . '/localhost_dev.php';
+require_once __DIR__ . '/services/geo.php';
 
 // Canonical OxyFit application role model: six supported tenant roles.
 //   Administrator, Global Manager, Branch Manager, Staff, Front Desk, Member
@@ -24,7 +25,11 @@ const OXYFIT_CUSTOM_ROLE_PATTERN = '/^custom_[a-z0-9_]{2,40}$/';
 function normalizeRoleKey($role) {
     $r = strtolower(trim((string)$role));
     if ($r === '') return '';
-    if (strpos($r, 'custom_') === 0) return 'staff';
+    // Configured custom roles retain their namespaced key; legacy validation of whether the
+    // role is actually active/assigned is performed against the custom_roles table.
+    if (strpos($r, 'custom_') === 0) {
+        return preg_match(OXYFIT_CUSTOM_ROLE_PATTERN, $r) ? $r : 'staff';
+    }
     $map = [
         'super_admin' => 'root',
         'root_user' => 'root',
@@ -52,8 +57,8 @@ function normalizeRoleKey($role) {
 }
 
 function isCustomRoleKey($role) {
-    // Custom roles are retired; never treat them as an active assignable role.
-    return false;
+    $r = strtolower(trim((string)$role));
+    return preg_match(OXYFIT_CUSTOM_ROLE_PATTERN, $r) === 1;
 }
 
 function isPlatformRoleKey($role) {
@@ -63,13 +68,14 @@ function isPlatformRoleKey($role) {
 function isValidRoleKey($role) {
     $r = normalizeRoleKey($role);
     if (in_array($r, OXYFIT_ROLES, true)) return true;
-    return $r === OXYFIT_PLATFORM_ROLE;
+    if ($r === OXYFIT_PLATFORM_ROLE) return true;
+    return isCustomRoleKey($r);
 }
 
 function isAssignableRoleKey($role) {
     $raw = strtolower(trim((string)$role));
-    // Only the six canonical application roles can be assigned to tenant users.
-    return in_array($raw, OXYFIT_ASSIGNABLE_ROLES, true);
+    if (in_array($raw, OXYFIT_ASSIGNABLE_ROLES, true)) return true;
+    return isCustomRoleKey($raw);
 }
 
 function roleDisplayLabel($role) {
@@ -83,22 +89,99 @@ function roleDisplayLabel($role) {
         'front_desk' => 'Front Desk',
         'member' => 'Member',
     ];
-    return $labels[$r] ?? ($r !== '' ? ucwords(str_replace('_', ' ', $r)) : 'Staff');
+    if (isset($labels[$r])) return $labels[$r];
+    if (isCustomRoleKey($r) && function_exists('getDB')) {
+        try {
+            $db = getDB();
+            if ($db) {
+                $st = $db->prepare("SELECT label FROM custom_roles WHERE roleKey = ? AND status = 'active' LIMIT 1");
+                $st->execute([$r]);
+                $label = trim((string)$st->fetchColumn());
+                if ($label !== '') return $label;
+            }
+        } catch (Throwable $e) {}
+    }
+    return $r !== '' ? ucwords(str_replace('_', ' ', preg_replace('/^custom_/', '', $r))) : 'Staff';
 }
 
 /**
- * Retired custom roles are preserved in storage for audit only and are no longer loaded
- * as assignable roles. Existing assignments are migrated to the closest canonical role.
- * @return array<int, array{roleKey:string,label:string,baseRole:string,institutionId:string}>
+ * Resolve one custom role record for an institution (active by default).
+ */
+function getCustomRoleDefinition(PDO $db, $roleKey, $institutionId = 'inst_default', bool $activeOnly = true): ?array {
+    $key = strtolower(trim((string)$roleKey));
+    if (!isCustomRoleKey($key)) return null;
+    try {
+        $sql = "SELECT * FROM custom_roles WHERE LOWER(TRIM(roleKey)) = ? AND institutionId = ?";
+        if ($activeOnly) $sql .= " AND status = 'active'";
+        $sql .= " LIMIT 1";
+        $stmt = $db->prepare($sql);
+        $stmt->execute([$key, (string)$institutionId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return null;
+        return formatCustomRoleRow($row);
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function formatCustomRoleRow(array $row): array {
+    $decode = static function ($raw) {
+        if (is_array($raw)) return $raw;
+        $d = json_decode((string)$raw, true);
+        return is_array($d) ? $d : [];
+    };
+    $base = normalizeRoleKey($row['baseRole'] ?? 'staff');
+    if (!in_array($base, OXYFIT_ROLES, true)) $base = 'staff';
+    $perms = $decode($row['permissionsJson'] ?? '[]');
+    if (isset($perms['permissions']) && is_array($perms['permissions']) && count($perms) === 1) {
+        $perms = $perms['permissions'];
+    }
+    return [
+        'id' => (string)($row['id'] ?? ''),
+        'institutionId' => (string)($row['institutionId'] ?? 'inst_default'),
+        'roleKey' => strtolower(trim((string)($row['roleKey'] ?? ''))),
+        'label' => (string)($row['label'] ?? ''),
+        'description' => (string)($row['description'] ?? ''),
+        'baseRole' => $base,
+        'permissions' => oxyfit_sanitize_permission_map($perms),
+        'branchScope' => $decode($row['branchScopeJson'] ?? '[]'),
+        'tenantScope' => (string)($row['tenantScope'] ?? 'tenant'),
+        'dataVisibility' => (string)($row['dataVisibility'] ?? 'assigned'),
+        'version' => (int)($row['version'] ?? 1),
+        'status' => (string)($row['status'] ?? 'active'),
+        'createdBy' => $row['createdBy'] ?? null,
+        'createdAt' => $row['createdAt'] ?? null,
+        'updatedAt' => $row['updatedAt'] ?? null,
+        'activatedAt' => $row['activatedAt'] ?? null,
+        'deactivatedAt' => $row['deactivatedAt'] ?? null,
+    ];
+}
+
+/**
+ * Active custom roles for an institution (assignable, permission-bearing roles).
+ * @return array<int, array<string, mixed>>
  */
 function getCustomRoles(PDO $db, $institutionId = 'inst_default') {
-    return [];
+    $out = [];
+    try {
+        $stmt = $db->prepare("SELECT * FROM custom_roles WHERE institutionId = ? AND status = 'active' ORDER BY label ASC");
+        $stmt->execute([(string)$institutionId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $formatted = formatCustomRoleRow($row);
+            if ($formatted['roleKey'] !== '') $out[] = $formatted;
+        }
+    } catch (Throwable $e) {}
+    return $out;
 }
 
 function getEditableRbacRoleKeys(PDO $db, $institutionId = 'inst_default', $includeAdmin = true) {
-    return $includeAdmin
+    $roles = $includeAdmin
         ? ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member']
         : ['global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
+    foreach (getCustomRoles($db, $institutionId) as $cr) {
+        if (!in_array($cr['roleKey'], $roles, true)) $roles[] = $cr['roleKey'];
+    }
+    return $roles;
 }
 
 function isRootUser($roleOrUser) {
@@ -132,7 +215,26 @@ const OXYFIT_CRM_ROLES = ['admin', 'global_manager', 'branch_manager', 'front_de
 function oxyfitCanUseCrmRole($roleOrUser): bool {
     if (isRootUser($roleOrUser)) return true;
     $role = is_array($roleOrUser) ? ($roleOrUser['role'] ?? '') : $roleOrUser;
-    return in_array(normalizeRoleKey($role), OXYFIT_CRM_ROLES, true);
+    $norm = normalizeRoleKey($role);
+    if (in_array($norm, OXYFIT_CRM_ROLES, true)) return true;
+    if (isCustomRoleKey($norm)) {
+        // Custom roles inherit the CRM capability ceiling of their base role; the specific
+        // CRM actions remain governed by the custom role's permission map.
+        $instId = is_array($roleOrUser) ? ($roleOrUser['institutionId'] ?? 'inst_default') : 'inst_default';
+        if (is_array($roleOrUser) && !empty($roleOrUser['baseRole']) && in_array($roleOrUser['baseRole'], OXYFIT_CRM_ROLES, true)) {
+            return true;
+        }
+        if (function_exists('getDB')) {
+            try {
+                $db = getDB();
+                if ($db) {
+                    $def = getCustomRoleDefinition($db, $norm, $instId, true);
+                    if ($def && in_array($def['baseRole'], OXYFIT_CRM_ROLES, true)) return true;
+                }
+            } catch (Throwable $e) {}
+        }
+    }
+    return false;
 }
 function oxyfitIsCrmModuleKey($module): bool {
     $m = strtolower(trim((string)$module));
@@ -508,14 +610,22 @@ function getGranularRbacMatrix(PDO $db, $institutionId = 'global') {
         $stmt->execute([$institutionId]);
         foreach ($stmt->fetchAll() as $r) {
             $roleKey = normalizeRoleKey($r['role']);
-            if (!isValidRoleKey($roleKey)) continue;
+            if (!isValidRoleKey($roleKey) || isCustomRoleKey($roleKey)) continue;
             $decoded = json_decode($r['permissionsJson'] ?? '{}', true);
             if (is_array($decoded)) {
-                // System roles use their own platform-granted ceiling; obsolete/custom role
-                // rows are ignored (migrated to canonical roles).
                 $ceiling = $global[$roleKey] ?? [];
                 $effective[$roleKey] = clampTenantRolePermissions($decoded, $ceiling);
             }
+        }
+    } catch (Throwable $e) {}
+
+    // Tenant custom roles: effective permissions are the stored map clamped to the base
+    // role's platform ceiling (no silent escalation above the base role).
+    try {
+        foreach (getCustomRoles($db, $institutionId) as $cr) {
+            $base = $cr['baseRole'];
+            $ceiling = $global[$base] ?? ($effective[$base] ?? []);
+            $effective[$cr['roleKey']] = clampTenantRolePermissions($cr['permissions'], $ceiling);
         }
     } catch (Throwable $e) {}
     return $effective;
@@ -553,7 +663,7 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
 
     $matrix = $db ? getGranularRbacMatrix($db, $instId) : [];
     $roleGranular = $matrix[$role] ?? ($role === 'admin' ? ($matrix['admin'] ?? []) : []);
-    if (is_array($roleGranular) && !oxyfitCanUseCrmRole($role)) {
+    if (is_array($roleGranular) && !oxyfitCanUseCrmRole($userRow)) {
         $roleGranular = oxyfitStripCrmPermissionsFromMap($roleGranular);
     }
     $userPermsOverride = is_string($userRow['userPermissionsJson'] ?? null)
@@ -580,7 +690,7 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
             }
             $userPermsOverride = $safeOverride;
         }
-        if (!oxyfitCanUseCrmRole($role)) {
+        if (!oxyfitCanUseCrmRole($userRow)) {
             if (is_array($rawPerms)) {
                 $rawPerms = !array_is_list($rawPerms)
                     ? oxyfitStripCrmPermissionsFromMap($rawPerms)
@@ -629,6 +739,7 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
         'rejectionReason' => $userRow['rejectionReason'] ?? null,
         'isMember' => $isMemberRole,
         'staffId' => $userRow['staffId'] ?? null,
+        'linkedStudentId' => $userRow['linkedStudentId'] ?? null,
         'monthlySalary' => (float)($userRow['monthlySalary'] ?? 0),
         'permissions' => $isRoot ? ['*'] : $rawPerms,
         'userPermissions' => $isRoot ? ['*' => ['*']] : $userPermsOverride,
@@ -847,6 +958,12 @@ function getCurrentUser() {
             $userBranchAliases = oxyfitBranchAliasesForUser($db, ['institutionId' => $liveInstitution, 'branchId' => $liveUser['branchId'] ?? '', 'branchIds' => $allowedBranches]);
             // Only branch-wide roles (admin/global_manager) may use the 'all' sentinel.
             $canUseAllBranches = in_array($liveRole, ['admin', 'global_manager'], true) || in_array('*', $allowedBranches, true);
+            if (!$canUseAllBranches && isCustomRoleKey($liveRole)) {
+                $crDef = getCustomRoleDefinition($db, $liveRole, $liveInstitution, true);
+                if ($crDef && (in_array('*', $crDef['branchScope'] ?? [], true) || in_array('all', $crDef['branchScope'] ?? [], true) || $crDef['dataVisibility'] === 'all')) {
+                    $canUseAllBranches = true;
+                }
+            }
             $isBranchAllowed = function ($branch) use ($allowedBranches, $liveBranch, $liveBranchAliases, $userBranchAliases, $canUseAllBranches) {
                 if ($branch === 'all') return $canUseAllBranches;
                 if ($branch === $liveBranch || in_array($branch, $liveBranchAliases, true)) return true;
@@ -935,6 +1052,24 @@ function saveTokenInDb($token, array $userDto, $institutionId = 'inst_default', 
         $expiresAt,
         $createdAt
     ]);
+    try {
+        $meta = oxyfitGeoClientMetadata();
+        $geo = is_array($GLOBALS['OXYFIT_LOGIN_GEO_RESULT'] ?? null) ? $GLOBALS['OXYFIT_LOGIN_GEO_RESULT'] : [];
+        $sessionHash = hash('sha256', (string)$token);
+        $db->prepare("UPDATE sessions SET sessionHash = ?, authMethod = ?, loginAt = ?, lastSeenAt = ?, browser = ?, os = ?, deviceClass = ?, geoVerified = ?, ipLocation = ? WHERE token = ?")
+            ->execute([
+                $sessionHash,
+                !empty($userDto['mfaEnabled']) ? 'password_mfa' : 'password',
+                $createdAt,
+                $createdAt,
+                $meta['browser'] ?? null,
+                $meta['os'] ?? null,
+                $meta['deviceClass'] ?? null,
+                !empty($geo['restricted']) && empty($geo['override']) ? 1 : 0,
+                $geo['ipLocation'] ?? null,
+                $token,
+            ]);
+    } catch (Throwable $e) {}
 }
 
 if (!defined('OXYFIT_REFRESH_TOKEN_TTL_SECONDS')) define('OXYFIT_REFRESH_TOKEN_TTL_SECONDS', 30 * 24 * 60 * 60);
@@ -976,6 +1111,19 @@ function oxyfitBuildTokenResponse(array $base, PDO $db, string $userId, string $
 function removeTokenInDb($token) {
     $db = getDB();
     if (!$db || !$token) return;
+    $now = date('c');
+    try {
+        // Record revocation metadata in the auth audit trail before deleting the session row.
+        $rowStmt = $db->prepare("SELECT userJson FROM sessions WHERE token = ? LIMIT 1");
+        $rowStmt->execute([$token]);
+        $userJson = (string)$rowStmt->fetchColumn();
+        $deleted = json_decode($userJson, true);
+        $db->prepare("UPDATE sessions SET logoutAt = ?, revokedAt = ?, revokedReason = 'logout' WHERE token = ? AND logoutAt IS NULL")
+            ->execute([$now, $now, $token]);
+        if (is_array($deleted) && !empty($deleted['id'])) {
+            logAudit('auth', 'session_revoked', 'session', substr(hash('sha256', (string)$token), 0, 16), "Session revoked for {$deleted['username']}.", ['outcome' => 'success', 'sessionHash' => hash('sha256', (string)$token)], $deleted);
+        }
+    } catch (Throwable $e) {}
     try {
         $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
     } catch (Throwable $e) {}
@@ -1087,7 +1235,26 @@ function authenticateUser($username, $password, $mfaCode = '') {
         $db->prepare("UPDATE users SET password = ?, updatedAt = ? WHERE id = ?")->execute([$newHash, date('c'), $user['id']]);
     }
 
+    // Geofenced salesperson login restriction (designated users only; validates location
+    // server-side with freshness, nonce/replay and accuracy checks before session issuance).
+    $geoCheck = oxyfitRunLoginGeoCheck($db, $user);
+    if (empty($geoCheck['allowed'])) {
+        $extra = [
+            'code' => $geoCheck['code'] ?? 'geo_denied',
+            'geoRequired' => true,
+            'geoRestricted' => true,
+            'validationId' => $geoCheck['validationId'] ?? null,
+        ];
+        return ['success' => false, 'error' => $geoCheck['error'] ?? 'Access denied by location policy.', 'geoRestricted' => true] + $extra;
+    }
+    $GLOBALS['OXYFIT_LOGIN_GEO_RESULT'] = $geoCheck;
+
     $db->prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")->execute([date('c'), $user['id']]);
+    try {
+        $geoMeta = oxyfitGeoClientMetadata();
+        $db->prepare("UPDATE users SET lastLoginIp = ?, lastLoginDevice = ?, lastLoginGeoVerified = ? WHERE id = ?")
+            ->execute([$geoMeta['ip'], substr($geoMeta['userAgent'], 0, 200), !empty($geoCheck['restricted']) && empty($geoCheck['override']) ? 1 : 0, $user['id']]);
+    } catch (Throwable $e) {}
 
     $initialBranch = 'all';
     $dto = sanitizeUserDto($user, $db, $initialBranch, $user['institutionId'] ?? 'inst_default');
@@ -1116,12 +1283,35 @@ function authenticateUser($username, $password, $mfaCode = '') {
 /**
  * Complete an MFA challenge issued by authenticateUser().
  */
+/**
+ * Runs the geofenced login check for a verified user. If the user has an active geo
+ * assignment but has not recorded employee consent yet, an explicit consent acceptance
+ * supplied with the verified login request is recorded before re-evaluation.
+ */
+function oxyfitRunLoginGeoCheck(PDO $db, array $user) {
+    $geoCheck = ['allowed' => true, 'override' => false, 'validationId' => null, 'restricted' => false];
+    if (!function_exists('oxyfitGeoLoginCheck')) return $geoCheck;
+    $payload = is_array($GLOBALS['OXYFIT_LOGIN_GEO'] ?? null) ? $GLOBALS['OXYFIT_LOGIN_GEO'] : [];
+    try {
+        $geoCheck = oxyfitGeoLoginCheck($db, $user, $payload);
+        if (empty($geoCheck['allowed']) && ($geoCheck['code'] ?? '') === 'geo_consent_required' && !empty($GLOBALS['OXYFIT_LOGIN_GEO_CONSENT'])) {
+            if (function_exists('oxyfitGeoGrantConsent')) {
+                oxyfitGeoGrantConsent($db, $user);
+                $geoCheck = oxyfitGeoLoginCheck($db, $user, $payload);
+            }
+        }
+    } catch (Throwable $ge) {
+        error_log('[Geo Login] ' . $ge->getMessage());
+    }
+    return $geoCheck;
+}
+
 function completeMfaLogin($mfaToken, $mfaCode) {
     $db = getDB();
     if (!$db) {
         return ['success' => false, 'error' => 'Database connection unavailable.'];
     }
-    $challenge = oxyfitConsumeMfaChallenge($db, trim((string)$mfaToken));
+    $challenge = oxyfitConsumeMfaChallenge($db, trim((string)$mfaToken), false);
     if (!$challenge || empty($challenge['userId'])) {
         return ['success' => false, 'error' => 'MFA challenge expired or invalid. Please sign in again.'];
     }
@@ -1129,20 +1319,44 @@ function completeMfaLogin($mfaToken, $mfaCode) {
     $stmt->execute([$challenge['userId']]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$user) {
+        oxyfitConsumeMfaChallenge($db, trim((string)$mfaToken), true);
         return ['success' => false, 'error' => 'Account not found.'];
     }
     if (!oxyfitVerifyTotp((string)($user['mfaSecret'] ?? ''), (string)$mfaCode)) {
+        oxyfitConsumeMfaChallenge($db, trim((string)$mfaToken), true);
         oxyfitRegisterLoginFailure($db, $user);
         logAudit('auth', 'mfa_failed', 'user', $user['id'], "Invalid MFA code during challenge for '{$user['username']}'.", [], $user);
         return ['success' => false, 'error' => 'Invalid authentication code.', 'mfaRequired' => true];
     }
     if (!oxyfitUserAllowedOnHostTenant($db, $user)) {
+        oxyfitConsumeMfaChallenge($db, trim((string)$mfaToken), true);
         logAudit('auth', 'login_domain_blocked', 'user', $user['id'], "Blocked MFA login for '{$user['username']}' on a domain bound to another organization.", [], $user);
         return ['success' => false, 'error' => "This account is not authorized for this domain. Please use your organization's sign-in address."];
     }
+    // Geofenced login restriction must also be enforced on MFA completion so that
+    // multi-factor accounts cannot bypass the server-authoritative location policy.
+    // The challenge is kept for one fresh geo-authenticated retry when location is missing.
+    $geoCheck = oxyfitRunLoginGeoCheck($db, $user);
+    if (empty($geoCheck['allowed'])) {
+        return [
+            'success' => false,
+            'error' => $geoCheck['error'] ?? 'Access denied by location policy.',
+            'geoRestricted' => true,
+            'geoRequired' => true,
+            'code' => $geoCheck['code'] ?? 'geo_denied',
+            'validationId' => $geoCheck['validationId'] ?? null,
+        ];
+    }
+    oxyfitConsumeMfaChallenge($db, trim((string)$mfaToken), true);
+    $GLOBALS['OXYFIT_LOGIN_GEO_RESULT'] = $geoCheck;
     // Password already verified when the challenge was created — finalize session.
     oxyfitClearLoginFailures($db, (string)$user['id']);
     $db->prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")->execute([date('c'), $user['id']]);
+    try {
+        $geoMeta = oxyfitGeoClientMetadata();
+        $db->prepare("UPDATE users SET lastLoginIp = ?, lastLoginDevice = ?, lastLoginGeoVerified = ? WHERE id = ?")
+            ->execute([$geoMeta['ip'], substr($geoMeta['userAgent'], 0, 200), !empty($geoCheck['restricted']) && empty($geoCheck['override']) ? 1 : 0, $user['id']]);
+    } catch (Throwable $e) {}
     $dto = sanitizeUserDto($user, $db, 'all', $user['institutionId'] ?? 'inst_default');
     $dto['linkedStudentId'] = $user['linkedStudentId'] ?? null;
     $dto['mfaEnabled'] = true;
@@ -1205,7 +1419,7 @@ function hasPermission(array $user, $module, $action = 'view') {
         return false;
     }
     // Hard separation: CRM/enquiries access is strictly limited to tenant managers.
-    if (oxyfitIsCrmModuleKey($module) && !oxyfitCanUseCrmRole($role)) {
+    if (oxyfitIsCrmModuleKey($module) && !oxyfitCanUseCrmRole($user)) {
         return false;
     }
 

@@ -109,6 +109,7 @@ if ($isDemoHost) {
   </script>
 
   <link href="styles.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
+  <link href="assets/enterprise.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
 
   <!-- JS Libraries for QR, Canvas & PDF (local QR first for reliability) -->
   <script src="assets/vendor/qrcode.min.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
@@ -124,17 +125,42 @@ if ($isDemoHost) {
   <!-- VIEW 0: LOGIN VIEW (AUTHENTICATION)        -->
   <!-- ========================================== -->
   <div id="view-login" class="<?= $serverAuthUser ? 'hidden ' : '' ?>fixed inset-0 z-50 flex flex-col items-center justify-center p-4<?= ($brand['loginBackgroundUrl'] ?? '') !== '' ? ' has-login-bg' : '' ?>" style="<?= $serverAuthUser ? 'display:none;' : '' ?><?= ($brand['loginBackgroundUrl'] ?? '') !== '' ? '--login-bg-image:url(' . htmlspecialchars($brand['loginBackgroundUrl'], ENT_QUOTES, 'UTF-8') . ');' : '' ?>">
-    <div class="bg-white/95 backdrop-blur-md w-full max-w-md rounded-xl shadow-2xl border border-slate-200 p-5 sm:p-8 space-y-6">
-      <div class="flex flex-col items-center text-center space-y-2">
-        <div id="login-logo-box" class="logo-display-full items-center justify-center mb-1 cursor-pointer<?= $brand['loginShowLogo'] ? ' flex' : ' hidden' ?>" role="button" tabindex="0" aria-label="Refresh page" title="Refresh Page" onclick="location.reload()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();location.reload();}">
+    <div class="bg-white/95 backdrop-blur-md w-full max-w-md rounded-xl shadow-2xl border border-slate-200 p-5 sm:p-8 space-y-6 oxy-login-card">
+      <div class="flex flex-col items-start text-left space-y-2">
+        <div id="login-logo-box" class="logo-display-full items-center justify-start mb-1 cursor-pointer<?= $brand['loginShowLogo'] ? ' flex' : ' hidden' ?>" role="button" tabindex="0" aria-label="Refresh page" title="Refresh Page" onclick="location.reload()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();location.reload();}">
           <img id="login-logo" src="<?= $esc($brand['loginLogoUrl']) ?>" alt="<?= $esc($brand['loginTitle']) ?>" class="max-w-full max-h-full object-contain" onerror="this.onerror=null; this.src='assets/oxyfit-icon.png';" />
         </div>
-        <h1 id="login-title-wrap" class="font-extrabold text-2xl text-slate-900 tracking-tight flex items-center justify-center gap-2<?= $brand['loginShowTitle'] ? '' : ' hidden' ?>">
+        <h1 id="login-title-wrap" class="font-extrabold text-2xl text-slate-900 tracking-tight flex items-center justify-start gap-2 text-left<?= $brand['loginShowTitle'] ? '' : ' hidden' ?>">
           <span id="login-app-title"><?= $esc($brand['loginTitle']) ?></span>
         </h1>
-        <p id="login-subtitle" class="text-xs text-slate-500 font-medium<?= ($brand['loginSubtitle'] !== '' && $brand['loginShowSubtitle']) ? '' : ' hidden' ?>"><?= $esc($brand['loginSubtitle']) ?></p>
+        <p id="login-subtitle" class="text-xs text-slate-500 font-medium text-left<?= ($brand['loginSubtitle'] !== '' && $brand['loginShowSubtitle']) ? '' : ' hidden' ?>"><?= $esc($brand['loginSubtitle']) ?></p>
         <span class="px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 shadow-sm<?= $brand['loginShowVersion'] ? '' : ' hidden' ?>" id="login-app-version-line">v<?= htmlspecialchars(APP_VERSION) ?></span>
       </div>
+
+      <!-- PROFESSIONAL SYSTEM INFO (public IP only + authoritative server time; graceful failure, non-blocking) -->
+      <section id="login-system-info" aria-label="Connection and system information" class="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-left">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            <span class="material-symbols-outlined text-[14px] text-red-600" aria-hidden="true">public</span>
+            <span>Public IP</span>
+          </div>
+          <div id="login-public-ip" class="mt-0.5 text-[11px] font-mono font-semibold text-slate-800 truncate" aria-live="polite">Checking…</div>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            <span class="material-symbols-outlined text-[14px] text-red-600" aria-hidden="true">schedule</span>
+            <span>Server Time (UTC)</span>
+          </div>
+          <div id="login-server-time" class="mt-0.5 text-[11px] font-mono font-semibold text-slate-800 truncate" aria-live="polite">—</div>
+        </div>
+        <div class="col-span-2 flex items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[10px] text-slate-500">
+          <span class="inline-flex items-center gap-1 min-w-0 truncate"><span class="material-symbols-outlined text-[13px] text-emerald-600" aria-hidden="true">verified_user</span>Secure encrypted session</span>
+          <span id="login-system-status" class="inline-flex items-center gap-1 font-semibold text-emerald-700 shrink-0">
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
+            <span id="login-system-status-text">Online</span>
+          </span>
+        </div>
+      </section>
 
       <form id="login-form" class="space-y-4" onsubmit="return false;">
 <?php if ($isDemoHost): ?>
@@ -153,6 +179,21 @@ if ($isDemoHost) {
         </div>
 
         <div id="login-reset-success" class="hidden p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold text-center"></div>
+
+        <!-- Geolocation consent prompt for designated geofenced salespersons (shown only when required by server) -->
+        <div id="login-geo-notice" class="hidden p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs space-y-2 text-left" role="alert">
+          <div class="flex items-start gap-2">
+            <span class="material-symbols-outlined text-base text-sky-700 shrink-0" aria-hidden="true">location_on</span>
+            <div class="space-y-1">
+              <p class="font-bold">Location verification required</p>
+              <p id="login-geo-notice-text" class="text-[11px] leading-relaxed text-sky-800">Your account is designated for geofenced sales access. We only use your browser location at sign-in and for sensitive sales actions to confirm you are within your authorised location radius. Coordinates are validated server-side, not stored beyond the audit record, and you can withdraw consent via your administrator.</p>
+            </div>
+          </div>
+          <button type="button" id="btn-login-geo-consent" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] rounded-lg shadow transition flex items-center justify-center gap-1.5">
+            <span class="material-symbols-outlined text-sm" aria-hidden="true">my_location</span>
+            <span>Allow location &amp; continue sign in</span>
+          </button>
+        </div>
 
         <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1" for="login-username">Username or Email</label>
@@ -292,6 +333,13 @@ if ($isDemoHost) {
     </div>
 
     <p id="legal-copy" class="<?= $brand['legalContent'] !== '' ? '' : 'hidden' ?> mt-3 w-full max-w-md text-center text-[10px] leading-relaxed text-white/70 px-2"><?= $esc($brand['legalContent']) ?></p>
+
+    <!-- LIVE LOCAL CLOCK (bottom-right; browser timezone auto-detected, updates on timezone change) -->
+    <div id="login-live-clock" class="oxy-login-clock" role="timer" aria-live="off" aria-label="Current local time">
+      <span class="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
+      <span id="login-live-clock-time" class="font-mono font-semibold">--:--:--</span>
+      <span id="login-live-clock-zone" class="text-white/80">—</span>
+    </div>
   </div>
 
   <?php if ($serverAuthUser): ?>
@@ -6049,5 +6097,6 @@ if ($isDemoHost) {
     window.OXYFIT_SERVER_USER_ID = <?= $serverAuthUser ? json_encode((string)($serverAuthUser['id'] ?? ''), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) : 'null' ?>;
   </script>
   <script src="app.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
+  <script src="assets/enterprise.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
 </body>
 </html>

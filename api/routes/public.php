@@ -98,6 +98,44 @@ function handlePublicRoutes($path, $method) {
         ]);
     }
 
+    // 1b. Public System Info for the login page (client public IP + authoritative server time).
+    // Only public, non-sensitive values are returned. Never exposes server internals, hostnames,
+    // private network addresses or environment details. Failures degrade gracefully.
+    if ($path === '/public/system-info' && $method === 'GET') {
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('Pragma: no-cache');
+        $publicIp = null;
+        try {
+            $candidate = trim((string)getClientIp());
+            if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                $publicIp = $candidate;
+            }
+        } catch (Throwable $e) {
+            $publicIp = null;
+        }
+        $now = time();
+        $utc = gmdate('Y-m-d\TH:i:s\Z', $now);
+        $tzName = date_default_timezone_get() ?: 'UTC';
+        try {
+            $dt = new DateTime('@' . $now);
+            $dt->setTimezone(new DateTimeZone($tzName));
+            $offset = $dt->format('P');
+        } catch (Throwable $e) {
+            $offset = '+00:00';
+            $tzName = 'UTC';
+        }
+        jsonResponse([
+            'success' => true,
+            'publicIp' => $publicIp,
+            'ipAvailable' => $publicIp !== null,
+            'serverTimestampUtc' => $utc,
+            'serverTimestampUnix' => $now,
+            'serverTimezone' => $tzName,
+            'serverUtcOffset' => $offset,
+            'version' => defined('APP_VERSION') ? APP_VERSION : null,
+        ]);
+    }
+
     // 2. Invisible Form Protection Token (signed, expiring; no visible puzzle)
     if ($path === '/public/form-token' && $method === 'GET') {
         if (!checkRateLimit('public_form_token:' . getClientIp(), 120, 300)) {

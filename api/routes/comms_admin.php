@@ -8,6 +8,61 @@ require_once __DIR__ . '/../../includes/services/notifications.php';
 require_once __DIR__ . '/../../includes/services/workflows.php';
 
 /**
+ * Enterprise audit access check: supports the legacy audit_logs module and the
+ * extended enterprise_audit module. Platform operators and tenant administrators
+ * always have full audit access.
+ */
+function oxyfitAuditCanAccess(array $user, string $action = 'view'): bool {
+    if (isRootUser($user) || isTenantAdmin($user)) return true;
+    if (function_exists('hasPermission')) {
+        if (hasPermission($user, 'audit_logs', $action)) return true;
+        if (hasPermission($user, 'enterprise_audit', $action)) return true;
+    }
+    return false;
+}
+
+function oxyfitAuditQueryFilter(PDO $db, array $user, array $src, array &$params): string {
+    $where = buildScopeWhere($user, '', $params, (string)($src['branch'] ?? 'all')) . visibleLogsWhere($user);
+    $module = trim((string)($src['module'] ?? ''));
+    if ($module !== '' && $module !== 'all') { $where .= ' AND module = ?'; $params[] = $module; }
+    $action = trim((string)($src['action'] ?? ($src['event'] ?? '')));
+    if ($action !== '' && $action !== 'all')  { $where .= ' AND action = ?'; $params[] = $action; }
+    $status = trim((string)($src['status'] ?? ''));
+    if ($status !== '' && $status !== 'all') { $where .= ' AND COALESCE(status, ?) = ?'; $params[] = 'success'; $params[] = $status; }
+    $userId = trim((string)($src['userId'] ?? ($src['actorId'] ?? '')));
+    if ($userId !== '') { $where .= ' AND actorUserId = ?'; $params[] = $userId; }
+    $userFilter = trim((string)($src['user'] ?? ''));
+    if ($userFilter !== '' && $userFilter !== 'all') {
+        $where .= ' AND (actorUsername LIKE ? OR actorName LIKE ? OR actorUserId = ?)';
+        $like = '%' . $userFilter . '%';
+        array_push($params, $like, $like, $userFilter);
+    }
+    $role = trim((string)($src['role'] ?? ''));
+    if ($role !== '' && $role !== 'all') { $where .= ' AND actorRole = ?'; $params[] = $role; }
+    if (isRootUser($user)) {
+        $tenant = trim((string)($src['tenant'] ?? ($src['institutionId'] ?? '')));
+        if ($tenant !== '' && $tenant !== 'all') { $where .= ' AND institutionId = ?'; $params[] = $tenant; }
+    }
+    $ip = trim((string)($src['ip'] ?? ($src['ipAddress'] ?? '')));
+    if ($ip !== '') { $where .= ' AND ipAddress LIKE ?'; $params[] = '%' . $ip . '%'; }
+    $entityType = trim((string)($src['entityType'] ?? ''));
+    if ($entityType !== '') { $where .= ' AND entityType = ?'; $params[] = $entityType; }
+    $entity = trim((string)($src['entity'] ?? ($src['entityId'] ?? '')));
+    if ($entity !== '') { $where .= ' AND (entityId = ? OR entityRef = ?)'; $params[] = $entity; $params[] = $entity; }
+    $dateFrom = trim((string)($src['dateFrom'] ?? ($src['from'] ?? '')));
+    if ($dateFrom !== '') { $where .= ' AND createdAt >= ?'; $params[] = strlen($dateFrom) === 10 ? $dateFrom . 'T00:00:00' : $dateFrom; }
+    $dateTo = trim((string)($src['dateTo'] ?? ($src['to'] ?? '')));
+    if ($dateTo !== '') { $where .= ' AND createdAt <= ?'; $params[] = strlen($dateTo) === 10 ? $dateTo . 'T23:59:59Z' : $dateTo; }
+    $q = trim((string)($src['q'] ?? ($src['search'] ?? '')));
+    if ($q !== '') {
+        $like = '%' . $q . '%';
+        $where .= ' AND (summary LIKE ? OR action LIKE ? OR module LIKE ? OR entityId LIKE ? OR actorUsername LIKE ? OR actorName LIKE ? OR ipAddress LIKE ? OR requestId LIKE ?)';
+        array_push($params, $like, $like, $like, $like, $like, $like, $like, $like);
+    }
+    return $where;
+}
+
+/**
  * Redact secret-like values in a backup export row. Handles both column names
  * (users.password, smtp_profiles.passwordEnc, whatsapp_configs.apiToken, ...)
  * and key/value config rows (config.key identifies the secret).
@@ -913,16 +968,121 @@ function handleCommsAdminRoutes($path, $method) {
     }
 
     if ($path === '/audit-logs' && $method === 'GET') {
-        $user = requirePermission('audit_logs', 'view');
-        $params = [];
-        $where = buildScopeWhere($user, '', $params, $_GET['branch'] ?? 'all') . visibleLogsWhere($user);
-        if (!empty($_GET['module']) && $_GET['module'] !== 'all') {
-            $where .= " AND module = ?";
-            $params[] = $_GET['module'];
+        $user = requireAuth();
+        if (!oxyfitAuditCanAccess($user, 'view')) {
+            logAudit('rbac', 'permission_denied', 'enterprise_audit', '', "Denied audit view for {$user['username']} ({$user['role']}).", [], $user);
+            jsonError("403 Forbidden. Missing permission 'audit_logs:view'.", 403);
         }
-        $stmt = $db->prepare("SELECT * FROM audit_logs WHERE {$where} ORDER BY createdAt DESC LIMIT 300");
+        $params = [];
+        $where = oxyfitAuditQueryFilter($db, $user, $_GET, $params);
+        $page = max(1, (int)($_GET['page'] ?? 1));
+        $limit = max(1, min(500, (int)($_GET['limit'] ?? 300)));
+        $offset = ($page - 1) * $limit;
+        $countStmt = $db->prepare("SELECT COUNT(*) FROM audit_logs WHERE {$where}");
+        $countStmt->execute($params);
+        $total = (int)$countStmt->fetchColumn();
+        $stmt = $db->prepare("SELECT * FROM audit_logs WHERE {$where} ORDER BY createdAt DESC LIMIT {$limit} OFFSET {$offset}");
         $stmt->execute($params);
-        jsonResponse(['success' => true, 'auditLogs' => $stmt->fetchAll()]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $modulesStmt = null;
+        try {
+            $mp = [];
+            $mw = buildScopeWhere($user, '', $mp, 'all') . visibleLogsWhere($user);
+            $md = $db->prepare("SELECT DISTINCT module FROM audit_logs WHERE {$mw} ORDER BY module ASC LIMIT 200");
+            $md->execute($mp);
+            $modules = array_values(array_filter(array_map('strval', $md->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+        } catch (Throwable $e) { $modules = []; }
+        // Reading audit logs is itself an auditable sensitive event only when filtered against a specific person/entity.
+        if (!empty($_GET['userId']) || !empty($_GET['entity']) || !empty($_GET['ip'])) {
+            logAudit('enterprise_audit', 'audit_logs_queried', 'audit_logs', (string)($_GET['userId'] ?? ($_GET['entity'] ?? '')), 'Audit log explorer filtered query executed.', ['filters' => array_intersect_key($_GET, array_flip(['userId', 'user', 'role', 'module', 'action', 'status', 'ip', 'dateFrom', 'dateTo']))], $user);
+        }
+        jsonResponse(['success' => true, 'auditLogs' => $rows, 'total' => $total, 'page' => $page, 'limit' => $limit, 'modules' => $modules]);
+    }
+
+    if (($path === '/audit-logs/export' || $path === '/enterprise/audit/export') && $method === 'GET') {
+        $user = requireAuth();
+        if (!oxyfitAuditCanAccess($user, 'export')) {
+            logAudit('rbac', 'permission_denied', 'enterprise_audit', '', "Denied audit export for {$user['username']} ({$user['role']}).", [], $user);
+            jsonError("403 Forbidden. Missing permission 'enterprise_audit:export'.", 403);
+        }
+        $params = [];
+        $where = oxyfitAuditQueryFilter($db, $user, $_GET, $params);
+        $format = strtolower(trim((string)($_GET['format'] ?? 'csv')));
+        if (!in_array($format, ['csv', 'json', 'xlsx'], true)) $format = 'csv';
+        $limit = max(1, min(10000, (int)($_GET['limit'] ?? 5000)));
+        $stmt = $db->prepare("SELECT createdAt, module, action, status, actorUserId, actorUsername, actorName, actorRole, institutionId, branchId, entityType, entityId, summary, ipAddress, authMethod, gpsVerified, requestId FROM audit_logs WHERE {$where} ORDER BY createdAt DESC LIMIT {$limit}");
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        try {
+            $db->prepare("INSERT INTO audit_exports (id, institutionId, userId, format, filtersJson, rowCount, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                ->execute([generateUuid('audx'), (string)($user['institutionId'] ?? 'inst_default'), (string)($user['id'] ?? ''), $format, json_encode(array_intersect_key($_GET, array_flip(['module', 'action', 'status', 'user', 'userId', 'role', 'tenant', 'branch', 'ip', 'dateFrom', 'dateTo', 'q']))), count($rows), date('c')]);
+        } catch (Throwable $e) {}
+        logAudit('enterprise_audit', 'audit_logs_exported', 'audit_logs', '', "Audit logs exported as {$format} (" . count($rows) . ' rows).', ['format' => $format, 'rows' => count($rows)], $user);
+        $headers = ['Timestamp (UTC)', 'Module', 'Action', 'Status', 'Actor User ID', 'Username', 'Actor Name', 'Role', 'Tenant', 'Branch', 'Entity Type', 'Entity ID', 'Summary', 'IP Address', 'Auth Method', 'GPS Verified', 'Request ID'];
+        if ($format === 'json') {
+            header('Content-Type: application/json; charset=utf-8');
+            header('Content-Disposition: attachment; filename="oxyfit_audit_logs_' . date('Ymd_His') . '.json"');
+            header('X-Content-Type-Options: nosniff');
+            echo json_encode(['exportedAt' => date('c'), 'count' => count($rows), 'rows' => $rows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+        $csvRows = [];
+        foreach ($rows as $r) {
+            $csvRows[] = [$r['createdAt'], $r['module'], $r['action'], $r['status'], $r['actorUserId'] ?? ($r['actorUsername'] ?? ''), $r['actorUsername'], $r['actorName'], $r['actorRole'], $r['institutionId'], $r['branchId'], $r['entityType'], $r['entityId'], $r['summary'], $r['ipAddress'], $r['authMethod'] ?? '', !empty($r['gpsVerified']) ? 'yes' : 'no', $r['requestId'] ?? ''];
+        }
+        if ($format === 'xlsx') {
+            outputExcelDownload('oxyfit_audit_logs_' . date('Ymd_His') . '.xls', 'Audit Logs', $headers, $csvRows);
+        }
+        outputCsvDownload('oxyfit_audit_logs_' . date('Ymd_His') . '.csv', $headers, $csvRows);
+    }
+
+    if ($path === '/audit-logs/retention' || $path === '/enterprise/audit/retention') {
+        $user = requireAuth();
+        if (!oxyfitAuditCanAccess($user, 'configure') && !oxyfitAuditCanAccess($user, 'view')) {
+            jsonError('403 Forbidden. Missing audit retention permission.', 403);
+        }
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        if (isRootUser($user) && !empty($_GET['institutionId']) && $method === 'GET') $instId = trim((string)$_GET['institutionId']);
+        if ($method === 'GET') {
+            $policy = ['institutionId' => $instId, 'retentionDays' => 365, 'immutable' => 1];
+            try {
+                $st = $db->prepare("SELECT * FROM audit_retention_policy WHERE institutionId = ? LIMIT 1");
+                $st->execute([$instId]);
+                if ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+                    $policy['retentionDays'] = (int)$row['retentionDays'];
+                    $policy['immutable'] = (int)$row['immutable'];
+                    $policy['updatedBy'] = $row['updatedBy'];
+                    $policy['updatedAt'] = $row['updatedAt'];
+                }
+            } catch (Throwable $e) {}
+            jsonResponse(['success' => true, 'policy' => $policy]);
+        }
+        if (!in_array($method, ['PUT', 'PATCH', 'POST'], true)) return;
+        if (!oxyfitAuditCanAccess($user, 'configure')) jsonError("403 Forbidden. Missing permission 'enterprise_audit:configure'.", 403);
+        $body = getJsonBody();
+        $days = max(30, min(3650, (int)($body['retentionDays'] ?? 365)));
+        $immutable = array_key_exists('immutable', $body) ? (!empty($body['immutable']) ? 1 : 0) : 1;
+        $now = date('c');
+        $exists = $db->prepare("SELECT id FROM audit_retention_policy WHERE institutionId = ? LIMIT 1");
+        $exists->execute([$instId]);
+        if ($exists->fetchColumn()) {
+            $db->prepare("UPDATE audit_retention_policy SET retentionDays = ?, immutable = ?, updatedBy = ?, updatedAt = ? WHERE institutionId = ?")
+                ->execute([$days, $immutable, (string)($user['id'] ?? ''), $now, $instId]);
+        } else {
+            $db->prepare("INSERT INTO audit_retention_policy (id, institutionId, retentionDays, immutable, updatedBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?)")
+                ->execute([generateUuid('audpol'), $instId, $days, $immutable, (string)($user['id'] ?? ''), $now]);
+        }
+        $pruned = 0;
+        // Audit rows are immutable by default. Pruning older entries requires explicitly disabling
+        // immutability and requesting pruneNow; performed only by tenant admins/platform root.
+        if (!empty($body['pruneNow']) && $immutable === 0 && (isRootUser($user) || isTenantAdmin($user))) {
+            $cutoff = date('c', time() - ($days * 86400));
+            $del = $db->prepare("DELETE FROM audit_logs WHERE institutionId = ? AND createdAt < ?");
+            $del->execute([$instId, $cutoff]);
+            $pruned = $del->rowCount();
+        }
+        logAudit('enterprise_audit', 'retention_policy_updated', 'audit_retention_policy', $instId, "Audit retention policy set to {$days} days (immutable={$immutable}, pruned={$pruned}).", ['retentionDays' => $days, 'immutable' => $immutable, 'pruned' => $pruned], $user, $instId);
+        jsonResponse(['success' => true, 'policy' => ['retentionDays' => $days, 'immutable' => $immutable], 'pruned' => $pruned]);
     }
 
     if (($path === '/system-logs' || $path === '/system-logs/export') && $method === 'GET') {

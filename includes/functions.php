@@ -669,6 +669,33 @@ function resolveAuditActorSnapshot(?array $actor, ?PDO $db = null): array {
     return $snapshot;
 }
 
+/**
+ * Recursively redact credentials/secrets and neutralise log-injection characters before
+ * persisting audit detail payloads.
+ */
+function oxyfitRedactAuditValue($value, int $depth = 0) {
+    if ($depth > 6) return '[truncated]';
+    if (is_array($value)) {
+        $out = [];
+        foreach ($value as $k => $v) {
+            $key = strtolower((string)$k);
+            if (preg_match('/(password|passwd|secret|token|authorization|cookie|api[_-]?key|card|cvv|otp|mfa|refresh|private[_-]?key|credential)/', $key)) {
+                $out[$k] = '[REDACTED]';
+                continue;
+            }
+            $out[$k] = oxyfitRedactAuditValue($v, $depth + 1);
+        }
+        return $out;
+    }
+    if (is_string($value)) {
+        $clean = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', ' ', $value);
+        $clean = str_replace(["\r", "\n"], ' ', (string)$clean);
+        if (strlen($clean) > 4000) $clean = substr($clean, 0, 4000) . '…';
+        return $clean;
+    }
+    return $value;
+}
+
 // Comprehensive Audit Trail Logging
 function logAudit($module, $action, $entityType, $entityId, $summary, $details = [], $actor = null, $institutionId = null, $branchId = null) {
     $db = getDB();
@@ -684,7 +711,12 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
     $isPrivateRoot = (strtolower((string)$actorUsername) === 'root' || in_array(strtolower((string)$actorRole), ['root', 'super_admin'], true)) ? 1 : 0;
 
     $detailsArr = is_array($details) ? $details : ['note' => (string)$details];
-    $status = strtolower(trim((string)($detailsArr['status'] ?? ($detailsArr['result'] ?? 'success'))));
+    $rawStatus = $detailsArr['status'] ?? ($detailsArr['result'] ?? ($detailsArr['outcome'] ?? null));
+    if ($rawStatus === null) {
+        // Infer failure outcome from the action when caller omitted an explicit status.
+        $rawStatus = preg_match('/fail|denied|reject|error|lock(?:ed|out)?|unauthor|forbidden|invalid/i', (string)$action) ? 'failure' : 'success';
+    }
+    $status = is_scalar($rawStatus) ? strtolower(trim((string)$rawStatus)) : 'success';
     if (!in_array($status, ['success', 'failure', 'failed', 'denied', 'pending', 'error'], true)) {
         $status = 'success';
     }
@@ -692,6 +724,7 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
         $status = 'failure';
     }
     $tz = date_default_timezone_get() ?: 'UTC';
+    $detailsArr = oxyfitRedactAuditValue($detailsArr);
     $detailsArr['actorSnapshot'] = [
         'userId' => $actorId,
         'username' => $actorUsername,
@@ -702,26 +735,49 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
     ];
     $detailsArr['timezone'] = $detailsArr['timezone'] ?? $tz;
     $detailsArr['status'] = $status;
-    if (!isset($detailsArr['sessionId']) && !empty($_SESSION['token'])) {
-        $detailsArr['sessionId'] = substr(hash('sha256', (string)$_SESSION['token']), 0, 16);
+    $sessionHash = '';
+    if (!empty($_SESSION['token'])) {
+        $sessionHash = hash('sha256', (string)$_SESSION['token']);
     }
+    if ($sessionHash !== '' && !isset($detailsArr['sessionId'])) {
+        $detailsArr['sessionId'] = substr($sessionHash, 0, 16);
+    }
+
+    $meta = function_exists('oxyfitGeoClientMetadata') ? oxyfitGeoClientMetadata() : [
+        'ip' => getClientIp(), 'userAgent' => getClientUserAgent(), 'browser' => null, 'os' => null, 'deviceClass' => null,
+    ];
+    $cleanSummary = str_replace(["\r", "\n"], ' ', preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', ' ', (string)$summary));
+    if (strlen($cleanSummary) > 1000) $cleanSummary = substr($cleanSummary, 0, 1000) . '…';
+    $requestId = (string)($GLOBALS['OXYFIT_REQUEST_ID'] ?? ($_SERVER['HTTP_X_REQUEST_ID'] ?? ''));
+    if ($requestId === '' || !preg_match('/^[A-Za-z0-9_\-]{4,64}$/', $requestId)) {
+        $requestId = bin2hex(random_bytes(8));
+    }
+    $authMethod = strtolower(trim((string)($detailsArr['authMethod'] ?? '')));
+    if ($authMethod === '' && $module === 'auth') {
+        $authMethod = str_contains(strtolower((string)$action), 'mfa') ? 'mfa' : ($module === 'auth' && str_contains(strtolower((string)$action), 'login') ? 'password' : '');
+    }
+    $gpsVerified = !empty($detailsArr['gpsVerified']) || !empty($GLOBALS['OXYFIT_LOGIN_GEO_RESULT']['restricted']) ? 1 : 0;
 
     try {
         $cols = 'id, institutionId, branchId, actorUserId, actorUsername, actorRole, module, action, entityType, entityId, summary, detailsJson, ipAddress, userAgent, isPrivateRoot, createdAt';
         $vals = [
             $id, $instId, $brId, $actorId, $actorUsername, $actorRole,
-            $module, $action, $entityType, (string)$entityId, $summary,
+            $module, $action, $entityType, (string)$entityId, $cleanSummary,
             json_encode($detailsArr, JSON_UNESCAPED_UNICODE),
-            getClientIp(), getClientUserAgent(), $isPrivateRoot, date('c')
+            $meta['ip'], $meta['userAgent'], $isPrivateRoot, date('c')
         ];
         // Prefer enriched columns when migration has added them.
         try {
-            $db->prepare("INSERT INTO audit_logs (id, institutionId, branchId, actorUserId, actorUsername, actorName, actorRole, module, action, entityType, entityId, summary, detailsJson, status, timezone, ipAddress, userAgent, isPrivateRoot, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            $db->prepare("INSERT INTO audit_logs (id, institutionId, branchId, actorUserId, actorUsername, actorName, actorRole, module, action, entityType, entityId, summary, detailsJson, status, timezone, sessionHash, browser, os, deviceClass, authMethod, ipLocation, gpsVerified, geoValidationId, requestId, entityRef, ipAddress, userAgent, isPrivateRoot, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 ->execute([
                     $id, $instId, $brId, $actorId, $actorUsername, $actorName, $actorRole,
-                    $module, $action, $entityType, (string)$entityId, $summary,
+                    $module, $action, $entityType, (string)$entityId, $cleanSummary,
                     json_encode($detailsArr, JSON_UNESCAPED_UNICODE),
-                    $status, $tz, getClientIp(), getClientUserAgent(), $isPrivateRoot, date('c')
+                    $status, $tz, $sessionHash ?: null, $meta['browser'] ?? null, $meta['os'] ?? null, $meta['deviceClass'] ?? null,
+                    $authMethod ?: null, $detailsArr['ipLocation'] ?? null, $gpsVerified,
+                    $detailsArr['geoValidationId'] ?? ($GLOBALS['OXYFIT_LOGIN_GEO_RESULT']['validationId'] ?? null),
+                    $requestId, $detailsArr['entityRef'] ?? null,
+                    $meta['ip'], $meta['userAgent'], $isPrivateRoot, date('c')
                 ]);
             return;
         } catch (Throwable $colErr) {

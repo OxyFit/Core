@@ -1,0 +1,332 @@
+<?php
+/**
+ * OxyFit Enterprise schema migrations (additive, idempotent, SQLite + MySQL/MariaDB).
+ *
+ * Every table/column introduced here is additive: existing accounts, sessions,
+ * invoices, payroll records and audit rows are never deleted or rewritten.
+ * Called from runDatabaseMigrations() (which is also invoked by the safe deployment
+ * engine baseline migration), so fresh installs and upgrades converge on the same schema.
+ */
+
+function oxyfitEnterpriseTableDdl(string $driver): array {
+    $mysql = $driver === 'mysql';
+    $pk = $mysql ? 'VARCHAR(80) NOT NULL PRIMARY KEY' : 'TEXT PRIMARY KEY';
+    $v = static function (int $len = 80) use ($mysql): string {
+        return $mysql ? "VARCHAR({$len})" : 'TEXT';
+    };
+    $txt = $mysql ? 'LONGTEXT' : 'TEXT';
+    $int = $mysql ? 'INT' : 'INTEGER';
+    $dec = $mysql ? 'DECIMAL(14,2)' : 'REAL';
+    $suffix = $mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' : '';
+
+    $tables = [];
+
+    // ---- CRM ownership, teams, follow-ups, automation, saved views ----
+    $tables['crm_teams'] = "CREATE TABLE IF NOT EXISTS crm_teams (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(160)} NOT NULL, code {$v(60)} NULL, managerUserId {$v()} NULL, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_team_members'] = "CREATE TABLE IF NOT EXISTS crm_team_members (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', teamId {$v()} NOT NULL, userId {$v()} NOT NULL, roleInTeam {$v(40)} DEFAULT 'member', status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL){$suffix}";
+    $tables['crm_lead_ownership'] = "CREATE TABLE IF NOT EXISTS crm_lead_ownership (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', enquiryId {$v()} NOT NULL, originalOwnerId {$v()} NULL, originalOwnerName {$v(160)} NULL, originalOwnerAt {$v(40)} NULL, currentOwnerId {$v()} NULL, currentOwnerName {$v(160)} NULL, currentResponsibleId {$v()} NULL, temporaryAssigneeId {$v()} NULL, actualFollowerId {$v()} NULL, actualCloserId {$v()} NULL, teamId {$v()} NULL, handoverType {$v(40)} DEFAULT 'permanent', startDate {$v(40)} NULL, endDate {$v(40)} NULL, returnToOwnerId {$v()} NULL, autoReturnAt {$v(40)} NULL, reason TEXT NULL, approvalStatus {$v(30)} DEFAULT 'approved', approvedBy {$v()} NULL, approvedAt {$v(40)} NULL, isActive {$int} DEFAULT 1, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_handovers'] = "CREATE TABLE IF NOT EXISTS crm_handovers (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', enquiryId {$v()} NOT NULL, fromOwnerId {$v()} NULL, fromOwnerName {$v(160)} NULL, toOwnerId {$v()} NULL, toOwnerName {$v(160)} NULL, temporaryAssigneeId {$v()} NULL, handoverType {$v(40)} NOT NULL DEFAULT 'permanent', startDate {$v(40)} NULL, endDate {$v(40)} NULL, autoReturnAt {$v(40)} NULL, returnToOwnerId {$v()} NULL, reason TEXT NULL, approvalStatus {$v(30)} DEFAULT 'approved', approvedBy {$v()} NULL, approvedAt {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdAt {$v(40)} NULL, endedAt {$v(40)} NULL, endedReason TEXT NULL){$suffix}";
+    $tables['crm_followups'] = "CREATE TABLE IF NOT EXISTS crm_followups (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', enquiryId {$v()} NOT NULL, ownerUserId {$v()} NULL, ownerName {$v(160)} NULL, assignedTo {$v()} NULL, assignedName {$v(160)} NULL, dueAt {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'pending', priority {$v(30)} DEFAULT 'normal', channel {$v(30)} DEFAULT 'call', notes TEXT NULL, completedAt {$v(40)} NULL, completedBy {$v()} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_attachments'] = "CREATE TABLE IF NOT EXISTS crm_attachments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', entityType {$v(40)} DEFAULT 'enquiry', entityId {$v()} NOT NULL, fileName {$v(200)} NOT NULL, mimeType {$v(120)} NULL, sizeBytes {$int} DEFAULT 0, contentData {$txt} NULL, storageRef {$v(200)} NULL, uploadedBy {$v()} NULL, uploadedByName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['crm_automation_rules'] = "CREATE TABLE IF NOT EXISTS crm_automation_rules (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'all', name {$v(180)} NOT NULL, description TEXT NULL, triggerEvent {$v(60)} NOT NULL, conditionsJson {$txt} NULL, actionsJson {$txt} NULL, isActive {$int} NOT NULL DEFAULT 1, executionCount {$int} DEFAULT 0, lastRunAt {$v(40)} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_automation_runs'] = "CREATE TABLE IF NOT EXISTS crm_automation_runs (id {$pk}, ruleId {$v()} NOT NULL, institutionId {$v()} NOT NULL DEFAULT 'inst_default', entityType {$v(40)} NULL, entityId {$v()} NULL, actionKey {$v(160)} NOT NULL, status {$v(30)} NOT NULL DEFAULT 'executed', detailsJson {$txt} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['crm_saved_views'] = "CREATE TABLE IF NOT EXISTS crm_saved_views (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, name {$v(160)} NOT NULL, filtersJson {$txt} NULL, isShared {$int} DEFAULT 0, createdAt {$v(40)} NULL){$suffix}";
+    $tables['crm_custom_fields'] = "CREATE TABLE IF NOT EXISTS crm_custom_fields (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', entityType {$v(40)} DEFAULT 'enquiry', fieldKey {$v(80)} NOT NULL, label {$v(160)} NOT NULL, fieldType {$v(30)} DEFAULT 'text', optionsJson {$txt} NULL, isRequired {$int} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_campaigns'] = "CREATE TABLE IF NOT EXISTS crm_campaigns (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(160)} NOT NULL, source {$v(80)} NULL, channel {$v(40)} NULL, budget {$dec} DEFAULT 0, startDate {$v(40)} NULL, endDate {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+
+    // ---- PT confirmation workflow ----
+    $tables['pt_session_events'] = "CREATE TABLE IF NOT EXISTS pt_session_events (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', sessionId {$v()} NOT NULL, action {$v(60)} NOT NULL, fromStatus {$v(50)} NULL, toStatus {$v(50)} NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, actorRole {$v(40)} NULL, note TEXT NULL, metaJson {$txt} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['pt_session_disputes'] = "CREATE TABLE IF NOT EXISTS pt_session_disputes (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', sessionId {$v()} NOT NULL, raisedBy {$v()} NULL, raisedByName {$v(160)} NULL, reason TEXT NOT NULL, status {$v(30)} NOT NULL DEFAULT 'open', resolution TEXT NULL, resolvedBy {$v()} NULL, resolvedAt {$v(40)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['pt_workflow_settings'] = "CREATE TABLE IF NOT EXISTS pt_workflow_settings (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', confirmationDeadlineHours {$int} DEFAULT 24, reminderIntervalHours {$int} DEFAULT 6, maxReminders {$int} DEFAULT 2, autoEscalateAfterHours {$int} DEFAULT 48, trainerReleaseMode {$v(40)} DEFAULT 'terminal_or_manager', updatedBy {$v()} NULL, updatedAt {$v(40)} NULL){$suffix}";
+
+    // ---- PT finance module ----
+    $tables['pt_packages'] = "CREATE TABLE IF NOT EXISTS pt_packages (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(160)} NOT NULL, sessionCount {$int} DEFAULT 0, price {$dec} DEFAULT 0, validityDays {$int} DEFAULT 90, trainerId {$v()} NULL, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['pt_client_invoices'] = "CREATE TABLE IF NOT EXISTS pt_client_invoices (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', invoiceNo {$v(80)} NOT NULL, memberId {$v()} NULL, clientName {$v(180)} NOT NULL, clientEmail {$v(180)} NULL, clientPhone {$v(60)} NULL, trainerId {$v()} NULL, packageId {$v()} NULL, invoiceType {$v(40)} NOT NULL DEFAULT 'package', issueDate {$v(40)} NULL, dueDate {$v(40)} NULL, subtotal {$dec} DEFAULT 0, discount {$dec} DEFAULT 0, taxRate {$dec} DEFAULT 0, taxAmount {$dec} DEFAULT 0, total {$dec} DEFAULT 0, paidAmount {$dec} DEFAULT 0, balance {$dec} DEFAULT 0, currency {$v(10)} DEFAULT 'INR', status {$v(30)} NOT NULL DEFAULT 'issued', notes TEXT NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['pt_invoice_items'] = "CREATE TABLE IF NOT EXISTS pt_invoice_items (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', invoiceId {$v()} NOT NULL, description {$v(240)} NOT NULL, quantity {$dec} DEFAULT 1, unitRate {$dec} DEFAULT 0, discount {$dec} DEFAULT 0, taxRate {$dec} DEFAULT 0, lineTotal {$dec} DEFAULT 0, sessionCount {$int} DEFAULT 0, packageId {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['pt_payments'] = "CREATE TABLE IF NOT EXISTS pt_payments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', invoiceId {$v()} NOT NULL, amount {$dec} NOT NULL DEFAULT 0, method {$v(40)} DEFAULT 'cash', reference {$v(120)} NULL, paidAt {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'recorded', notes TEXT NULL, recordedBy {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['pt_trainer_rates'] = "CREATE TABLE IF NOT EXISTS pt_trainer_rates (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', trainerId {$v()} NOT NULL, sessionRate {$dec} DEFAULT 0, commissionPct {$dec} DEFAULT 0, monthlyRetainer {$dec} DEFAULT 0, effectiveFrom {$v(40)} NULL, effectiveTo {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['pt_trainer_settlements'] = "CREATE TABLE IF NOT EXISTS pt_trainer_settlements (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', settlementNo {$v(80)} NOT NULL, trainerId {$v()} NOT NULL, trainerName {$v(160)} NULL, periodStart {$v(40)} NULL, periodEnd {$v(40)} NULL, grossCompensation {$dec} DEFAULT 0, commissionAmount {$dec} DEFAULT 0, adjustments {$dec} DEFAULT 0, deductions {$dec} DEFAULT 0, netPayable {$dec} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'draft', approvedBy {$v()} NULL, approvedAt {$v(40)} NULL, paidAt {$v(40)} NULL, paymentRef {$v(120)} NULL, documentLabel {$v(80)} DEFAULT 'Trainer Settlement Statement', notes TEXT NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['pt_settlement_items'] = "CREATE TABLE IF NOT EXISTS pt_settlement_items (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', settlementId {$v()} NOT NULL, sessionId {$v()} NULL, serviceDate {$v(40)} NULL, clientId {$v()} NULL, serviceType {$v(60)} DEFAULT 'PT Session', quantity {$dec} DEFAULT 1, rate {$dec} DEFAULT 0, amount {$dec} DEFAULT 0, notes TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
+
+    // ---- Payroll ----
+    $tables['payroll_profiles'] = "CREATE TABLE IF NOT EXISTS payroll_profiles (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', userId {$v()} NOT NULL, employeeCode {$v(60)} NULL, designation {$v(120)} NULL, department {$v(120)} NULL, employmentType {$v(40)} DEFAULT 'full_time', payType {$v(30)} DEFAULT 'monthly', baseSalary {$dec} DEFAULT 0, currency {$v(10)} DEFAULT 'INR', bankName {$v(120)} NULL, bankAccountLast4 {$v(10)} NULL, pan {$v(20)} NULL, uan {$v(30)} NULL, pfEnabled {$int} DEFAULT 0, professionalTaxEnabled {$int} DEFAULT 0, attendanceLinked {$int} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'active', effectiveFrom {$v(40)} NULL, notes TEXT NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['payroll_structures'] = "CREATE TABLE IF NOT EXISTS payroll_structures (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', payrollProfileId {$v()} NOT NULL, componentName {$v(120)} NOT NULL, componentType {$v(30)} NOT NULL DEFAULT 'earning', calcType {$v(30)} NOT NULL DEFAULT 'fixed', amount {$dec} DEFAULT 0, taxable {$int} DEFAULT 1, sortOrder {$int} DEFAULT 1, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL){$suffix}";
+    $tables['payroll_periods'] = "CREATE TABLE IF NOT EXISTS payroll_periods (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'all', month {$v(10)} NOT NULL, startDate {$v(40)} NULL, endDate {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'open', notes TEXT NULL, approvedBy {$v()} NULL, approvedAt {$v(40)} NULL, lockedAt {$v(40)} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['payroll_items'] = "CREATE TABLE IF NOT EXISTS payroll_items (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', periodId {$v()} NOT NULL, userId {$v()} NOT NULL, profileId {$v()} NULL, employeeName {$v(160)} NULL, employeeCode {$v(60)} NULL, baseSalary {$dec} DEFAULT 0, allowances {$dec} DEFAULT 0, incentives {$dec} DEFAULT 0, bonuses {$dec} DEFAULT 0, overtimeAmount {$dec} DEFAULT 0, otherEarnings {$dec} DEFAULT 0, leaveDeduction {$dec} DEFAULT 0, otherDeductions {$dec} DEFAULT 0, grossEarnings {$dec} DEFAULT 0, totalDeductions {$dec} DEFAULT 0, netPay {$dec} DEFAULT 0, attendanceDays {$dec} DEFAULT 0, lopDays {$dec} DEFAULT 0, earningsJson {$txt} NULL, deductionsJson {$txt} NULL, validationErrorsJson {$txt} NULL, status {$v(30)} NOT NULL DEFAULT 'draft', calculatedAt {$v(40)} NULL, approvedBy {$v()} NULL, approvedAt {$v(40)} NULL, paidAt {$v(40)} NULL, paidAmount {$dec} DEFAULT 0, paymentMethod {$v(40)} NULL, paymentRef {$v(120)} NULL, payslipNo {$v(80)} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['payroll_adjustments'] = "CREATE TABLE IF NOT EXISTS payroll_adjustments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', periodId {$v()} NOT NULL, userId {$v()} NOT NULL, adjustmentType {$v(40)} NOT NULL DEFAULT 'bonus', amount {$dec} DEFAULT 0, reason TEXT NULL, status {$v(30)} NOT NULL DEFAULT 'pending', createdBy {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['payroll_payslips'] = "CREATE TABLE IF NOT EXISTS payroll_payslips (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', periodId {$v()} NOT NULL, payrollItemId {$v()} NOT NULL, userId {$v()} NOT NULL, payslipNo {$v(80)} NOT NULL, issueDate {$v(40)} NULL, gross {$dec} DEFAULT 0, deductions {$dec} DEFAULT 0, net {$dec} DEFAULT 0, currency {$v(10)} DEFAULT 'INR', snapshotJson {$txt} NULL, pdfHash {$v(64)} NULL, status {$v(30)} NOT NULL DEFAULT 'issued', generatedBy {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+
+    // ---- Customer invoices ----
+    $tables['ent_invoice_sequences'] = "CREATE TABLE IF NOT EXISTS ent_invoice_sequences (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', legalEntityId {$v(80)} DEFAULT 'default', seriesKey {$v(120)} NOT NULL, prefix {$v(40)} NOT NULL DEFAULT 'INV', nextNumber {$int} NOT NULL DEFAULT 1, fiscalYear {$v(20)} NULL, resetPolicy {$v(30)} DEFAULT 'never', updatedAt {$v(40)} NULL){$suffix}";
+    $tables['customer_invoices'] = "CREATE TABLE IF NOT EXISTS customer_invoices (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', legalEntityId {$v(80)} DEFAULT 'default', invoiceNo {$v(80)} NOT NULL, customerId {$v()} NULL, customerName {$v(180)} NOT NULL, billingAddress TEXT NULL, customerEmail {$v(180)} NULL, customerPhone {$v(60)} NULL, customerGstin {$v(30)} NULL, invoiceDate {$v(40)} NULL, dueDate {$v(40)} NULL, currency {$v(10)} DEFAULT 'INR', subtotal {$dec} DEFAULT 0, discountAmount {$dec} DEFAULT 0, taxRate {$dec} DEFAULT 0, taxAmount {$dec} DEFAULT 0, roundOff {$dec} DEFAULT 0, total {$dec} DEFAULT 0, paidAmount {$dec} DEFAULT 0, balance {$dec} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'issued', paymentStatus {$v(30)} NOT NULL DEFAULT 'unpaid', notes TEXT NULL, terms TEXT NULL, templateCode {$v(40)} DEFAULT 'oxyfit_invoice', issuedBy {$v()} NULL, issuedAt {$v(40)} NULL, cancelledAt {$v(40)} NULL, cancelledBy {$v()} NULL, cancelReason TEXT NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['customer_invoice_items'] = "CREATE TABLE IF NOT EXISTS customer_invoice_items (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', invoiceId {$v()} NOT NULL, itemType {$v(40)} DEFAULT 'service', description {$v(240)} NOT NULL, hsnSac {$v(30)} NULL, quantity {$dec} DEFAULT 1, unit {$v(30)} NULL, rate {$dec} DEFAULT 0, discountPct {$dec} DEFAULT 0, discountAmount {$dec} DEFAULT 0, taxRate {$dec} DEFAULT 0, taxAmount {$dec} DEFAULT 0, lineTotal {$dec} DEFAULT 0, sortOrder {$int} DEFAULT 1, createdAt {$v(40)} NULL){$suffix}";
+    $tables['customer_invoice_payments'] = "CREATE TABLE IF NOT EXISTS customer_invoice_payments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', invoiceId {$v()} NOT NULL, amount {$dec} NOT NULL DEFAULT 0, method {$v(40)} DEFAULT 'cash', reference {$v(120)} NULL, paidAt {$v(40)} NULL, notes TEXT NULL, status {$v(30)} NOT NULL DEFAULT 'recorded', recordedBy {$v()} NULL, voidedBy {$v()} NULL, voidedAt {$v(40)} NULL, voidReason TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['customer_invoice_adjustments'] = "CREATE TABLE IF NOT EXISTS customer_invoice_adjustments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', invoiceId {$v()} NOT NULL, adjustmentNo {$v(80)} NOT NULL, adjustmentType {$v(30)} NOT NULL DEFAULT 'credit_note', amount {$dec} NOT NULL DEFAULT 0, reason TEXT NULL, status {$v(30)} NOT NULL DEFAULT 'pending', approvedBy {$v()} NULL, approvedAt {$v(40)} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+
+    // ---- Custom roles / history ----
+    $tables['custom_role_history'] = "CREATE TABLE IF NOT EXISTS custom_role_history (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', roleKey {$v(80)} NOT NULL, action {$v(60)} NOT NULL, beforeJson {$txt} NULL, afterJson {$txt} NULL, changedBy {$v()} NULL, changedByName {$v(160)} NULL, note TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['user_role_history'] = "CREATE TABLE IF NOT EXISTS user_role_history (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, fromRole {$v(80)} NULL, toRole {$v(80)} NULL, changedBy {$v()} NULL, reason TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
+
+    // ---- Geography / salesperson access control ----
+    $tables['geo_locations'] = "CREATE TABLE IF NOT EXISTS geo_locations (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(180)} NOT NULL, address TEXT NULL, latitude {$dec} DEFAULT 0, longitude {$dec} DEFAULT 0, radiusMeters {$int} DEFAULT 2000, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['user_geo_assignments'] = "CREATE TABLE IF NOT EXISTS user_geo_assignments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, locationId {$v()} NOT NULL, branchId {$v()} DEFAULT 'HQ', maxRadiusMeters {$int} DEFAULT 2000, enforceLogin {$int} DEFAULT 1, enforceSalesOps {$int} DEFAULT 1, consentGivenAt {$v(40)} NULL, consentVersion {$v(20)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', assignedBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['geo_validation_log'] = "CREATE TABLE IF NOT EXISTS geo_validation_log (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NULL, locationId {$v()} NULL, purpose {$v(40)} NOT NULL DEFAULT 'login', latitude {$dec} NULL, longitude {$dec} NULL, accuracyMeters {$dec} NULL, distanceMeters {$dec} NULL, method {$v(60)} DEFAULT 'browser_geolocation', confidence {$v(30)} DEFAULT 'medium', result {$v(30)} NOT NULL DEFAULT 'denied', reason {$v(240)} NULL, ipAddress {$v(80)} NULL, deviceHash {$v(120)} NULL, clientTimestamp {$v(60)} NULL, serverTimestamp {$v(40)} NULL, payloadHash {$v(100)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['geo_override_exceptions'] = "CREATE TABLE IF NOT EXISTS geo_override_exceptions (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, grantedBy {$v()} NULL, reason TEXT NOT NULL, scope {$v(40)} DEFAULT 'login_and_sales', expiresAt {$v(40)} NOT NULL, status {$v(30)} NOT NULL DEFAULT 'active', revokedBy {$v()} NULL, revokedAt {$v(40)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['geo_consents'] = "CREATE TABLE IF NOT EXISTS geo_consents (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, consentVersion {$v(20)} NOT NULL, purpose {$v(180)} NULL, grantedAt {$v(40)} NULL, revokedAt {$v(40)} NULL, ipAddress {$v(80)} NULL){$suffix}";
+
+    // ---- Enriched audit/auth session metadata ----
+    $tables['audit_exports'] = "CREATE TABLE IF NOT EXISTS audit_exports (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NULL, format {$v(20)} NOT NULL DEFAULT 'csv', filtersJson {$txt} NULL, rowCount {$int} DEFAULT 0, createdAt {$v(40)} NULL){$suffix}";
+    $tables['audit_retention_policy'] = "CREATE TABLE IF NOT EXISTS audit_retention_policy (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', retentionDays {$int} NOT NULL DEFAULT 365, immutable {$int} NOT NULL DEFAULT 1, updatedBy {$v()} NULL, updatedAt {$v(40)} NULL){$suffix}";
+
+    return $tables;
+}
+
+function oxyfitEnterpriseIndexes(string $driver): array {
+    $mysql = $driver === 'mysql';
+    $idx = [];
+    $idx['idx_crm_ownership_enquiry'] = ['crm_lead_ownership', ['institutionId', 'enquiryId']];
+    $idx['idx_crm_handovers_enquiry'] = ['crm_handovers', ['institutionId', 'enquiryId', 'createdAt']];
+    $idx['idx_crm_followups_due'] = ['crm_followups', ['institutionId', 'ownerUserId', 'status', 'dueAt']];
+    $idx['idx_crm_followups_enquiry'] = ['crm_followups', ['enquiryId', 'status']];
+    $idx['idx_crm_automation_runs_key'] = ['crm_automation_runs', ['actionKey'], true];
+    $idx['idx_crm_saved_views_user'] = ['crm_saved_views', ['institutionId', 'userId']];
+    $idx['idx_crm_team_members_team'] = ['crm_team_members', ['teamId', 'userId'], true];
+    $idx['idx_pt_session_events_session'] = ['pt_session_events', ['sessionId', 'createdAt']];
+    $idx['idx_pt_invoices_no'] = ['pt_client_invoices', ['institutionId', 'invoiceNo'], true];
+    $idx['idx_pt_invoice_items_invoice'] = ['pt_invoice_items', ['invoiceId']];
+    $idx['idx_pt_payments_invoice'] = ['pt_payments', ['invoiceId', 'status']];
+    $idx['idx_pt_settlements_trainer'] = ['pt_trainer_settlements', ['institutionId', 'trainerId', 'status']];
+    $idx['idx_pt_settlement_items_settlement'] = ['pt_settlement_items', ['settlementId']];
+    $idx['idx_payroll_profiles_user'] = ['payroll_profiles', ['institutionId', 'userId'], true];
+    $idx['idx_payroll_periods_month'] = ['payroll_periods', ['institutionId', 'month', 'branchId'], true];
+    $idx['idx_payroll_items_period_user'] = ['payroll_items', ['periodId', 'userId'], true];
+    $idx['idx_payroll_payslips_no'] = ['payroll_payslips', ['institutionId', 'payslipNo'], true];
+    $idx['idx_payroll_payslips_item'] = ['payroll_payslips', ['payrollItemId'], true];
+    $idx['idx_customer_invoices_no'] = ['customer_invoices', ['institutionId', 'invoiceNo'], true];
+    $idx['idx_customer_invoice_items_invoice'] = ['customer_invoice_items', ['invoiceId']];
+    $idx['idx_customer_invoice_payments_invoice'] = ['customer_invoice_payments', ['invoiceId', 'status']];
+    $idx['idx_customer_invoice_adjustments_invoice'] = ['customer_invoice_adjustments', ['invoiceId']];
+    $idx['idx_custom_role_history_key'] = ['custom_role_history', ['institutionId', 'roleKey', 'createdAt']];
+    $idx['idx_geo_assignments_user'] = ['user_geo_assignments', ['institutionId', 'userId', 'status']];
+    $idx['idx_geo_validation_user'] = ['geo_validation_log', ['institutionId', 'userId', 'createdAt']];
+    $idx['idx_geo_validation_payload'] = ['geo_validation_log', ['payloadHash'], true];
+    $idx['idx_geo_override_user'] = ['geo_override_exceptions', ['institutionId', 'userId', 'status', 'expiresAt']];
+    $idx['idx_ent_invoice_seq'] = ['ent_invoice_sequences', ['institutionId', 'legalEntityId', 'seriesKey'], true];
+    unset($mysql);
+    return $idx;
+}
+
+function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
+    $columns = [
+        ['audit_logs', 'actorName', 'VARCHAR(160) NULL'],
+        ['audit_logs', 'status', "VARCHAR(30) DEFAULT 'success'"],
+        ['audit_logs', 'timezone', 'VARCHAR(64) NULL'],
+        ['audit_logs', 'sessionHash', 'VARCHAR(80) NULL'],
+        ['audit_logs', 'browser', 'VARCHAR(80) NULL'],
+        ['audit_logs', 'os', 'VARCHAR(80) NULL'],
+        ['audit_logs', 'deviceClass', 'VARCHAR(40) NULL'],
+        ['audit_logs', 'authMethod', 'VARCHAR(40) NULL'],
+        ['audit_logs', 'ipLocation', 'VARCHAR(120) NULL'],
+        ['audit_logs', 'gpsVerified', 'TINYINT(1) DEFAULT 0'],
+        ['audit_logs', 'geoValidationId', 'VARCHAR(80) NULL'],
+        ['audit_logs', 'requestId', 'VARCHAR(80) NULL'],
+        ['audit_logs', 'entityRef', 'VARCHAR(120) NULL'],
+        ['enquiries', 'currentOwnerId', 'VARCHAR(80) NULL'],
+        ['enquiries', 'currentOwnerName', 'VARCHAR(160) NULL'],
+        ['enquiries', 'temporaryAssigneeId', 'VARCHAR(80) NULL'],
+        ['enquiries', 'actualCloserId', 'VARCHAR(80) NULL'],
+        ['enquiries', 'teamId', 'VARCHAR(80) NULL'],
+        ['enquiries', 'stage', 'VARCHAR(60) NULL'],
+        ['enquiries', 'score', 'INT DEFAULT 0'],
+        ['enquiries', 'qualificationStatus', 'VARCHAR(40) NULL'],
+        ['enquiries', 'category', 'VARCHAR(80) NULL'],
+        ['enquiries', 'campaign', 'VARCHAR(120) NULL'],
+        ['enquiries', 'customFieldsJson', 'LONGTEXT NULL'],
+        ['enquiries', 'lastActivityAt', 'VARCHAR(40) NULL'],
+        ['enquiries', 'ownershipStartedAt', 'VARCHAR(40) NULL'],
+        ['enquiries', 'archivedAt', 'VARCHAR(40) NULL'],
+        ['enquiries', 'estimatedValue', 'DECIMAL(14,2) DEFAULT 0'],
+        ['enquiry_activities', 'performerId', 'VARCHAR(80) NULL'],
+        ['enquiry_activities', 'performerName', 'VARCHAR(160) NULL'],
+        ['enquiry_activities', 'ownershipSnapshotJson', 'LONGTEXT NULL'],
+        ['enquiry_activities', 'completedAt', 'VARCHAR(40) NULL'],
+        ['enquiry_activities', 'dueAt', 'VARCHAR(40) NULL'],
+        ['enquiry_activities', 'reminderAt', 'VARCHAR(40) NULL'],
+        ['enquiry_activities', 'attachmentJson', 'LONGTEXT NULL'],
+        ['enquiry_activities', 'visibility', "VARCHAR(30) DEFAULT 'team'"],
+        ['enquiry_activities', 'parentId', 'VARCHAR(80) NULL'],
+        ['enquiry_activities', 'updatedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'confirmationStatus', "VARCHAR(50) DEFAULT 'scheduled'"],
+        ['pt_sessions', 'clientNotifiedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'clientConfirmedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'clientDisputedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'disputeReason', 'TEXT NULL'],
+        ['pt_sessions', 'trainerOutcome', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'outcomeNotes', 'TEXT NULL'],
+        ['pt_sessions', 'completionConfirmedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'completedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'completedBy', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'reminderCount', 'INT DEFAULT 0'],
+        ['pt_sessions', 'confirmationDeadline', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'escalatedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'escalationReason', 'TEXT NULL'],
+        ['pt_sessions', 'cancelledBy', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'cancelReason', 'TEXT NULL'],
+        ['pt_sessions', 'rescheduleOf', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'rescheduledTo', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'managerVerifiedBy', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'managerVerifiedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'releaseStatus', "VARCHAR(40) DEFAULT 'held'"],
+        ['pt_sessions', 'updatedAt', 'VARCHAR(40) NULL'],
+        ['custom_roles', 'description', 'TEXT NULL'],
+        ['custom_roles', 'permissionsJson', 'LONGTEXT NULL'],
+        ['custom_roles', 'branchScopeJson', 'LONGTEXT NULL'],
+        ['custom_roles', 'tenantScope', "VARCHAR(30) DEFAULT 'tenant'"],
+        ['custom_roles', 'dataVisibility', "VARCHAR(40) DEFAULT 'assigned'"],
+        ['custom_roles', 'version', 'INT DEFAULT 1'],
+        ['custom_roles', 'createdByName', 'VARCHAR(160) NULL'],
+        ['custom_roles', 'updatedBy', 'VARCHAR(120) NULL'],
+        ['custom_roles', 'activatedAt', 'VARCHAR(40) NULL'],
+        ['custom_roles', 'deactivatedAt', 'VARCHAR(40) NULL'],
+        ['custom_roles', 'deletedAt', 'VARCHAR(40) NULL'],
+        ['sessions', 'sessionHash', 'VARCHAR(80) NULL'],
+        ['sessions', 'authMethod', "VARCHAR(40) DEFAULT 'password'"],
+        ['sessions', 'loginAt', 'VARCHAR(40) NULL'],
+        ['sessions', 'lastSeenAt', 'VARCHAR(40) NULL'],
+        ['sessions', 'logoutAt', 'VARCHAR(40) NULL'],
+        ['sessions', 'revokedAt', 'VARCHAR(40) NULL'],
+        ['sessions', 'revokedReason', 'VARCHAR(120) NULL'],
+        ['sessions', 'ipLocation', 'VARCHAR(120) NULL'],
+        ['sessions', 'browser', 'VARCHAR(80) NULL'],
+        ['sessions', 'os', 'VARCHAR(80) NULL'],
+        ['sessions', 'deviceClass', 'VARCHAR(40) NULL'],
+        ['sessions', 'geoVerified', 'TINYINT(1) DEFAULT 0'],
+        ['users', 'lastLoginIp', 'VARCHAR(80) NULL'],
+        ['users', 'lastLoginDevice', 'VARCHAR(200) NULL'],
+        ['users', 'lastLoginGeoVerified', 'TINYINT(1) DEFAULT 0'],
+        ['staff_salaries', 'periodId', 'VARCHAR(80) NULL'],
+        ['staff_salaries', 'payslipId', 'VARCHAR(80) NULL'],
+    ];
+    $cache = [];
+    foreach ($columns as [$table, $col, $def]) {
+        if (!isset($cache[$table])) {
+            $cache[$table] = function_exists('getTableColumns') ? getTableColumns($pdo, $table, $driver) : [];
+            if (empty($cache[$table])) continue;
+        }
+        if (in_array(strtolower($col), $cache[$table], true)) continue;
+        $colDef = $driver === 'sqlite' ? preg_replace('/DECIMAL\([^)]+\)/i', 'REAL', $def) : $def;
+        try {
+            $pdo->exec("ALTER TABLE {$table} ADD COLUMN {$col} {$colDef}");
+            $cache[$table][] = strtolower($col);
+        } catch (Throwable $e) {
+            if (!preg_match('/duplicate column|already exists/i', $e->getMessage())) {
+                error_log("[Enterprise Migration {$table}.{$col}] " . $e->getMessage());
+            }
+        }
+    }
+}
+
+function oxyfitEnterpriseMigrate(PDO $pdo): void {
+    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    foreach (oxyfitEnterpriseTableDdl($driver) as $ddl) {
+        try {
+            $pdo->exec($ddl);
+        } catch (Throwable $e) {
+            error_log('[Enterprise Schema] ' . $e->getMessage());
+        }
+    }
+    oxyfitEnterpriseEnsureColumns($pdo, $driver);
+
+    foreach (oxyfitEnterpriseIndexes($driver) as $name => $spec) {
+        [$table, $cols] = [$spec[0], $spec[1]];
+        $unique = !empty($spec[2]);
+        try {
+            if ($driver === 'mysql') {
+                $chk = $pdo->prepare("SHOW INDEX FROM `{$table}` WHERE Key_name = ?");
+                $chk->execute([$name]);
+                if ($chk->fetch(PDO::FETCH_ASSOC)) continue;
+                $colSql = '`' . implode('`, `', $cols) . '`';
+                $pdo->exec("ALTER TABLE `{$table}` ADD " . ($unique ? 'UNIQUE ' : '') . "INDEX `{$name}` ({$colSql})");
+            } else {
+                $colSql = implode(', ', $cols);
+                $pdo->exec("CREATE " . ($unique ? 'UNIQUE ' : '') . "INDEX IF NOT EXISTS {$name} ON {$table} ({$colSql})");
+            }
+        } catch (Throwable $e) {
+            // Existing duplicate data can block a unique index on upgraded installs; keep non-fatal.
+            if (!preg_match('/already exists|duplicate key name/i', $e->getMessage())) {
+                error_log("[Enterprise Index {$name}] " . $e->getMessage());
+            }
+        }
+    }
+
+    // Seed extended permission keys onto existing role policies without removing anything.
+    try {
+        $defaults = [
+            'crm_teams' => ['admin' => ['view','create','edit','delete','manage'], 'global_manager' => ['view','create','edit','manage'], 'branch_manager' => ['view','manage']],
+            'crm_handover' => ['admin' => ['view','create','approve','manage'], 'global_manager' => ['view','create','approve','manage'], 'branch_manager' => ['view','create','approve']],
+            'crm_automation' => ['admin' => ['view','create','edit','delete','manage'], 'global_manager' => ['view','create','edit','delete','manage']],
+            'crm_reports' => ['admin' => ['view','export'], 'global_manager' => ['view','export'], 'branch_manager' => ['view','export']],
+            'geolocation' => ['admin' => ['view','create','edit','delete','manage','approve','override'], 'global_manager' => ['view','create','edit','manage','override'], 'branch_manager' => ['view','create','edit','override']],
+            'payroll' => ['admin' => ['view','view_financial','create','edit','approve','reject','export','print','manage'], 'global_manager' => ['view','view_financial','create','edit','approve','reject','export','print']],
+            'payslips' => ['admin' => ['view','view_financial','create','download','print','export','manage'], 'global_manager' => ['view','view_financial','download','print','export'], 'branch_manager' => ['view','view_financial','download','print']],
+            'pt_finance' => ['admin' => ['view','view_financial','create','edit','approve','reject','export','print','manage'], 'global_manager' => ['view','view_financial','create','edit','approve','reject','export','print']],
+            'pt_settlements' => ['admin' => ['view','view_financial','create','edit','approve','reject','export','print','manage'], 'global_manager' => ['view','view_financial','create','edit','approve','reject','export','print']],
+            'customer_invoices' => ['admin' => ['view','view_financial','create','edit','approve','reject','export','print','download','manage'], 'global_manager' => ['view','view_financial','create','edit','approve','reject','export','print','download'], 'branch_manager' => ['view','view_financial','create','export','print','download']],
+            'custom_roles' => ['admin' => ['view','create','edit','delete','assign','manage'], 'global_manager' => ['view']],
+            'enterprise_audit' => ['admin' => ['view','export','configure'], 'global_manager' => ['view','export']],
+        ];
+        $startedOwnTx = false;
+        if (!$pdo->inTransaction()) {
+            $pdo->beginTransaction();
+            $startedOwnTx = true;
+        }
+        foreach ($defaults as $module => $roleMap) {
+            foreach ($roleMap as $role => $actions) {
+                $stmt = $pdo->prepare("SELECT id, permissionsJson FROM rbac_policies WHERE institutionId = 'global' AND role = ? LIMIT 1");
+                $stmt->execute([$role]);
+                $row = $stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$row) continue;
+                $perms = json_decode((string)$row['permissionsJson'], true);
+                if (!is_array($perms)) continue;
+                $existing = isset($perms[$module]) && is_array($perms[$module]) ? $perms[$module] : [];
+                // Only seed when the module is absent entirely; never override tenant customisation.
+                if (array_key_exists($module, $perms)) continue;
+                $perms[$module] = $actions;
+                $pdo->prepare("UPDATE rbac_policies SET permissionsJson = ?, updatedBy = 'system', updatedAt = ? WHERE id = ?")
+                    ->execute([json_encode($perms), date('c'), $row['id']]);
+            }
+        }
+        // Also keep config matrix in sync for installs that read it as fallback.
+        $cfg = $pdo->prepare("SELECT `value` FROM config WHERE `key` = 'rbac_granular_matrix' LIMIT 1");
+        $cfg->execute();
+        $matrix = json_decode((string)$cfg->fetchColumn(), true);
+        if (is_array($matrix)) {
+            $changed = false;
+            foreach ($defaults as $module => $roleMap) {
+                foreach ($roleMap as $role => $actions) {
+                    if (!isset($matrix[$role]) || !is_array($matrix[$role])) continue;
+                    if (array_key_exists($module, $matrix[$role])) continue;
+                    $matrix[$role][$module] = $actions;
+                    $changed = true;
+                }
+            }
+            if ($changed) {
+                $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = 'rbac_granular_matrix'")
+                    ->execute([json_encode($matrix)]);
+            }
+        }
+        if ($startedOwnTx && $pdo->inTransaction()) $pdo->commit();
+    } catch (Throwable $e) {
+        if (!empty($startedOwnTx) && $pdo->inTransaction()) $pdo->rollBack();
+        error_log('[Enterprise RBAC Seed] ' . $e->getMessage());
+    }
+
+    // Default retention policy row (one per institution lazily created by audit routes).
+    try {
+        $pdo->prepare("INSERT OR IGNORE INTO pt_workflow_settings (id, institutionId) VALUES ('pt_wf_default', 'inst_default')")->execute();
+    } catch (Throwable $e) {
+        try {
+            $pdo->prepare("INSERT IGNORE INTO pt_workflow_settings (id, institutionId) VALUES ('pt_wf_default', 'inst_default')")->execute();
+        } catch (Throwable $e2) {}
+    }
+}

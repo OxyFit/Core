@@ -448,7 +448,7 @@ function oxyfitCreateMfaChallenge(PDO $db, array $user): string {
     return $token;
 }
 
-function oxyfitConsumeMfaChallenge(PDO $db, string $token): ?array {
+function oxyfitConsumeMfaChallenge(PDO $db, string $token, bool $consume = true): ?array {
     if ($token === '' || strlen($token) > 80) {
         return null;
     }
@@ -458,7 +458,9 @@ function oxyfitConsumeMfaChallenge(PDO $db, string $token): ?array {
         $stmt->execute([$token]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if ($row) {
-            $db->prepare("DELETE FROM mfa_challenges WHERE id = ?")->execute([$token]);
+            if ($consume) {
+                $db->prepare("DELETE FROM mfa_challenges WHERE id = ?")->execute([$token]);
+            }
             if (strtotime((string)$row['expiresAt']) < time()) {
                 return null;
             }
@@ -470,7 +472,9 @@ function oxyfitConsumeMfaChallenge(PDO $db, string $token): ?array {
             $stmt = $db->prepare("SELECT `value` FROM config WHERE `key` = ? LIMIT 1");
             $stmt->execute([$key]);
             $raw = $stmt->fetchColumn();
-            $db->prepare("DELETE FROM config WHERE `key` = ?")->execute([$key]);
+            if ($consume) {
+                $db->prepare("DELETE FROM config WHERE `key` = ?")->execute([$key]);
+            }
             $payload = is_string($raw) ? json_decode($raw, true) : null;
             if (is_array($payload) && (int)($payload['exp'] ?? 0) < time()) {
                 return null;

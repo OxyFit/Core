@@ -34,7 +34,7 @@ if ($originAllowed) {
     header("Vary: Origin");
 }
 header("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Branch-Id, X-Institution-Id, X-CSRF-Token, X-Cron-Secret, X-Device-Id, X-OxyFit-Device-Id, X-OxyFit-Api-Version");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Branch-Id, X-Institution-Id, X-CSRF-Token, X-Cron-Secret, X-Device-Id, X-OxyFit-Device-Id, X-OxyFit-Api-Version, X-OxyFit-GEO");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -234,7 +234,7 @@ header('Expires: 0');
 // Every API path not explicitly public requires a live, non-expired session; unauthenticated
 // callers get a hard 401 before any route handler or data source is touched.
 $publicExactPaths = [
-    '/version', '/public/version',
+    '/version', '/public/version', '/public/system-info',
     '/public/form-token', '/public/branding', '/public/form-config', '/public/mobile-config',
     '/public/admissions', '/admissions',
     '/public/belt-exam', '/belt-exam',
@@ -283,6 +283,7 @@ require_once __DIR__ . '/routes/crm.php';
 require_once __DIR__ . '/routes/demo_data.php';
 require_once __DIR__ . '/routes/deployment.php';
 require_once __DIR__ . '/routes/platform_modules.php';
+require_once __DIR__ . '/routes/enterprise.php';
 
 try {
     handlePublicRoutes($path, $method);
@@ -296,6 +297,7 @@ try {
     handleDeploymentRoutes($path, $method);
     handleCrmRoutes($path, $method);
     handlePlatformModuleRoutes($path, $method);
+    handleEnterpriseRoutes($path, $method);
 } catch (Throwable $e) {
     error_log('[API Exception] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     jsonError('A server error occurred. Please try again later.', 500);

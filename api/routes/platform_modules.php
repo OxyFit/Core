@@ -2,6 +2,7 @@
 // Platform modules: public pricing config/calculator, dynamic form builder, Personal Training, monthly BMI analytics and helpdesk workflow extensions.
 
 require_once __DIR__ . '/../../includes/services/smtp.php';
+require_once __DIR__ . '/../../includes/services/pt_finance.php';
 
 function oxyfitPlatformNotify(PDO $db, string $instId, ?string $branchId, string $toEmail, string $toName, string $subject, string $contentHtml, string $category = 'platform', array $meta = []): void {
     $toEmail = trim($toEmail);
@@ -1980,6 +1981,22 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $trainer = oxyfitPtLoadTrainer($db, $instId, $trainerRef);
             if (!$trainer) jsonError('Trainer not found or is not eligible for Personal Training.', 404);
             if (!oxyfitPlatformCanAccessBranch($user, $instId, $trainer['branchId'])) jsonError('403 Forbidden. Trainer belongs to a branch you cannot access.', 403);
+            // Business rule: a trainer cannot receive a new active client while required prior
+            // session confirmations are pending. Managers may override with a documented reason.
+            $gate = oxyfitPtTrainerPendingGate($db, (string)$trainer['id'], $instId);
+            if (!empty($gate['blocked'])) {
+                $override = !empty($body['overridePendingConfirmations']);
+                if (!$override) {
+                    jsonResponse([
+                        'success' => false,
+                        'error' => $gate['message'],
+                        'code' => 'trainer_pending_confirmations',
+                        'pendingCount' => $gate['pendingCount'],
+                        'canOverride' => true,
+                    ], 409);
+                }
+                logAudit('pt', 'trainer_gate_override', 'user', (string)$trainer['id'], "Manager override: assigned new client to {$trainer['name']} with {$gate['pendingCount']} pending PT confirmation(s).", ['pendingCount' => $gate['pendingCount'], 'reason' => oxyfitSafeText($body['overrideReason'] ?? '', 500)], $user, $instId, (string)($trainer['branchId'] ?? null));
+            }
             $type = strtolower(trim((string)($body['assignmentType'] ?? 'individual')));
             if (!in_array($type, ['individual', 'group'], true)) $type = 'individual';
             $groupName = oxyfitSafeText($body['groupName'] ?? '', 120);
@@ -2043,6 +2060,18 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                 $trainer = oxyfitPtLoadTrainer($db, (string)$row['institutionId'], (string)$body['trainerId']);
                 if (!$trainer) jsonError('New trainer not found or not eligible.', 404);
                 if (!oxyfitPlatformCanAccessBranch($user, (string)$row['institutionId'], $trainer['branchId'])) jsonError('403 Forbidden. Trainer branch access denied.', 403);
+                if ($status === 'active') {
+                    $gate = oxyfitPtTrainerPendingGate($db, (string)$trainer['id'], (string)$row['institutionId']);
+                    if (!empty($gate['blocked']) && empty($body['overridePendingConfirmations'])) {
+                        jsonResponse([
+                            'success' => false,
+                            'error' => $gate['message'],
+                            'code' => 'trainer_pending_confirmations',
+                            'pendingCount' => $gate['pendingCount'],
+                            'canOverride' => true,
+                        ], 409);
+                    }
+                }
                 if ($status === 'active') {
                     $dup = $db->prepare("SELECT id FROM pt_assignments WHERE institutionId = ? AND memberId = ? AND trainerId = ? AND status = 'active' AND id <> ? LIMIT 1");
                     $dup->execute([$row['institutionId'], $row['memberId'], $trainer['id'], $row['id']]);
@@ -2553,15 +2582,28 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $notes = oxyfitSafeText($body['notes'] ?? '', 2000);
             $id = generateUuid('ptsess');
             $now = date('c');
-            $db->prepare("INSERT INTO pt_sessions (id, institutionId, branchId, assignmentId, memberId, trainerId, sessionDate, startTime, endTime, status, notes, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                ->execute([$id, $assignment['institutionId'], $assignment['branchId'], $assignmentId, $assignment['memberId'], $assignment['trainerId'], $date, $start !== '' ? $start : null, $end !== '' ? $end : null, $status, $notes, $user['id'] ?? '', $now, $now]);
-            oxyfitPtLogAudit($db, $assignment['institutionId'], $assignment['branchId'], 'session', $id, 'created', $user, ['assignmentId' => $assignmentId, 'date' => $date]);
+            $instIdSession = (string)$assignment['institutionId'];
+            $settings = oxyfitPtWorkflowSettings($db, $instIdSession);
+            $deadline = date('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600);
+            $confirmationStatus = $status === 'completed' ? 'completed' : ($status === 'cancelled' ? 'cancelled' : 'awaiting_client_confirmation');
+            $db->prepare("INSERT INTO pt_sessions (id, institutionId, branchId, assignmentId, memberId, trainerId, sessionDate, startTime, endTime, status, notes, createdBy, createdAt, updatedAt, confirmationStatus, clientNotifiedAt, confirmationDeadline, reminderCount, releaseStatus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)")
+                ->execute([$id, $instIdSession, $assignment['branchId'], $assignmentId, $assignment['memberId'], $assignment['trainerId'], $date, $start !== '' ? $start : null, $end !== '' ? $end : null, $status, $notes, $user['id'] ?? '', $now, $now, $confirmationStatus, $now, $deadline, $confirmationStatus === 'completed' || $confirmationStatus === 'cancelled' ? 'released' : 'held']);
+            oxyfitPtLogAudit($db, $instIdSession, $assignment['branchId'], 'session', $id, 'created', $user, ['assignmentId' => $assignmentId, 'date' => $date, 'confirmationStatus' => $confirmationStatus]);
             oxyfitPtAddHistory($db, $assignment, 'session_scheduled', "Session scheduled for {$date}" . ($start !== '' ? " at {$start}" : ''), $user);
+            try {
+                $sessionState = oxyfitPtSessionState($db, $id, $instIdSession);
+                if ($sessionState) {
+                    oxyfitPtSessionEvent($db, $sessionState, 'scheduled', 'scheduled', $confirmationStatus, $user, "Session scheduled for {$date} {$start}; awaiting client confirmation.", ['confirmationDeadline' => $deadline]);
+                    if ($confirmationStatus === 'awaiting_client_confirmation') {
+                        oxyfitPtNotifyClient($db, $sessionState, 'Confirm your OxyFit PT session', "Your personal training session is scheduled for {$date} {$start}. Please confirm or raise a dispute from your member portal before {$deadline}.");
+                    }
+                }
+            } catch (Throwable $e) {}
             $m = $db->prepare("SELECT email, name FROM students WHERE institutionId = ? AND (id = ? OR studentId = ?) LIMIT 1");
-            $m->execute([$assignment['institutionId'], $assignment['memberId'], $assignment['memberId']]);
+            $m->execute([$instIdSession, $assignment['memberId'], $assignment['memberId']]);
             $mem = $m->fetch(PDO::FETCH_ASSOC);
-            oxyfitPlatformNotify($db, $assignment['institutionId'], $assignment['branchId'], (string)($mem['email'] ?? ''), (string)($mem['name'] ?? ''), 'Personal Training session scheduled', '<p>Your PT session is scheduled for ' . htmlspecialchars($date . ' ' . $start, ENT_QUOTES, 'UTF-8') . '.</p>', 'pt_session', ['sessionId' => $id]);
-            jsonResponse(['success' => true, 'id' => $id, 'message' => 'Session scheduled.']);
+            oxyfitPlatformNotify($db, $instIdSession, $assignment['branchId'], (string)($mem['email'] ?? ''), (string)($mem['name'] ?? ''), 'Personal Training session scheduled', '<p>Your PT session is scheduled for ' . htmlspecialchars($date . ' ' . $start, ENT_QUOTES, 'UTF-8') . '. Please confirm the session from your member portal.</p>', 'pt_session', ['sessionId' => $id]);
+            jsonResponse(['success' => true, 'id' => $id, 'confirmationStatus' => $confirmationStatus, 'message' => 'Session scheduled. Client confirmation requested.']);
         }
         if ($method === 'PUT') {
             $user = requireAuth();

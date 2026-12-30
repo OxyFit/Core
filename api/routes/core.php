@@ -3,6 +3,7 @@
 
 require_once __DIR__ . '/../../includes/services/smtp.php';
 require_once __DIR__ . '/../../includes/services/referrals.php';
+require_once __DIR__ . '/../../includes/services/custom_roles.php';
 
 function oxyfitDeviceDto(array $row): array {
     return [
@@ -46,9 +47,11 @@ function handleCoreRoutes($path, $method) {
         if (!oxyfitValidateFormProtection($body, 'login', $protectErrors)) {
             jsonError($protectErrors['formToken'] ?? 'Please refresh the page and try again.', 400, ['fieldErrors' => $protectErrors]);
         }
+        $GLOBALS['OXYFIT_LOGIN_GEO'] = is_array($body['geo'] ?? null) ? $body['geo'] : [];
+        $GLOBALS['OXYFIT_LOGIN_GEO_CONSENT'] = !empty($body['geoConsentAccepted']);
         $res = authenticateUser($username, $password, $mfaCode);
         if (!$res['success']) {
-            $code = !empty($res['mfaRequired']) ? 401 : (!empty($res['locked']) ? 429 : 401);
+            $code = !empty($res['mfaRequired']) ? 401 : (!empty($res['locked']) ? 429 : (!empty($res['geoRestricted']) ? 403 : 401));
             // Preserve MFA challenge fields for the client.
             if (!empty($res['mfaRequired'])) {
                 jsonResponse([
@@ -58,7 +61,16 @@ function handleCoreRoutes($path, $method) {
                     'mfaToken' => $res['mfaToken'] ?? null,
                 ], $code);
             }
-            jsonError($res['error'] ?? 'Authentication failed.', $code);
+            $extra = [];
+            if (!empty($res['geoRestricted'])) {
+                $extra = [
+                    'code' => $res['code'] ?? 'geo_denied',
+                    'geoRequired' => true,
+                    'geoRestricted' => true,
+                    'validationId' => $res['validationId'] ?? null,
+                ];
+            }
+            jsonError($res['error'] ?? 'Authentication failed.', $code, $extra);
         }
         logActivity('User Logged In', "User {$res['user']['name']} ({$res['user']['username']}) logged in successfully.", 'system', $res['user']['username'], '', $res['user']['institutionId'], $res['user']['branchId'], $res['user']['id']);
         $res['buildId'] = SERVER_BUILD_ID;
@@ -73,9 +85,20 @@ function handleCoreRoutes($path, $method) {
         if ($mfaToken === '' || $mfaCode === '') {
             jsonError('MFA token and authentication code are required.');
         }
+        $GLOBALS['OXYFIT_LOGIN_GEO'] = is_array($body['geo'] ?? null) ? $body['geo'] : [];
+        $GLOBALS['OXYFIT_LOGIN_GEO_CONSENT'] = !empty($body['geoConsentAccepted']);
         $res = completeMfaLogin($mfaToken, $mfaCode);
         if (!$res['success']) {
-            jsonError($res['error'] ?? 'MFA verification failed.', 401);
+            $extra = [];
+            if (!empty($res['geoRestricted'])) {
+                $extra = [
+                    'code' => $res['code'] ?? 'geo_denied',
+                    'geoRequired' => true,
+                    'geoRestricted' => true,
+                    'validationId' => $res['validationId'] ?? null,
+                ];
+            }
+            jsonError($res['error'] ?? 'MFA verification failed.', !empty($res['geoRestricted']) ? 403 : 401, $extra);
         }
         logActivity('User Logged In', "User {$res['user']['name']} ({$res['user']['username']}) completed MFA login.", 'system', $res['user']['username'], '', $res['user']['institutionId'], $res['user']['branchId'], $res['user']['id']);
         $res['buildId'] = SERVER_BUILD_ID;
@@ -2878,10 +2901,83 @@ function handleCoreRoutes($path, $method) {
         ]);
     }
 
-    if ($path === '/rbac-policy/custom-role' && ($method === 'POST' || $method === 'DELETE')) {
-        // Custom roles were retired as part of the six-role RBAC simplification.
-        // Existing custom role assignments are migrated to the closest canonical role.
-        jsonError('Custom roles are retired. OxyFit supports six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.', 410);
+    if ($path === '/rbac-policy/custom-role' && in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        $user = requireAuth();
+        if (!oxyfitCustomRoleCanManage($user)) {
+            logAudit('rbac', 'permission_denied', 'custom_role', '', "Denied custom role management for {$user['username']}.", [], $user);
+            jsonError('403 Forbidden. Custom role management permission required.', 403);
+        }
+        $body = getJsonBody();
+        $isRoot = isRootUser($user);
+        $instId = ($isRoot && !empty($body['institutionId'])) ? trim((string)$body['institutionId']) : ($user['institutionId'] ?? 'inst_default');
+        if ($instId === 'global' || $instId === '') $instId = 'inst_default';
+        if (!$isRoot && $instId !== ($user['institutionId'] ?? 'inst_default')) {
+            jsonError('403 Forbidden. Cross-tenant custom role modification denied.', 403);
+        }
+        try {
+            if ($method === 'DELETE') {
+                $roleKey = strtolower(trim((string)($body['roleKey'] ?? ($_GET['roleKey'] ?? ''))));
+                $res = oxyfitCustomRoleSave($db, ['roleKey' => $roleKey, 'status' => 'inactive'], $user, $instId, 'status');
+                jsonResponse(['success' => true, 'customRole' => $res, 'message' => 'Custom role deactivated. Existing assignments remain visible for review.']);
+            }
+            $action = strtolower(trim((string)($body['action'] ?? 'save')));
+            if ($action === 'duplicate') {
+                $res = oxyfitCustomRoleSave($db, $body, $user, $instId, 'duplicate');
+                jsonResponse(['success' => true, 'customRole' => $res, 'message' => 'Custom role duplicated.'], 201);
+            }
+            if ($action === 'activate' || $action === 'deactivate' || $action === 'status') {
+                $body['status'] = $action === 'activate' ? 'active' : ($action === 'deactivate' ? 'inactive' : ($body['status'] ?? 'active'));
+                $res = oxyfitCustomRoleSave($db, $body, $user, $instId, 'status');
+                jsonResponse(['success' => true, 'customRole' => $res, 'message' => 'Custom role status updated.']);
+            }
+            $roleKey = strtolower(trim((string)($body['roleKey'] ?? '')));
+            $isUpdate = $method === 'PUT' || $method === 'PATCH' || ($roleKey !== '' && strtolower(trim((string)($body['mode'] ?? ''))) === 'update');
+            $res = oxyfitCustomRoleSave($db, $body, $user, $instId, $isUpdate ? 'update' : 'create');
+            jsonResponse(['success' => true, 'customRole' => $res, 'message' => $isUpdate ? 'Custom role updated.' : 'Custom role created.'], $isUpdate ? 200 : 201);
+        } catch (InvalidArgumentException $e) {
+            jsonError($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            error_log('[CustomRole] ' . $e->getMessage());
+            jsonError('Could not save the custom role.', 500);
+        }
+    }
+
+    if ($path === '/rbac-policy/custom-role/assign' && $method === 'POST') {
+        $user = requireAuth();
+        if (!oxyfitCustomRoleCanManage($user) && !hasPermission($user, 'custom_roles', 'assign')) {
+            logAudit('rbac', 'permission_denied', 'custom_role', '', "Denied custom role assignment for {$user['username']}.", [], $user);
+            jsonError('403 Forbidden. Custom role assignment permission required.', 403);
+        }
+        $body = getJsonBody();
+        $instId = isRootUser($user) ? trim((string)($body['institutionId'] ?? ($user['institutionId'] ?? 'inst_default'))) : ($user['institutionId'] ?? 'inst_default');
+        if ($instId === '' || $instId === 'global') $instId = $user['institutionId'] ?? 'inst_default';
+        try {
+            $res = oxyfitCustomRoleAssignUser($db, $body, $user, $instId);
+            jsonResponse(['success' => true, 'assignment' => $res, 'message' => 'User role updated.']);
+        } catch (InvalidArgumentException $e) {
+            jsonError($e->getMessage(), 400);
+        } catch (Throwable $e) {
+            error_log('[CustomRoleAssign] ' . $e->getMessage());
+            jsonError('Could not update the user role.', 500);
+        }
+    }
+
+    if ($path === '/rbac-policy/custom-role/history' && $method === 'GET') {
+        $user = requirePermission('rbac', 'view');
+        $instId = isRootUser($user) && !empty($_GET['institutionId']) ? trim((string)$_GET['institutionId']) : ($user['institutionId'] ?? 'inst_default');
+        $roleKey = strtolower(trim((string)($_GET['roleKey'] ?? '')));
+        $params = [$instId];
+        $sql = "SELECT * FROM custom_role_history WHERE institutionId = ?";
+        if ($roleKey !== '') { $sql .= " AND roleKey = ?"; $params[] = $roleKey; }
+        $sql .= " ORDER BY createdAt DESC LIMIT 200";
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        $rows = array_map(static function ($r) {
+            $r['before'] = json_decode((string)($r['beforeJson'] ?? ''), true) ?: null;
+            $r['after'] = json_decode((string)($r['afterJson'] ?? ''), true) ?: null;
+            return $r;
+        }, $stmt->fetchAll());
+        jsonResponse(['success' => true, 'history' => $rows]);
     }
 
     if ($path === '/rbac-policy/toggle' && $method === 'POST') {
