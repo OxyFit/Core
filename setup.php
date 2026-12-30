@@ -725,6 +725,283 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     ], $code);
 }
 
+// Action: Safe verified recovery/linking of an existing installation when runtime
+// installation files (config/database.php and/or installed.lock) are missing but the
+// database already contains a complete, authentic OxyFit installation.
+// Non-destructive: never creates, drops, seeds or migrates any table or record.
+if (isset($_GET['action']) && $_GET['action'] === 'recover_existing') {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        setup_action_json(['success' => false, 'error' => 'POST required.'], 405);
+    }
+    $postedCsrf = (string)($_POST['csrf_token'] ?? '');
+    $sessToken = (string)($_SESSION['setup_csrf_token'] ?? '');
+    if ($sessToken === '' || !hash_equals($sessToken, $postedCsrf)) {
+        setup_action_json(['success' => false, 'error' => 'Security token mismatch. Refresh the page and try again.'], 403);
+    }
+    if (setup_is_installed()) {
+        setup_action_json(['success' => false, 'error' => 'This installation is already linked. Use the authenticated deployment console for upgrades or repair.'], 409);
+    }
+    require_once __DIR__ . '/includes/functions.php';
+    require_once __DIR__ . '/includes/security_policy.php';
+    require_once __DIR__ . '/includes/migrations.php';
+
+    $clientIp = function_exists('getClientIp') ? (string)getClientIp() : 'cli';
+    $rateKey = 'setup_recover_' . substr(hash('sha256', $clientIp), 0, 24);
+    $rateWindow = 600;
+    $rateMax = 5;
+    $now = time();
+    if (!isset($_SESSION['setup_recover_rate']) || !is_array($_SESSION['setup_recover_rate'])) {
+        $_SESSION['setup_recover_rate'] = [];
+    }
+    $bucket = $_SESSION['setup_recover_rate'][$rateKey] ?? ['hits' => 0, 'start' => $now];
+    if (($now - (int)$bucket['start']) >= $rateWindow) $bucket = ['hits' => 0, 'start' => $now];
+    if ((int)$bucket['hits'] >= $rateMax) {
+        setup_action_json(['success' => false, 'error' => 'Too many recovery attempts. Wait a few minutes and try again.'], 429);
+    }
+    $bucket['hits'] = (int)$bucket['hits'] + 1;
+    $_SESSION['setup_recover_rate'][$rateKey] = $bucket;
+
+    $configExists = is_file(__DIR__ . '/config/database.php') && filesize(__DIR__ . '/config/database.php') > 50;
+    $dbDriver = strtolower(trim((string)($_POST['db_driver'] ?? 'mysql')));
+    $dbHost = trim((string)($_POST['db_host'] ?? ''));
+    $dbPort = preg_replace('/[^0-9]/', '', (string)($_POST['db_port'] ?? '')) ?: '3306';
+    $dbName = trim((string)($_POST['db_name'] ?? ''));
+    $dbUser = trim((string)($_POST['db_user'] ?? ''));
+    $dbPass = (string)($_POST['db_pass'] ?? '');
+    $sqliteInput = trim((string)($_POST['sqlite_file'] ?? ''));
+    $sqlitePath = setup_resolve_sqlite_path($sqliteInput);
+    $pdo = null;
+
+    try {
+        if ($configExists) {
+            // Never overwrite existing protected configuration from an unauthenticated request.
+            $conn = oxyfitDeploymentConnect(['root' => __DIR__]);
+            $pdo = $conn['pdo'];
+            if (!$pdo instanceof PDO) {
+                setup_action_json(['success' => false, 'error' => 'Existing config/database.php cannot connect to its database. Fix or restore the configuration through the deployment workflow before recovery.'], 409);
+            }
+            $dbDriver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $cfgUsed = (array)($conn['config'] ?? []);
+            $dbHost = (string)($cfgUsed['host'] ?? $dbHost);
+            $dbPort = (string)($cfgUsed['port'] ?? $dbPort);
+            $dbName = (string)($cfgUsed['name'] ?? $dbName);
+            $dbUser = (string)($cfgUsed['user'] ?? $dbUser);
+            $dbPass = (string)($cfgUsed['pass'] ?? $dbPass);
+            $sqlitePath = (string)($cfgUsed['file'] ?? $sqlitePath);
+        } elseif ($dbDriver === 'sqlite') {
+            if (!extension_loaded('pdo_sqlite')) {
+                setup_action_json(['success' => false, 'error' => 'PDO SQLite extension is not enabled on this PHP runtime.'], 422);
+            }
+            if ($sqlitePath === null || !is_file($sqlitePath)) {
+                setup_action_json(['success' => false, 'error' => 'Existing SQLite database file was not found inside the application root. Recovery never creates a new database.'], 422);
+            }
+            $pdo = new PDO('sqlite:' . $sqlitePath, null, null, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            ]);
+            $dbHost = 'localhost';
+            $dbName = basename($sqlitePath);
+            $dbUser = '';
+            $dbPass = '';
+        } elseif ($dbDriver === 'mysql') {
+            if ($dbHost === '' || $dbName === '' || $dbUser === '') {
+                setup_action_json(['success' => false, 'error' => 'Enter DB Host, DB Name and DB Username for the existing database.'], 422);
+            }
+            $dsn = "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4";
+            $pdo = new PDO($dsn, $dbUser, $dbPass, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_TIMEOUT => 5,
+                PDO::MYSQL_ATTR_INIT_COMMAND => 'SET NAMES utf8mb4',
+            ]);
+            $sqlitePath = null;
+        } else {
+            setup_action_json(['success' => false, 'error' => 'Unsupported database driver for recovery.'], 422);
+        }
+        $pdo->query('SELECT 1');
+    } catch (Throwable $e) {
+        setup_action_json(['success' => false, 'error' => 'Unable to connect to the existing database: ' . $e->getMessage()], 422);
+    }
+
+    // Database-backed rate limit in addition to the session limiter.
+    try {
+        $rlNow = time();
+        $rlSt = $pdo->prepare("SELECT hits, windowStart FROM rate_limits WHERE rateKey = ?");
+        $rlSt->execute([$rateKey]);
+        $rlRow = $rlSt->fetch(PDO::FETCH_ASSOC);
+        if (!$rlRow || ($rlNow - (int)$rlRow['windowStart']) >= $rateWindow) {
+            $adv = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+                ? "REPLACE INTO rate_limits (rateKey, hits, windowStart) VALUES (?, 1, ?)"
+                : "INSERT OR REPLACE INTO rate_limits (rateKey, hits, windowStart) VALUES (?, 1, ?)";
+            $pdo->prepare($adv)->execute([$rateKey, $rlNow]);
+        } elseif ((int)$rlRow['hits'] >= $rateMax) {
+            setup_action_json(['success' => false, 'error' => 'Too many recovery attempts. Wait a few minutes and try again.'], 429);
+        } else {
+            $pdo->prepare("UPDATE rate_limits SET hits = hits + 1 WHERE rateKey = ?")->execute([$rateKey]);
+        }
+    } catch (Throwable $ignored) {
+        // Fall back to the session limiter when rate_limits is not available.
+    }
+
+    // Validate: complete application schema, tenant records and administrator/root accounts.
+    $schema = oxyfitDeploymentSchemaSummary($pdo);
+    if (empty($schema['hasAppTables']) || !empty($schema['missingTables']) || !empty($schema['missingColumns'])) {
+        $detail = [];
+        if (!empty($schema['missingTables'])) $detail[] = count($schema['missingTables']) . ' missing table(s)';
+        if (!empty($schema['missingColumns'])) $detail[] = count($schema['missingColumns']) . ' missing column(s)';
+        setup_action_json([
+            'success' => false,
+            'error' => 'Recovery requires a complete OxyFit schema. ' . (empty($detail) ? 'No application tables were found.' : 'Database has ' . implode(' and ', $detail) . '.') . ' Use the verified deployment upgrade workflow instead of linking an incomplete schema.',
+            'missingTables' => array_slice((array)$schema['missingTables'], 0, 20),
+            'missingColumns' => array_slice((array)$schema['missingColumns'], 0, 20),
+        ], 409);
+    }
+    $tenants = oxyfitDeploymentTenantSummary($pdo, $schema);
+    if (empty($tenants['hasTenants']) || empty($tenants['hasAdmin']) || (int)$tenants['rootUsers'] < 1) {
+        setup_action_json(['success' => false, 'error' => 'Recovery requires existing organisation and active root/admin account records. The database does not contain a verifiable OxyFit installation.'], 409);
+    }
+
+    // Verify existing administrator/root credentials before writing installation files.
+    $recoverUsername = strtolower(trim((string)($_POST['recover_username'] ?? '')));
+    $recoverPassword = (string)($_POST['recover_password'] ?? '');
+    if ($recoverUsername === '' || $recoverPassword === '') {
+        setup_action_json(['success' => false, 'error' => 'Enter the username and password of an existing OxyFit administrator or ROOT account to verify ownership of this database.'], 422);
+    }
+    try {
+        $uSt = $pdo->prepare("SELECT id, institutionId, branchId, username, name, email, role, password, status, COALESCE(approvalStatus, 'approved') AS approvalStatus FROM users WHERE LOWER(username) = ? LIMIT 1");
+        $uSt->execute([$recoverUsername]);
+        $account = $uSt->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        // approvalStatus column may be absent on some legacy schemas.
+        $uSt = $pdo->prepare("SELECT id, institutionId, branchId, username, name, email, role, password, status, 'approved' AS approvalStatus FROM users WHERE LOWER(username) = ? LIMIT 1");
+        $uSt->execute([$recoverUsername]);
+        $account = $uSt->fetch(PDO::FETCH_ASSOC);
+    }
+    $roleRaw = strtolower(trim((string)($account['role'] ?? '')));
+    $isAdminRole = in_array($roleRaw, ['root', 'super_admin', 'admin', 'tenant_admin', 'root_user', 'platform_admin'], true)
+        || in_array($recoverUsername, ['root', 'admin'], true);
+    $statusOk = in_array(strtolower((string)($account['status'] ?? 'active')), ['active', ''], true)
+        && !in_array(strtolower((string)($account['approvalStatus'] ?? 'approved')), ['pending', 'rejected', 'suspended', 'disabled'], true);
+    $passOk = false;
+    if ($account && $isAdminRole && $statusOk) {
+        try {
+            $passOk = function_exists('oxyfitVerifyStoredPassword')
+                ? oxyfitVerifyStoredPassword($recoverPassword, (string)$account['password'])
+                : password_verify($recoverPassword, (string)$account['password']);
+        } catch (Throwable $e) {
+            $passOk = false;
+        }
+    }
+    if (!$account || !$isAdminRole || !$statusOk || !$passOk) {
+        setup_action_json(['success' => false, 'error' => 'Administrator credentials could not be verified for an active root/admin account. Recovery aborted; no files were written.'], 403);
+    }
+
+    // Write protected configuration only when missing (never overwrite existing config).
+    $configFile = __DIR__ . '/config/database.php';
+    $lockFile = __DIR__ . '/config/installed.lock';
+    require_once __DIR__ . '/includes/provisioning.php';
+    try {
+        if (!is_dir(__DIR__ . '/config')) {
+            if (!@mkdir(__DIR__ . '/config', 0755, true) && !is_dir(__DIR__ . '/config')) {
+                throw new RuntimeException('Unable to create config directory.');
+            }
+        }
+        if (!$configExists) {
+            if ($dbDriver === 'sqlite') {
+                $sqliteExport = ($sqlitePath === __DIR__ . '/oxyfit_manager.sqlite')
+                    ? "__DIR__ . '/../oxyfit_manager.sqlite'"
+                    : var_export($sqlitePath, true);
+            } else {
+                $sqliteExport = "(__DIR__ . '/../oxyfit_manager.sqlite')";
+            }
+            $configContent = "<?php\n" .
+                "// OxyFit - Production Database Configuration (verified existing-install recovery)\n\n" .
+                "define('DB_DRIVER', getenv('DB_DRIVER') ?: " . var_export($dbDriver, true) . ");\n" .
+                "define('DB_HOST', getenv('DB_HOST') ?: " . var_export($dbHost ?: '127.0.0.1', true) . ");\n" .
+                "define('DB_PORT', getenv('DB_PORT') ?: " . var_export($dbPort, true) . ");\n" .
+                "define('DB_NAME', getenv('DB_NAME') ?: " . var_export($dbName ?: 'oxyfit_manager', true) . ");\n" .
+                "define('DB_USER', getenv('DB_USER') ?: " . var_export($dbUser ?: 'root', true) . ");\n" .
+                "define('DB_PASS', getenv('DB_PASS') ?: " . var_export($dbPass, true) . ");\n" .
+                "define('DB_CHARSET', 'utf8mb4');\n\n" .
+                "define('SQLITE_FILE', getenv('SQLITE_FILE') ?: {$sqliteExport});\n" .
+                "define('JSON_DB_FILE', getenv('JSON_DB_FILE') ?: (__DIR__ . '/../db.json'));\n";
+            if (@file_put_contents($configFile, $configContent) === false) {
+                throw new RuntimeException('Unable to write config/database.php. Check /config directory permissions.');
+            }
+            @chmod($configFile, 0640);
+        }
+        if (!file_exists($lockFile)) {
+            if (@file_put_contents($lockFile, "INSTALLED_ON=" . date('c') . "\nRECOVERED_EXISTING=1\n") === false) {
+                throw new RuntimeException('Unable to write config/installed.lock. Check /config directory permissions.');
+            }
+            @chmod($lockFile, 0640);
+        }
+    } catch (Throwable $e) {
+        setup_action_json(['success' => false, 'error' => $e->getMessage()], 500);
+    }
+
+    $actor = [
+        'id' => (string)$account['id'],
+        'username' => (string)$account['username'],
+        'name' => (string)($account['name'] ?? ''),
+        'role' => $roleRaw,
+        'institutionId' => (string)($account['institutionId'] ?? 'inst_default'),
+        'branchId' => (string)($account['branchId'] ?? ''),
+    ];
+    try {
+        // Write the audit entry directly on the verified connection so recovery never
+        // triggers request-time migrations or opens a different/default database.
+        $auditId = function_exists('generateUuid') ? generateUuid('aud') : ('aud_' . bin2hex(random_bytes(8)));
+        $auditDetails = [
+            'state' => 'recovered',
+            'driver' => $dbDriver,
+            'tableCount' => (int)($schema['tableCount'] ?? 0),
+            'configWritten' => !$configExists,
+            'lockWritten' => true,
+            'status' => 'success',
+            'actorSnapshot' => [
+                'userId' => $actor['id'],
+                'username' => $actor['username'],
+                'name' => $actor['name'],
+                'role' => $actor['role'],
+                'institutionId' => $actor['institutionId'],
+                'branchId' => $actor['branchId'],
+            ],
+        ];
+        $auditStmt = $pdo->prepare("INSERT INTO audit_logs (id, institutionId, branchId, actorUserId, actorUsername, actorRole, module, action, entityType, entityId, summary, detailsJson, ipAddress, userAgent, isPrivateRoot, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $auditStmt->execute([
+            $auditId,
+            $actor['institutionId'] ?: 'inst_default',
+            $actor['branchId'] ?: null,
+            $actor['id'],
+            $actor['username'],
+            $actor['role'],
+            'deployment',
+            'installation_recovered',
+            'deployment',
+            'setup_recovery',
+            'Existing installation recovered by verifying database schema and administrator credentials.',
+            json_encode($auditDetails, JSON_UNESCAPED_UNICODE),
+            $clientIp,
+            function_exists('getClientUserAgent') ? getClientUserAgent() : null,
+            (strtolower($actor['username']) === 'root' || in_array($roleRaw, ['root', 'super_admin'], true)) ? 1 : 0,
+            date('c'),
+        ]);
+    } catch (Throwable $ignored) {}
+
+    $postState = setupDetectionState(null, ['setupMode' => true]);
+    $postPublic = setupPublicState($postState, 0);
+    $needsUpgrade = in_array((string)($postState['state'] ?? ''), ['upgrade_available', 'upgrade_failed', 'recovery_required'], true);
+    setup_action_json([
+        'success' => true,
+        'message' => 'Existing OxyFit installation verified and linked safely. No database tables or records were modified. Sign in with your administrator account and open Deployment to apply any pending upgrades.',
+        'state' => $postPublic,
+        'needsUpgrade' => $needsUpgrade,
+        'redirectUrl' => './',
+        'deploymentUrl' => './#deployment',
+    ], 200);
+}
+
 // Permanent Lockdown Check unless explicitly forced or not yet installed.
 // Forcing the wizard against an already-installed system requires a platform administrator.
 $force = isset($_GET['force']) && $_GET['force'] === '1';
@@ -1954,6 +2231,111 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <p>Verify that the correct database is configured and that the application files match the server. Ambiguous or incomplete states require administrator review before installing.</p>
             <?php endif; ?>
           </div>
+          <?php
+          $recoverConfigExists = is_file(__DIR__ . '/config/database.php') && filesize(__DIR__ . '/config/database.php') > 50;
+          $recoverStateKey = (string)($setupPreStatePublic['state'] ?? '');
+          $canRecoverExisting = !$installed && in_array($recoverStateKey, ['ambiguous', 'installation_incomplete'], true);
+          ?>
+          <?php if ($canRecoverExisting): ?>
+          <div id="setup-recover-box" class="bg-white p-4 rounded-[12px] border border-slate-200 space-y-3">
+            <div>
+              <div class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span class="material-symbols-outlined text-red-600 text-lg">link</span>
+                <span>Recover &amp; link existing installation</span>
+              </div>
+              <p class="text-[11px] text-slate-600 mt-1">If this database already contains a complete OxyFit installation, verify an existing ROOT or administrator account to restore the protected config/lock files safely. No tables or records are created, dropped or modified.</p>
+            </div>
+            <form id="setup-recover-form" autocomplete="off" class="space-y-3">
+              <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>" />
+              <?php if ($recoverConfigExists): ?>
+                <div class="p-2.5 rounded-[10px] bg-slate-50 border border-slate-200 text-[11px] text-slate-600">Existing <span class="font-mono">config/database.php</span> will be used as-is. Recovery will only verify the database and restore the missing installation lock.</div>
+              <?php else: ?>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label class="block text-[11px] font-semibold text-slate-700">Database driver
+                    <select name="db_driver" id="recover-db-driver" class="w-full mt-1" onchange="setupRecoverToggleDriver()">
+                      <option value="mysql">MySQL / MariaDB</option>
+                      <option value="sqlite">SQLite</option>
+                    </select>
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700" id="recover-sqlite-wrap" style="display:none">SQLite file path (inside app root)
+                    <input type="text" name="sqlite_file" id="recover-sqlite-file" class="w-full font-mono mt-1" placeholder="oxyfit_manager.sqlite" />
+                  </label>
+                </div>
+                <div id="recover-mysql-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Host
+                    <input type="text" name="db_host" class="w-full font-mono mt-1" placeholder="localhost" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Port
+                    <input type="text" name="db_port" class="w-full font-mono mt-1" placeholder="3306" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Name
+                    <input type="text" name="db_name" class="w-full font-mono mt-1" placeholder="oxyfit_manager" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Username
+                    <input type="text" name="db_user" class="w-full font-mono mt-1" autocomplete="off" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700 sm:col-span-2">DB Password
+                    <input type="password" name="db_pass" class="w-full font-mono mt-1" autocomplete="new-password" />
+                  </label>
+                </div>
+              <?php endif; ?>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT username
+                  <input type="text" name="recover_username" class="w-full font-mono mt-1" placeholder="root" autocomplete="username" required />
+                </label>
+                <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT password
+                  <input type="password" name="recover_password" class="w-full font-mono mt-1" autocomplete="current-password" required />
+                </label>
+              </div>
+              <button type="submit" id="setup-recover-submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                <span class="material-symbols-outlined text-sm">verified_user</span>
+                <span>Verify &amp; Recover Installation</span>
+              </button>
+              <div id="setup-recover-result" class="hidden p-3 rounded-[10px] text-xs border"></div>
+            </form>
+          </div>
+          <script>
+            function setupRecoverToggleDriver() {
+              var driver = (document.getElementById('recover-db-driver') || {}).value || 'mysql';
+              var mysqlWrap = document.getElementById('recover-mysql-fields');
+              var sqliteWrap = document.getElementById('recover-sqlite-wrap');
+              if (mysqlWrap) mysqlWrap.style.display = driver === 'mysql' ? '' : 'none';
+              if (sqliteWrap) sqliteWrap.style.display = driver === 'sqlite' ? '' : 'none';
+            }
+            (function () {
+              var form = document.getElementById('setup-recover-form');
+              if (!form) return;
+              form.addEventListener('submit', async function (ev) {
+                ev.preventDefault();
+                var btn = document.getElementById('setup-recover-submit');
+                var box = document.getElementById('setup-recover-result');
+                if (box) { box.className = 'hidden p-3 rounded-[10px] text-xs border'; box.textContent = ''; }
+                if (btn) btn.disabled = true;
+                try {
+                  var fd = new FormData(form);
+                  var res = await fetch('setup?action=recover_existing', { method: 'POST', credentials: 'same-origin', body: fd });
+                  var data = await res.json().catch(function () { return { success: false, error: 'Unexpected server response.' }; });
+                  if (!res.ok || !data.success) {
+                    throw new Error(data.error || 'Recovery failed.');
+                  }
+                  if (box) {
+                    box.className = 'p-3 rounded-[10px] text-xs border border-emerald-200 bg-emerald-50 text-emerald-900';
+                    box.innerHTML = '<strong class="block mb-1">Installation recovered</strong>' + (data.message || '') +
+                      '<div class="mt-2"><a class="font-semibold underline" href="./">Open portal sign-in</a></div>';
+                  }
+                  setTimeout(function () { window.location.href = data.redirectUrl || './'; }, 1400);
+                } catch (err) {
+                  if (box) {
+                    box.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900';
+                    box.textContent = err && err.message ? err.message : 'Recovery failed.';
+                  }
+                  if (btn) btn.disabled = false;
+                }
+              });
+              setupRecoverToggleDriver();
+            })();
+          </script>
+          <?php endif; ?>
         </div>
       <?php else: ?>
 
@@ -2798,8 +3180,72 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <div class="p-2.5 bg-white rounded-[12px] border border-amber-300 text-amber-900">
                 <strong>Fresh setup is blocked here to protect existing databases.</strong> Existing installations must be upgraded through the verified Deployment workflow in the administrator portal (Administration → Deployment). No tables will be dropped, reset or overwritten.
               </div>
+              <div class="p-3 bg-white rounded-[12px] border border-slate-200 space-y-2.5">
+                <div class="font-bold text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600 text-base">link</span><span>Recover &amp; link existing installation</span></div>
+                <p class="text-[11px] text-slate-600">If this database contains a complete OxyFit installation, verify an existing ROOT or administrator account to restore the protected config/lock files safely. No tables or records are created, dropped or modified.</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT username
+                    <input type="text" id="db-recover-username" class="w-full font-mono mt-1" placeholder="root" autocomplete="username" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT password
+                    <input type="password" id="db-recover-password" class="w-full font-mono mt-1" autocomplete="current-password" />
+                  </label>
+                </div>
+                <button type="button" id="db-recover-submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                  <span class="material-symbols-outlined text-sm">verified_user</span>
+                  <span>Verify &amp; Recover Installation</span>
+                </button>
+                <div id="db-recover-result" class="hidden p-3 rounded-[10px] text-xs border"></div>
+              </div>
             `;
             optionsContainer.classList.remove('hidden');
+            const recoverBtn = document.getElementById('db-recover-submit');
+            if (recoverBtn) {
+              recoverBtn.addEventListener('click', async function () {
+                const resultBox = document.getElementById('db-recover-result');
+                const ru = setupVal('db-recover-username');
+                const rp = document.getElementById('db-recover-password')?.value || '';
+                if (!ru || !rp) {
+                  if (resultBox) {
+                    resultBox.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900';
+                    resultBox.textContent = 'Enter the username and password of an existing OxyFit administrator or ROOT account.';
+                  }
+                  return;
+                }
+                recoverBtn.disabled = true;
+                if (resultBox) { resultBox.classList.add('hidden'); resultBox.textContent = ''; }
+                try {
+                  const rfd = new FormData();
+                  rfd.append('csrf_token', __OxyFit_SETUP_CSRF);
+                  rfd.append('db_driver', driver);
+                  rfd.append('db_host', host);
+                  rfd.append('db_port', port);
+                  rfd.append('db_name', name);
+                  rfd.append('db_user', user);
+                  rfd.append('db_pass', pass);
+                  rfd.append('sqlite_file', sqliteFile);
+                  rfd.append('recover_username', ru);
+                  rfd.append('recover_password', rp);
+                  const rres = await fetch('setup?action=recover_existing', { method: 'POST', credentials: 'same-origin', body: rfd });
+                  const rdata = await rres.json().catch(() => ({ success: false, error: 'Unexpected server response.' }));
+                  if (!rres.ok || !rdata.success) {
+                    throw new Error(rdata.error || 'Recovery failed.');
+                  }
+                  if (resultBox) {
+                    resultBox.className = 'p-3 rounded-[10px] text-xs border border-emerald-200 bg-emerald-50 text-emerald-900';
+                    resultBox.innerHTML = '<strong class="block mb-1">Installation recovered</strong>' + escSetupHtml(rdata.message || '') +
+                      '<div class="mt-2"><a class="font-semibold underline" href="./">Open portal sign-in</a></div>';
+                  }
+                  setTimeout(function () { window.location.href = rdata.redirectUrl || './'; }, 1400);
+                } catch (err) {
+                  if (resultBox) {
+                    resultBox.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900';
+                    resultBox.textContent = err && err.message ? err.message : 'Recovery failed.';
+                  }
+                  recoverBtn.disabled = false;
+                }
+              });
+            }
             isDbTestedAndVerified = false;
             updateStepUI();
             return false;

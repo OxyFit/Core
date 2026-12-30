@@ -43,6 +43,7 @@ function oxyfitDeploymentRouteRequireRoot(string $action = '', string $rateKeySu
             'restore_backup' => [3, 600],
             'restore_release' => [5, 300],
             'preview' => [40, 300],
+            'auto_upgrade' => [6, 300],
         ];
         [$maxHits, $window] = $limits[$action] ?? [30, 60];
         if (!checkRateLimit($key, $maxHits, $window)) {
@@ -240,6 +241,15 @@ function handleDeploymentRoutes($path, $method) {
             ];
         }
         $maxUploadBytes = oxyfitDeploymentMaxUploadBytes();
+        $upgradeCandidates = oxyfitDeploymentUpgradeCandidates($opts);
+        $pendingAutoUpgrade = null;
+        if (!empty($upgradeCandidates[0])) {
+            $pendingAutoUpgrade = [
+                'uploadId' => (string)$upgradeCandidates[0]['uploadId'],
+                'version' => (string)$upgradeCandidates[0]['version'],
+                'originalName' => (string)($upgradeCandidates[0]['originalName'] ?? 'release.zip'),
+            ];
+        }
         jsonResponse([
             'success' => true,
             'installation' => oxyfitDeploymentRouteStatePayload($state, $opts),
@@ -248,6 +258,11 @@ function handleDeploymentRoutes($path, $method) {
             'backups' => $backups,
             'releases' => $releases,
             'logs' => oxyfitDeploymentRouteLogs($opts),
+            'autoUpgrade' => [
+                'enabled' => true,
+                'policy' => 'Newer validated release packages are automatically previewed and applied through the verified deployment workflow whenever the installation is healthy and all checks pass.',
+                'pending' => $pendingAutoUpgrade,
+            ],
             'limits' => [
                 'maxUploadMb' => (int)round($maxUploadBytes / 1048576),
                 'phpUploadLimit' => (string)(ini_get('upload_max_filesize') ?: ''),
@@ -275,12 +290,49 @@ function handleDeploymentRoutes($path, $method) {
             ]);
         }
         logAudit('deployment', 'upload_accepted', 'deployment', (string)$res['uploadId'], 'Release ZIP uploaded and validated.', ['package' => (string)($res['meta']['preview']['sha256'] ?? ''), 'version' => (string)($res['meta']['version'] ?? '')], $user);
+        // Always auto-upgrade: a validated newer package is automatically previewed
+        // and applied through the full verified deployment workflow when safe.
+        $auto = oxyfitDeploymentAutoUpgrade($opts);
+        $autoClean = oxyfitDeploymentRouteClean($auto, $opts);
+        $message = 'Release package uploaded and validated safely.';
+        if (!empty($auto['ok']) && ($auto['status'] ?? '') === 'completed') {
+            $message = 'Release package uploaded, validated and automatically upgraded to v' . (string)($auto['toVersion'] ?? '');
+        } elseif (($auto['status'] ?? '') === 'blocked' || ($auto['status'] ?? '') === 'failed') {
+            $message = (string)($auto['message'] ?? $auto['error'] ?? 'Release package uploaded; automatic upgrade needs review.');
+        }
         jsonResponse([
             'success' => true,
-            'message' => 'Release package uploaded and validated safely.',
+            'message' => $message,
             'uploadId' => (string)$res['uploadId'],
             'upload' => oxyfitDeploymentRouteClean($res['meta'], $opts),
+            'autoUpgrade' => $autoClean,
         ]);
+    }
+
+    /* -------------------- Always auto-upgrade -------------------- */
+    if ($path === '/deployment/auto-upgrade' && $method === 'POST') {
+        $user = oxyfitDeploymentRouteRequireRoot('auto_upgrade');
+        $body = getJsonBody();
+        requireRootStepUp($body);
+        $opts = array_merge(oxyfitDeploymentRouteOpts($user), ['actorUsername' => (string)($user['username'] ?? 'root')]);
+        $res = oxyfitDeploymentAutoUpgrade($opts);
+        $clean = oxyfitDeploymentRouteClean($res, $opts);
+        $ok = !empty($res['ok']);
+        $status = (string)($res['status'] ?? '');
+        $statusCode = $ok ? 200 : (in_array($status, ['blocked', 'skipped'], true) ? 409 : 422);
+        $message = $ok
+            ? ($status === 'completed'
+                ? 'Verified automatic upgrade completed for v' . (string)($res['toVersion'] ?? '')
+                : (string)($res['message'] ?? 'Platform is already up to date.'))
+            : (string)($res['message'] ?? $res['error'] ?? 'Automatic upgrade was not applied.');
+        if ($status === 'completed' || $status === 'failed' || $status === 'blocked') {
+            logAudit('deployment', 'auto_upgrade_' . $status, 'deployment', (string)($res['runId'] ?? $res['uploadId'] ?? 'auto-upgrade'), $message, ['fromVersion' => (string)($res['fromVersion'] ?? ''), 'toVersion' => (string)($res['toVersion'] ?? '')], $user);
+        }
+        jsonResponse([
+            'success' => $ok,
+            'message' => $message,
+            'autoUpgrade' => $clean,
+        ], $statusCode);
     }
 
     /* -------------------- Preview package / migration plan -------------------- */

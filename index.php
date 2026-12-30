@@ -126,41 +126,16 @@ if ($isDemoHost) {
   <!-- ========================================== -->
   <div id="view-login" class="<?= $serverAuthUser ? 'hidden ' : '' ?>fixed inset-0 z-50 flex flex-col items-center justify-center p-4<?= ($brand['loginBackgroundUrl'] ?? '') !== '' ? ' has-login-bg' : '' ?>" style="<?= $serverAuthUser ? 'display:none;' : '' ?><?= ($brand['loginBackgroundUrl'] ?? '') !== '' ? '--login-bg-image:url(' . htmlspecialchars($brand['loginBackgroundUrl'], ENT_QUOTES, 'UTF-8') . ');' : '' ?>">
     <div class="bg-white/95 backdrop-blur-md w-full max-w-md rounded-xl shadow-2xl border border-slate-200 p-5 sm:p-8 space-y-6 oxy-login-card">
-      <div class="flex flex-col items-start text-left space-y-2">
-        <div id="login-logo-box" class="logo-display-full items-center justify-start mb-1 cursor-pointer<?= $brand['loginShowLogo'] ? ' flex' : ' hidden' ?>" role="button" tabindex="0" aria-label="Refresh page" title="Refresh Page" onclick="location.reload()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();location.reload();}">
-          <img id="login-logo" src="<?= $esc($brand['loginLogoUrl']) ?>" alt="<?= $esc($brand['loginTitle']) ?>" class="max-w-full max-h-full object-contain" onerror="this.onerror=null; this.src='assets/oxyfit-icon.png';" />
+      <div class="flex flex-col items-center text-center space-y-2">
+        <div id="login-logo-box" class="logo-display-full items-center justify-center mb-1 cursor-pointer<?= $brand['loginShowLogo'] ? ' flex' : ' hidden' ?>" role="button" tabindex="0" aria-label="Refresh page" title="Refresh Page" onclick="location.reload()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();location.reload();}">
+          <img id="login-logo" src="<?= $esc($brand['loginLogoUrl']) ?>" alt="<?= $esc($brand['loginTitle']) ?>" class="max-w-full max-h-full object-contain mx-auto" onerror="this.onerror=null; this.src='assets/oxyfit-icon.png';" />
         </div>
-        <h1 id="login-title-wrap" class="font-extrabold text-2xl text-slate-900 tracking-tight flex items-center justify-start gap-2 text-left<?= $brand['loginShowTitle'] ? '' : ' hidden' ?>">
+        <h1 id="login-title-wrap" class="font-extrabold text-2xl text-slate-900 tracking-tight flex items-center justify-center gap-2 text-center<?= $brand['loginShowTitle'] ? '' : ' hidden' ?>">
           <span id="login-app-title"><?= $esc($brand['loginTitle']) ?></span>
         </h1>
-        <p id="login-subtitle" class="text-xs text-slate-500 font-medium text-left<?= ($brand['loginSubtitle'] !== '' && $brand['loginShowSubtitle']) ? '' : ' hidden' ?>"><?= $esc($brand['loginSubtitle']) ?></p>
-        <span class="px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 shadow-sm<?= $brand['loginShowVersion'] ? '' : ' hidden' ?>" id="login-app-version-line">v<?= htmlspecialchars(APP_VERSION) ?></span>
+        <p id="login-subtitle" class="text-xs text-slate-500 font-medium text-center<?= ($brand['loginSubtitle'] !== '' && $brand['loginShowSubtitle']) ? '' : ' hidden' ?>"><?= $esc($brand['loginSubtitle']) ?></p>
+        <span class="px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 shadow-sm mx-auto<?= $brand['loginShowVersion'] ? '' : ' hidden' ?>" id="login-app-version-line">v<?= htmlspecialchars(APP_VERSION) ?></span>
       </div>
-
-      <!-- PROFESSIONAL SYSTEM INFO (public IP only + authoritative server time; graceful failure, non-blocking) -->
-      <section id="login-system-info" aria-label="Connection and system information" class="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-left">
-        <div class="min-w-0">
-          <div class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            <span class="material-symbols-outlined text-[14px] text-red-600" aria-hidden="true">public</span>
-            <span>Public IP</span>
-          </div>
-          <div id="login-public-ip" class="mt-0.5 text-[11px] font-mono font-semibold text-slate-800 truncate" aria-live="polite">Checking…</div>
-        </div>
-        <div class="min-w-0">
-          <div class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            <span class="material-symbols-outlined text-[14px] text-red-600" aria-hidden="true">schedule</span>
-            <span>Server Time (UTC)</span>
-          </div>
-          <div id="login-server-time" class="mt-0.5 text-[11px] font-mono font-semibold text-slate-800 truncate" aria-live="polite">—</div>
-        </div>
-        <div class="col-span-2 flex items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[10px] text-slate-500">
-          <span class="inline-flex items-center gap-1 min-w-0 truncate"><span class="material-symbols-outlined text-[13px] text-emerald-600" aria-hidden="true">verified_user</span>Secure encrypted session</span>
-          <span id="login-system-status" class="inline-flex items-center gap-1 font-semibold text-emerald-700 shrink-0">
-            <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
-            <span id="login-system-status-text">Online</span>
-          </span>
-        </div>
-      </section>
 
       <form id="login-form" class="space-y-4" onsubmit="return false;">
 <?php if ($isDemoHost): ?>
@@ -332,7 +307,11 @@ if ($isDemoHost) {
       </div>
     </div>
 
-    <p id="legal-copy" class="<?= $brand['legalContent'] !== '' ? '' : 'hidden' ?> mt-3 w-full max-w-md text-center text-[10px] leading-relaxed text-white/70 px-2"><?= $esc($brand['legalContent']) ?></p>
+    <p class="mt-4 w-full max-w-md text-center text-[11px] font-mono font-semibold text-white/80 px-2" aria-label="Current public IP address">
+      <span id="login-public-ip" aria-live="polite">Checking…</span>
+    </p>
+
+    <p id="legal-copy" class="<?= $brand['legalContent'] !== '' ? '' : 'hidden' ?> mt-2 w-full max-w-md text-center text-[10px] leading-relaxed text-white/70 px-2"><?= $esc($brand['legalContent']) ?></p>
 
     <!-- LIVE LOCAL CLOCK (bottom-right; browser timezone auto-detected, updates on timezone change) -->
     <div id="login-live-clock" class="oxy-login-clock" role="timer" aria-live="off" aria-label="Current local time">
@@ -956,7 +935,6 @@ if ($isDemoHost) {
             <p class="oxy-page-sub text-xs text-slate-500">Track every lead from first contact through follow-ups to a converted member.</p>
           </div>
           <div class="oxy-page-header-actions">
-            <button type="button" onclick="loadEnquiries()" class="oxy-btn-refresh"><span class="material-symbols-outlined">refresh</span>Refresh</button>
             <button type="button" data-perm="enquiries:create" onclick="openEnquiryCreateModal()" class="action-btn-write px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white font-semibold text-xs rounded-xl shadow transition flex items-center gap-1.5">
               <span class="material-symbols-outlined text-sm">person_add</span>
               <span>New Enquiry</span>
@@ -2417,7 +2395,7 @@ if ($isDemoHost) {
       <div id="view-admin-settings" class="tab-content hidden space-y-5">
         <div class="space-y-5">
           <!-- Area 0.5: Root-Only Multi-Branch Management (Single Organization) -->
-          <!-- Platform operator: tenant / institution management (ROOT only) -->
+          <!-- ROOT: tenant / institution management (ROOT only) -->
           <div id="admin-sec-institutions" class="admin-tab-area root-only-nav oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
@@ -4095,6 +4073,11 @@ if ($isDemoHost) {
 
               <div id="deploy-state-banner" class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">Loading installation state…</div>
 
+              <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div id="deploy-auto-upgrade-note" class="flex-1 p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-900">Always auto-upgrade is enabled: newer validated release packages are automatically previewed and applied through the verified deployment workflow when safe.</div>
+                <button type="button" data-oxy-save="1" data-required-root="1" onclick="deploymentRunAutoUpgrade()" class="oxy-btn oxy-btn-secondary shrink-0"><span class="material-symbols-outlined">upgrade</span><span>Run Auto-Upgrade</span></button>
+              </div>
+
               <div class="oxy-card-grid">
                 <div class="oxy-card"><span class="oxy-card-sub">Current application version</span><strong id="deploy-current-version" class="oxy-card-title">—</strong><span id="deploy-recorded-version" class="oxy-card-sub">—</span></div>
                 <div class="oxy-card"><span class="oxy-card-sub">Installation state</span><strong id="deploy-install-state" class="oxy-card-title">—</strong><span id="deploy-install-state-note" class="oxy-card-sub">—</span></div>
@@ -4231,7 +4214,7 @@ if ($isDemoHost) {
               <div class="oxy-section-head flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div>
                   <h3 class="flex items-center gap-2"><span class="material-symbols-outlined text-violet-600">dataset</span><span>Demo Data Management</span></h3>
-                  <p class="oxy-section-desc">Platform operator control of the clearly marked demo dataset (five records per applicable category). Demo records are isolated by batch markers and cleanup never touches genuine records.</p>
+                  <p class="oxy-section-desc">ROOT control of the clearly marked demo dataset (five records per applicable category). Demo records are isolated by batch markers and cleanup never touches genuine records.</p>
                 </div>
                 <button type="button" onclick="loadDemoDataStatus()" class="oxy-btn-refresh shrink-0"><span class="material-symbols-outlined">refresh</span><span>Refresh</span></button>
               </div>
@@ -4301,13 +4284,13 @@ if ($isDemoHost) {
             <form id="security-policy-form" class="space-y-4 text-xs" onsubmit="return false;">
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div><label class="font-semibold text-slate-700 block mb-1">Min password length</label><input type="number" id="sec-min-length" min="6" max="64" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Platform operator min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">ROOT min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Password history (users)</label><input type="number" id="sec-history" min="0" max="20" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Password history (platform admin)</label><input type="number" id="sec-root-history" min="0" max="20" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Password history (ROOT)</label><input type="number" id="sec-root-history" min="0" max="20" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Max failed logins</label><input type="number" id="sec-max-fails" min="3" max="50" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Platform operator max failed logins</label><input type="number" id="sec-root-max-fails" min="3" max="50" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">ROOT max failed logins</label><input type="number" id="sec-root-max-fails" min="3" max="50" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Lockout minutes</label><input type="number" id="sec-lockout" min="5" max="1440" class="w-full" /></div>
-                <div><label class="font-semibold text-slate-700 block mb-1">Platform operator lockout minutes</label><input type="number" id="sec-root-lockout" min="5" max="1440" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">ROOT lockout minutes</label><input type="number" id="sec-root-lockout" min="5" max="1440" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Step-up window (seconds)</label><input type="number" id="sec-stepup" min="60" max="7200" class="w-full" /></div>
               </div>
               <div class="flex flex-wrap gap-4">
@@ -4327,7 +4310,7 @@ if ($isDemoHost) {
             <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
               <div class="flex items-center justify-between gap-3">
                 <div>
-                  <strong class="text-slate-900 block">Platform Operator Multi-Factor Authentication (TOTP)</strong>
+                  <strong class="text-slate-900 block">ROOT Multi-Factor Authentication (TOTP)</strong>
                   <span id="sec-mfa-status" class="text-slate-600">Status: loading…</span>
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -4380,7 +4363,7 @@ if ($isDemoHost) {
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div><label class="block font-bold text-slate-700 mb-1">Public notes</label><textarea id="pp-notes" rows="2" class="w-full"></textarea></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Authorised pricing managers (usernames, one per line or comma separated)</label><textarea id="pp-pricing-managers" rows="2" class="w-full" placeholder="Administrator and platform operator accounts always have access"></textarea></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Authorised pricing managers (usernames, one per line or comma separated)</label><textarea id="pp-pricing-managers" rows="2" class="w-full" placeholder="Administrator and ROOT accounts always have access"></textarea></div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div><label class="block font-bold text-slate-700 mb-1">Configuration effective from</label><input id="pp-effective-from" type="date" class="w-full" /></div>

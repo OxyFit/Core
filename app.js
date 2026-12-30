@@ -800,7 +800,7 @@ if (document.readyState === 'loading') {
 const OXYFIT_ROLES = ['root', 'admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
 const OXYFIT_ASSIGNABLE_ROLES = ['admin', 'global_manager', 'branch_manager', 'staff', 'front_desk', 'member'];
 const OXYFIT_ROLE_LABELS = {
-  root: 'Platform Operator',
+  root: 'ROOT',
   admin: 'Administrator',
   global_manager: 'Global Manager',
   branch_manager: 'Branch Manager',
@@ -7122,7 +7122,7 @@ function renderManagerUsers() {
           <div class="flex items-center gap-2.5">
             <img class="w-8 h-8 rounded-[10px] object-cover border border-slate-200 bg-white shrink-0" src="${escHtml(u.avatar || DEFAULT_AVATAR)}" alt=""/>
             <div>
-              <div class="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5 min-w-0"><span class="truncate">${escHtml(u.name)}</span>${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[10px]">PRIMARY ${escHtml(isRoot ? 'PLATFORM OPERATOR' : 'ADMINISTRATOR')}</span>` : ''}</div>
+              <div class="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5 min-w-0"><span class="truncate">${escHtml(u.name)}</span>${isPrimary ? `<span class="px-1.5 py-0.5 text-[9px] font-mono bg-amber-100 text-amber-800 border border-amber-300 rounded-[10px]">PRIMARY ${escHtml(isRoot ? 'ROOT' : 'ADMINISTRATOR')}</span>` : ''}</div>
               <div class="text-[10px] font-mono text-slate-500">@${escHtml(u.username)}${u.email ? ' • ' + escHtml(u.email) : ''}</div>
             </div>
           </div>
@@ -7192,7 +7192,7 @@ function renderAdminUsersTable() {
     const rowLocked = isProtected || (!isRoot && isReserved);
     const badgeRole = isSuperAdminRole(roleKey) ? 'root' : (isMemberPortalRole(roleKey) ? 'member' : roleKey);
     const isPrimary = isRoot ? (unLow === 'root' || roleKey === 'root') : (unLow === 'admin' || roleKey === 'admin');
-    const primaryLabel = isRoot ? 'PRIMARY PLATFORM OPERATOR' : 'PRIMARY ADMINISTRATOR';
+    const primaryLabel = isRoot ? 'PRIMARY ROOT' : 'PRIMARY ADMINISTRATOR';
     return `
       <tr class="${isPrimary ? 'bg-amber-50/70 border-b-2 border-amber-200' : 'hover:bg-slate-50'} cursor-pointer ${st === 'retired' ? 'opacity-75 bg-slate-50/70' : ''}" onclick="if(!event.target.closest('button,a,.oxy-row-actions'))openStaffProfileModal('${escHtmlJs(u.id)}')">
         <td class="py-2.5 px-4 font-semibold">
@@ -7718,7 +7718,7 @@ window.closeAddStaffModal = function () { closeSpecificModal('add-staff-modal');
 // DYNAMIC DEPENDENT RBAC HINTS ON ROLE SELECTION
 // ==========================================
 const OXYFIT_ROLE_DESCRIPTIONS = {
-  root: 'Internal platform operator access across tenants, branches and platform settings.',
+  root: 'ROOT: internal platform-level access across tenants, branches and platform settings.',
   admin: 'Administrator: manages the organisation, branches, staff, members, configuration, subscriptions and permissions.',
   global_manager: 'Global Manager: runs authorised organisation-wide operations, assigned branches, reports, staff and members.',
   branch_manager: 'Branch Manager: manages assigned branches, staff, members, reports and branch settings.',
@@ -15606,6 +15606,15 @@ function deploymentRenderState(data) {
   setText('deploy-recorded-version', versions.recordedAppVersion ? 'Recorded installation: v' + versions.recordedAppVersion + (versions.ecosystemRelease ? ' · ' + versions.ecosystemRelease : '') : (versions.ecosystemRelease || 'Not recorded in database yet'));
   setText('deploy-install-state', String(inst.state || 'unknown').replace(/_/g, ' '));
   setText('deploy-install-state-note', inst.safeToUpgrade ? 'Safe to upgrade with verified workflow' : (inst.requiresAdminReview ? 'Requires administrator review' : 'No automatic upgrade'));
+  const autoCfg = (data && data.autoUpgrade) || {};
+  const autoEl = document.getElementById('deploy-auto-upgrade-note');
+  if (autoEl) {
+    const pendingAuto = autoCfg.pending;
+    autoEl.className = 'p-3 rounded-xl border text-xs ' + (pendingAuto ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900');
+    autoEl.innerHTML = pendingAuto
+      ? `<strong class="block mb-0.5">Auto-upgrade ready: v${deploymentEsc(pendingAuto.version || '')}</strong><span>Validated package "${deploymentEsc(pendingAuto.originalName || 'release.zip')}" is newer than the installed version and will be automatically previewed and applied through the verified workflow when all checks pass. Blocked or failed upgrades always remain for administrator review.</span>`
+      : `<strong class="block mb-0.5">Always auto-upgrade: enabled</strong><span>${deploymentEsc(autoCfg.policy || 'Newer validated release packages are automatically applied through the verified deployment workflow when safe.')}</span>`;
+  }
   setText('deploy-schema-version', versions.schemaVersion ? 'Schema ' + versions.schemaVersion : 'Schema not recorded');
   const reg = inst.registry || {};
   setText('deploy-registry-note', reg.hasRegistry ? `${Number(reg.completedCount || 0)}/${Number(reg.migrationCount || 0)} migrations recorded · ${versions.dbDriver ? String(versions.dbDriver).toUpperCase() : 'DB'}` : 'Migration registry not initialised yet (initialised safely on first deploy)');
@@ -15847,9 +15856,16 @@ window.deploymentUploadZip = async function () {
       return;
     }
     if (input) input.value = '';
+    const auto = data.autoUpgrade || {};
     showToast(data.message || 'Release package uploaded.');
     await loadDeploymentSection();
-    if (data.uploadId) await window.deploymentPreviewUpload(data.uploadId);
+    if (auto && auto.status === 'completed') {
+      showLightbox({ title: 'Automatic Upgrade Completed', message: data.message || 'Release package uploaded and automatically upgraded.', type: 'success' });
+    } else if (auto && (auto.status === 'blocked' || auto.status === 'failed')) {
+      showLightbox({ title: 'Automatic Upgrade Needs Review', message: data.message || auto.message || auto.error || 'Release package uploaded; automatic upgrade requires administrator review.', type: 'warning' });
+    } else if (data.uploadId) {
+      await window.deploymentPreviewUpload(data.uploadId);
+    }
     try { window.oxyStandardSaveDone?.(true); } catch (e) {}
   } catch (e) {
     try { window.oxyStandardSaveDone?.(false); } catch (_) {}
@@ -15932,6 +15948,40 @@ window.deploymentStartUpgrade = async function () {
   const uploadId = oxyDeploymentState.previewUploadId;
   if (!uploadId) { showToast('Preview an uploaded package first.', 'error'); return; }
   await window.deploymentDeployUpload(uploadId);
+};
+
+window.deploymentRunAutoUpgrade = async function () {
+  if (oxyDeploymentState.busy) return;
+  const password = await deploymentAskPassword(
+    'Run Automatic Verified Upgrade',
+    'Preview and apply the newest validated release package whose version is newer than the installed platform? The same verified backup, non-destructive migration, health-check and automatic code-rollback safeguards apply. Blocked or failed upgrades stop for review.',
+    'Run Auto-Upgrade'
+  );
+  if (!password) return;
+  oxyDeploymentState.busy = true;
+  try {
+    const res = await apiFetch('/api/deployment/auto-upgrade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmPassword: password })
+    });
+    const data = await res.json().catch(() => ({}));
+    const auto = data.autoUpgrade || {};
+    await loadDeploymentSection();
+    if (!res.ok || !data.success) {
+      showLightbox({ title: 'Automatic Upgrade Not Applied', message: data.message || data.error || auto.message || auto.error || 'Automatic upgrade requires administrator review.', type: 'warning' });
+      return;
+    }
+    if (auto.status === 'completed') {
+      showLightbox({ title: 'Automatic Upgrade Completed', message: data.message || 'Platform automatically upgraded safely.', type: 'success' });
+    } else {
+      showToast(data.message || 'Platform is already up to date.');
+    }
+  } catch (e) {
+    showToast('Network error while running automatic upgrade.', 'error');
+  } finally {
+    oxyDeploymentState.busy = false;
+  }
 };
 
 window.deploymentCreateBackup = async function () {

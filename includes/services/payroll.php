@@ -503,7 +503,7 @@ function oxyfitPayrollNextPayslipNo(PDO $db, string $institutionId, string $mont
 function oxyfitPayrollGeneratePayslip(PDO $db, string $itemId, array $user): array {
     if (!oxyfitPayrollCanManage($user, 'create')) throw new RuntimeException('403 Forbidden. Missing permission to generate payslips.');
     $instId = (string)($user['institutionId'] ?? 'inst_default');
-    $st = $db->prepare("SELECT i.*, p.month, p.status AS periodStatus FROM payroll_items i JOIN payroll_periods p ON p.id = i.periodId AND p.institutionId = i.institutionId WHERE i.id = ? AND i.institutionId = ? LIMIT 1");
+    $st = $db->prepare("SELECT i.*, p.month, p.status AS periodStatus, p.startDate AS periodStartDate, p.endDate AS periodEndDate FROM payroll_items i JOIN payroll_periods p ON p.id = i.periodId AND p.institutionId = i.institutionId WHERE i.id = ? AND i.institutionId = ? LIMIT 1");
     $st->execute([$itemId, $instId]);
     $item = $st->fetch(PDO::FETCH_ASSOC);
     if (!$item) throw new InvalidArgumentException('Payroll item not found.');
@@ -538,6 +538,8 @@ function oxyfitPayrollGeneratePayslip(PDO $db, string $itemId, array $user): arr
         $snapshot = [
             'payslipNo' => $payslipNo,
             'month' => $item['month'],
+            'periodStart' => (string)($item['periodStartDate'] ?? ''),
+            'periodEnd' => (string)($item['periodEndDate'] ?? ''),
             'issueDate' => date('Y-m-d'),
             'currency' => strtoupper((string)($profRow['currency'] ?? 'INR')) ?: 'INR',
             'employee' => [
@@ -633,55 +635,78 @@ function oxyfitPayrollPayslipPdf(array $payslip): string {
     $s = $payslip['snapshot'] ?? (json_decode((string)($payslip['snapshotJson'] ?? '{}'), true) ?: []);
     $emp = $s['employee'] ?? [];
     $employer = $s['employer'] ?? [];
-    $rows = [];
-    $maxRows = max(count($s['earnings'] ?? []), count($s['deductions'] ?? []));
-    $earn = array_values($s['earnings'] ?? []);
-    $ded = array_values($s['deductions'] ?? []);
-    for ($i = 0; $i < $maxRows; $i++) {
-        $rows[] = [
-            (string)($earn[$i]['component'] ?? ''),
-            isset($earn[$i]['amount']) ? number_format((float)$earn[$i]['amount'], 2) : '',
-            (string)($ded[$i]['component'] ?? ''),
-            isset($ded[$i]['amount']) ? number_format((float)$ded[$i]['amount'], 2) : '',
-        ];
+    $fmt = static fn($n) => number_format((float)$n, 2);
+
+    $earners = ['Base pay' => 0.0, 'Overtime' => 0.0, 'Bonus or commission' => 0.0, 'Allowance' => 0.0, 'Other earnings' => 0.0];
+    $deducts = ['Income tax' => 0.0, 'Retirement contribution' => 0.0, 'Insurance' => 0.0, 'Other deduction' => 0.0, 'Additional deduction' => 0.0];
+
+    foreach (($s['earnings'] ?? []) as $row) {
+        $name = strtolower(trim((string)($row['component'] ?? ($row['name'] ?? ''))));
+        $amt = (float)($row['amount'] ?? 0);
+        if ($amt == 0.0 && $name === '') continue;
+        if (strpos($name, 'overtime') !== false) $earners['Overtime'] += $amt;
+        elseif (strpos($name, 'bonus') !== false || strpos($name, 'commission') !== false || strpos($name, 'incentive') !== false) $earners['Bonus or commission'] += $amt;
+        elseif (strpos($name, 'allowance') !== false || strpos($name, 'hra') !== false || strpos($name, 'dearness') !== false) $earners['Allowance'] += $amt;
+        elseif (strpos($name, 'basic') !== false || strpos($name, 'base') !== false) $earners['Base pay'] += $amt;
+        else $earners['Other earnings'] += $amt;
     }
-    return oxyfitGenerateBrandedDocumentPdf([
-        'title' => 'Payslip',
-        'docNoLabel' => 'Payslip No.',
-        'docNo' => (string)($payslip['payslipNo'] ?? ($s['payslipNo'] ?? '')),
-        'meta' => [
-            ['Pay period', (string)($s['month'] ?? '')],
-            ['Issue date', (string)($payslip['issueDate'] ?? ($s['issueDate'] ?? ''))],
-            ['Currency', (string)($payslip['currency'] ?? ($s['currency'] ?? 'INR'))],
-            ['Payment method', (string)($s['paymentMethod'] ?? 'Bank Transfer')],
-        ],
-        'fromTitle' => 'Employer',
-        'fromLines' => array_values(array_filter([
-            (string)($employer['name'] ?? 'CONZEX GLOBAL PRIVATE LIMITED (Oxyfit)'),
-            (string)($employer['branch'] ?? ''),
-            (string)($employer['address'] ?? ''),
-        ])),
-        'toTitle' => 'Employee',
-        'toLines' => array_values(array_filter([
-            (string)($emp['name'] ?? ''),
-            trim('Employee Code: ' . (string)($emp['code'] ?? '')),
-            trim((string)($emp['designation'] ?? '') . (($emp['department'] ?? '') !== '' ? ' | ' . $emp['department'] : '')),
-            trim('PAN: ' . (string)($emp['pan'] ?? '') . ' | UAN: ' . (string)($emp['uan'] ?? '')),
-            trim('Bank: ' . (string)($emp['bankName'] ?? '') . ' ****' . (string)($emp['bankAccountLast4'] ?? '')),
-        ])),
-        'headers' => ['Earnings', 'Amount', 'Deductions', 'Amount'],
-        'colWidths' => [190, 70, 190, 65],
-        'rows' => $rows,
-        'totals' => [
-            ['Gross Pay', number_format((float)($payslip['gross'] ?? ($s['gross'] ?? 0)), 2)],
-            ['Total Deductions', number_format((float)($payslip['deductions'] ?? ($s['deductionsTotal'] ?? 0)), 2)],
-            ['Net Pay', number_format((float)($payslip['net'] ?? ($s['net'] ?? 0)), 2), true],
-        ],
-        'notesTitle' => 'Attendance & Notes',
-        'notes' => [
-            'Attendance days: ' . rtrim(rtrim(number_format((float)($emp['attendanceDays'] ?? 0), 2, '.', ''), '0'), '.') . ' | LOP days: ' . rtrim(rtrim(number_format((float)($emp['lopDays'] ?? 0), 2, '.', ''), '0'), '.'),
-            'This is a computer-generated payslip based on the approved payroll period and does not require a signature.',
-        ],
+    if (array_sum($earners) == 0.0) {
+        $baseSalary = (float)($s['baseSalary'] ?? 0);
+        $overtime = (float)($s['overtimeAmount'] ?? 0);
+        $bonus = (float)($s['bonuses'] ?? 0) + (float)($s['incentives'] ?? 0);
+        $allowance = (float)($s['allowances'] ?? 0);
+        if ($baseSalary != 0.0 || $overtime != 0.0 || $bonus != 0.0 || $allowance != 0.0) {
+            $earners['Base pay'] = $baseSalary;
+            $earners['Overtime'] = $overtime;
+            $earners['Bonus or commission'] = $bonus;
+            $earners['Allowance'] = $allowance;
+            $structuredSum = $baseSalary + $overtime + $bonus + $allowance;
+            $gross = (float)($payslip['gross'] ?? ($s['gross'] ?? 0));
+            if ($gross - $structuredSum > 0.009) $earners['Other earnings'] += round($gross - $structuredSum, 2);
+        }
+    }
+
+    foreach (($s['deductions'] ?? []) as $row) {
+        $name = strtolower(trim((string)($row['component'] ?? ($row['name'] ?? ''))));
+        $amt = (float)($row['amount'] ?? 0);
+        if ($amt == 0.0 && $name === '') continue;
+        if (strpos($name, 'income tax') !== false || strpos($name, 'tds') !== false || strpos($name, 'tax') !== false) $deducts['Income tax'] += $amt;
+        elseif (strpos($name, 'provident') !== false || strpos($name, 'pf') !== false || strpos($name, 'retirement') !== false || strpos($name, 'pension') !== false) $deducts['Retirement contribution'] += $amt;
+        elseif (strpos($name, 'insurance') !== false || strpos($name, 'esi') !== false || strpos($name, 'health') !== false) $deducts['Insurance'] += $amt;
+        elseif (strpos($name, 'other') !== false || strpos($name, 'leave') !== false || strpos($name, 'lop') !== false) $deducts['Other deduction'] += $amt;
+        else $deducts['Additional deduction'] += $amt;
+    }
+    if (array_sum($deducts) == 0.0) {
+        $leave = (float)($s['leaveDeduction'] ?? 0);
+        $other = (float)($s['otherDeductions'] ?? 0);
+        if ($leave != 0.0 || $other != 0.0) {
+            $deducts['Other deduction'] = $leave;
+            $deducts['Additional deduction'] = $other;
+        }
+    }
+
+    $periodStart = trim((string)($s['periodStart'] ?? ''));
+    $periodEnd = trim((string)($s['periodEnd'] ?? ''));
+    $payPeriod = ($periodStart !== '' && $periodEnd !== '') ? ($periodStart . ' - ' . $periodEnd) : (string)($s['month'] ?? '');
+    $employerName = trim((string)($employer['name'] ?? ''));
+    if ($employerName === '' || stripos($employerName, 'CONZEX') === false) $employerName = 'CONZEX GLOBAL PRIVATE LIMITED';
+
+    return oxyfitPayslipTemplatePdf([
+        'employer' => $employerName,
+        'payPeriod' => $payPeriod,
+        'employee' => (string)($emp['name'] ?? ''),
+        'payDate' => (string)($payslip['issueDate'] ?? ($s['issueDate'] ?? '')),
+        'employeeId' => (string)($emp['code'] ?? ($emp['id'] ?? '')),
+        'currency' => strtoupper((string)($payslip['currency'] ?? ($s['currency'] ?? 'INR'))) ?: 'INR',
+        'role' => (string)($emp['designation'] ?? ''),
+        'department' => (string)($emp['department'] ?? ''),
+        'earnings' => array_values($earners),
+        'deductions' => array_values($deducts),
+        'grossPay' => (float)($payslip['gross'] ?? ($s['gross'] ?? array_sum($earners))),
+        'totalDeductions' => (float)($payslip['deductions'] ?? ($s['deductionsTotal'] ?? array_sum($deducts))),
+        'netPay' => (float)($payslip['net'] ?? ($s['net'] ?? 0)),
+        'paymentMethod' => (string)($s['paymentMethod'] ?? ''),
+        'paymentReference' => (string)($s['paymentRef'] ?? ''),
     ]);
 }
 

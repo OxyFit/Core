@@ -386,25 +386,40 @@ function oxyfitInvoiceCancel(PDO $db, string $invoiceId, array $body, array $use
 }
 
 function oxyfitInvoicePdf(array $invoice, array $org = []): string {
-    $currency = (string)($invoice['currency'] ?? 'INR');
+    $currency = strtoupper((string)($invoice['currency'] ?? 'INR')) ?: 'INR';
     $fmt = static fn($n) => number_format((float)$n, 2);
-    $rows = [];
+    $items = [];
+    $computedSubtotal = 0.0;
     foreach (($invoice['items'] ?? []) as $it) {
-        $rows[] = [
-            (string)$it['description'] . (!empty($it['hsnSac']) ? ' (HSN/SAC ' . $it['hsnSac'] . ')' : ''),
-            rtrim(rtrim(number_format((float)$it['quantity'], 2, '.', ''), '0'), '.'),
-            $fmt($it['rate']),
-            $fmt($it['discountAmount']),
-            rtrim(rtrim(number_format((float)$it['taxRate'], 2, '.', ''), '0'), '.') . '%',
-            $fmt($it['lineTotal']),
+        $qty = (float)($it['quantity'] ?? 0);
+        $rate = (float)($it['rate'] ?? 0);
+        $amount = round($qty * $rate, 2);
+        $computedSubtotal += $amount;
+        $items[] = [
+            'description' => (string)($it['description'] ?? '') . (!empty($it['hsnSac']) ? ' (HSN/SAC ' . $it['hsnSac'] . ')' : ''),
+            'quantity' => $qty,
+            'unitPrice' => $rate,
+            'amount' => $amount,
         ];
     }
-    $orgName = (string)($org['name'] ?? 'CONZEX GLOBAL PRIVATE LIMITED (Oxyfit)');
-    $fromLines = array_values(array_filter([
-        $orgName,
-        (string)($org['address'] ?? ''),
-        !empty($org['gstin']) ? 'GSTIN: ' . $org['gstin'] : (strpos($orgName, 'CONZEX') !== false ? 'GSTIN: 27AAMCC0247J1ZK' : ''),
-    ]));
+    $subtotal = (float)($invoice['subtotal'] ?? 0);
+    if ($subtotal <= 0 && $computedSubtotal > 0) $subtotal = round($computedSubtotal, 2);
+    $discount = (float)($invoice['discountAmount'] ?? 0);
+    $taxAmount = (float)($invoice['taxAmount'] ?? 0);
+    $taxRate = (float)($invoice['taxRate'] ?? 0);
+    if ($taxRate <= 0 && $taxAmount > 0) {
+        $base = max(0.01, $subtotal - $discount);
+        $taxRate = round(($taxAmount / $base) * 100, 2);
+    }
+    $taxRateLabel = rtrim(rtrim(number_format($taxRate, 2, '.', ''), '0'), '.') . '%';
+    $total = (float)($invoice['total'] ?? ($subtotal - $discount + $taxAmount));
+
+    $orgName = trim((string)($org['name'] ?? ''));
+    $fromLines = ['CONZEX GLOBAL PRIVATE LIMITED', 'Trading as Oxyfit', 'enquiry@oxyfit.org'];
+    if ($orgName !== '' && stripos($orgName, 'CONZEX') === false) {
+        $fromLines = array_values(array_filter([$orgName, 'Trading as Oxyfit', (string)($org['address'] ?? ''), !empty($org['gstin']) ? 'GSTIN ' . $org['gstin'] : '', 'enquiry@oxyfit.org']));
+    }
+    $supplierGstin = trim((string)($org['gstin'] ?? '')) ?: '27AAMCC0247J1ZK';
     $toLines = array_values(array_filter([
         (string)($invoice['customerName'] ?? ''),
         (string)($invoice['billingAddress'] ?? ''),
@@ -412,37 +427,31 @@ function oxyfitInvoicePdf(array $invoice, array $org = []): string {
         (string)($invoice['customerPhone'] ?? ''),
         !empty($invoice['customerGstin']) ? 'GSTIN: ' . $invoice['customerGstin'] : '',
     ]));
-    return oxyfitGenerateBrandedDocumentPdf([
-        'title' => 'Invoice',
-        'docNoLabel' => 'Invoice No.',
-        'docNo' => (string)$invoice['invoiceNo'],
-        'meta' => [
-            ['Invoice date', (string)($invoice['invoiceDate'] ?? '')],
-            ['Due date', (string)($invoice['dueDate'] ?? '')],
-            ['Currency', $currency],
-            ['Payment status', strtoupper((string)($invoice['paymentStatus'] ?? 'unpaid'))],
-        ],
-        'fromTitle' => 'From',
+    $paymentDetails = [];
+    if ($discount > 0) $paymentDetails[] = 'Discount: ' . $fmt($discount);
+    if (!empty($invoice['notes'])) $paymentDetails[] = trim((string)$invoice['notes']);
+    if (!empty($invoice['terms'])) $paymentDetails[] = trim((string)$invoice['terms']);
+    $paymentDetails[] = 'Payment status: ' . strtoupper((string)($invoice['paymentStatus'] ?? 'unpaid')) . ' | Paid: ' . $fmt($invoice['paidAmount'] ?? 0) . ' | Balance: ' . $fmt($invoice['balance'] ?? ($total - (float)($invoice['paidAmount'] ?? 0)));
+    if (($invoice['status'] ?? '') === 'cancelled') {
+        $paymentDetails[] = 'CANCELLED: ' . (string)($invoice['cancelReason'] ?? '');
+    }
+
+    return oxyfitInvoiceTemplatePdf([
+        'documentTitle' => 'INVOICE',
+        'invoiceNo' => (string)($invoice['invoiceNo'] ?? ''),
+        'issueDate' => (string)($invoice['invoiceDate'] ?? ''),
+        'dueDate' => (string)($invoice['dueDate'] ?? ''),
+        'reference' => trim((string)($invoice['reference'] ?? '')),
+        'currency' => $currency,
+        'supplierGstin' => $supplierGstin,
         'fromLines' => $fromLines,
-        'toTitle' => 'Bill To',
         'toLines' => $toLines,
-        'headers' => ['Description', 'Qty', 'Rate', 'Discount', 'Tax', 'Amount'],
-        'colWidths' => [235, 42, 70, 62, 42, 76],
-        'rows' => $rows,
-        'totals' => [
-            ['Subtotal', $fmt($invoice['subtotal'])],
-            ['Discount', $fmt($invoice['discountAmount'])],
-            ['Tax', $fmt($invoice['taxAmount'])],
-            ['Invoice Total', $fmt($invoice['total']), true],
-            ['Paid', $fmt($invoice['paidAmount'])],
-            ['Balance Due', $fmt($invoice['balance']), true],
-        ],
-        'notesTitle' => 'Notes & Terms',
-        'notes' => array_values(array_filter([
-            (string)($invoice['notes'] ?? ''),
-            (string)($invoice['terms'] ?? ''),
-            ($invoice['status'] ?? '') === 'cancelled' ? 'CANCELLED: ' . (string)($invoice['cancelReason'] ?? '') : '',
-        ])),
+        'items' => $items,
+        'subtotal' => $subtotal,
+        'taxRateLabel' => $taxRateLabel,
+        'taxAmount' => $taxAmount,
+        'totalDue' => $total,
+        'paymentDetails' => $paymentDetails,
     ]);
 }
 

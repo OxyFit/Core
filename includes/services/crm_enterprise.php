@@ -87,9 +87,27 @@ function oxyfitCrmRealignFollowups(PDO $db, string $enquiryId, string $newOwnerI
     try {
         $st = $db->prepare("UPDATE crm_followups SET assignedTo = ?, assignedName = ?, ownerUserId = COALESCE(ownerUserId, ?), updatedAt = ? WHERE enquiryId = ? AND status IN ('pending', 'rescheduled')");
         $st->execute([$newOwnerId !== '' ? $newOwnerId : null, $newOwnerName !== '' ? $newOwnerName : null, $newOwnerId !== '' ? $newOwnerId : null, date('c'), $enquiryId]);
+        oxyfitCrmSyncNextFollowup($db, $enquiryId);
         return $st->rowCount();
     } catch (Throwable $e) {
         return 0;
+    }
+}
+
+/**
+ * Keep the lead's nextFollowUpAt aligned with the earliest open follow-up so
+ * lead lists, dashboards and calendars never show stale follow-up dates.
+ */
+function oxyfitCrmSyncNextFollowup(PDO $db, string $enquiryId): ?string {
+    try {
+        $st = $db->prepare("SELECT MIN(dueAt) FROM crm_followups WHERE enquiryId = ? AND status IN ('pending', 'rescheduled') AND dueAt IS NOT NULL AND dueAt <> ''");
+        $st->execute([$enquiryId]);
+        $next = $st->fetchColumn();
+        $next = ($next === false || $next === null || $next === '') ? null : (string)$next;
+        $db->prepare("UPDATE enquiries SET nextFollowUpAt = ?, updatedAt = ? WHERE id = ?")->execute([$next, date('c'), $enquiryId]);
+        return $next;
+    } catch (Throwable $e) {
+        return null;
     }
 }
 
@@ -337,6 +355,10 @@ function oxyfitCrmProcessDueReturns(PDO $db, ?string $institutionId = null, ?str
         oxyfitCrmRealignFollowups($db, (string)$own['enquiryId'], $returnId, $returnName, 'auto-return');
         $db->prepare("INSERT INTO enquiry_activities (id, enquiryId, institutionId, branchId, activityType, subject, note, actorId, actorName, performerId, performerName, ownershipSnapshotJson, createdAt) VALUES (?, ?, ?, ?, 'auto_return', ?, ?, 'system', 'System', 'system', 'System', ?, ?)")
             ->execute([generateUuid('ena'), $own['enquiryId'], $instId, $own['branchId'] ?? 'HQ', 'Temporary handover auto-returned', "Returned from {$curId} to {$returnName}", json_encode(['originalOwnerId' => $returnId, 'currentOwnerId' => $returnId, 'handoverType' => 'auto_return']), $nowStr]);
+        try {
+            $db->prepare("UPDATE crm_handovers SET status = 'auto_returned', endedAt = ?, endedReason = ? WHERE institutionId = ? AND enquiryId = ? AND status = 'active' AND handoverType <> 'permanent'")
+                ->execute([$nowStr, 'Automatic return after temporary handover expiry', $instId, $own['enquiryId']]);
+        } catch (Throwable $e) {}
         logAudit('crm', 'handover_auto_returned', 'enquiry', (string)$own['enquiryId'], "Temporary handover auto-returned to {$returnName}.", ['from' => $curId, 'to' => $returnId], null, $instId, $own['branchId'] ?? null);
         $out['returned']++;
         $out['items'][] = ['enquiryId' => $own['enquiryId'], 'returnedTo' => $returnId];
@@ -357,18 +379,19 @@ function oxyfitCrmAddFollowup(PDO $db, array $body, array $user): array {
     if ($assignedTo !== '') {
         $u = oxyfitCrmUserSummary($db, $assignedTo, $instId);
         if (!$u) throw new InvalidArgumentException('Assigned follow-up user not found.');
+        if (normalizeRoleKey((string)($u['role'] ?? '')) === 'member') throw new InvalidArgumentException('Members cannot be assigned CRM follow-ups.');
         $assignedTo = (string)$u['id'];
         $assignedName = (string)$u['name'];
     }
     $priority = strtolower(trim((string)($body['priority'] ?? 'normal')));
     if (!in_array($priority, ['low', 'normal', 'high', 'urgent'], true)) $priority = 'normal';
     $channel = strtolower(trim((string)($body['channel'] ?? 'call')));
-    if (!in_array($channel, ['call', 'meeting', 'email', 'whatsapp', 'task', 'note'], true)) $channel = 'call';
+    if (!in_array($channel, ['call', 'meeting', 'email', 'whatsapp', 'visit', 'sms', 'task', 'note'], true)) $channel = 'call';
     $id = generateUuid('fol');
     $now = date('c');
     $db->prepare("INSERT INTO crm_followups (id, institutionId, branchId, enquiryId, ownerUserId, ownerName, assignedTo, assignedName, dueAt, status, priority, channel, notes, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)")
         ->execute([$id, $instId, $enq['branchId'] ?? 'HQ', $enq['id'], $ownership['currentOwnerId'] ?? null, $ownership['currentOwnerName'] ?? null, $assignedTo ?: null, $assignedName ?: null, $due, $priority, $channel, trim((string)($body['notes'] ?? '')), (string)($user['id'] ?? ''), $now, $now]);
-    $db->prepare("UPDATE enquiries SET nextFollowUpAt = ?, updatedAt = ? WHERE id = ?")->execute([$due, $now, $enq['id']]);
+    oxyfitCrmSyncNextFollowup($db, (string)$enq['id']);
     // Also record timeline activity
     $db->prepare("INSERT INTO enquiry_activities (id, enquiryId, institutionId, branchId, activityType, subject, note, nextFollowUpAt, channel, actorId, actorName, actorRole, performerId, performerName, dueAt, ownershipSnapshotJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, 'followup', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         ->execute([generateUuid('ena'), $enq['id'], $instId, $enq['branchId'] ?? 'HQ', 'Follow-up scheduled', trim((string)($body['notes'] ?? 'Follow-up')), $due, $channel, (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), (string)($user['role'] ?? ''), (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), $due, json_encode(oxyfitCrmOwnershipSnapshot($ownership)), $now, $now]);
@@ -387,22 +410,28 @@ function oxyfitCrmCompleteFollowup(PDO $db, string $id, array $body, array $user
     $status = strtolower(trim((string)($body['status'] ?? 'completed')));
     if (!in_array($status, ['completed', 'cancelled', 'rescheduled', 'no_response'], true)) $status = 'completed';
     $now = date('c');
+    if ($status === 'rescheduled' && empty($body['rescheduleAt'])) throw new InvalidArgumentException('A new due date/time is required to reschedule a follow-up.');
     $due = !empty($body['rescheduleAt']) ? oxyfitCrmNormDate($body['rescheduleAt']) : null;
-    $newNotes = trim((string)($f['notes'] ?? '')) . "\n[Outcome: {$status}] " . trim((string)($body['outcome'] ?? ''));
-    $db->prepare("UPDATE crm_followups SET status = ?, notes = ?, completedAt = ?, completedBy = ?, dueAt = COALESCE(?, dueAt), updatedAt = ? WHERE id = ?")
-        ->execute([$status, $newNotes, $now, (string)($user['id'] ?? ''), $due, $now, $id]);
+    if ($status === 'rescheduled' && !$due) throw new InvalidArgumentException('Invalid reschedule date/time.');
+    $outcomeText = trim((string)($body['outcome'] ?? ''));
+    if ($outcomeText === '' && !empty($body['notes'])) $outcomeText = trim((string)$body['notes']);
+    $newNotes = trim((string)($f['notes'] ?? ''));
+    if ($outcomeText !== '') $newNotes = trim($newNotes . "\n[Outcome: {$status}] " . $outcomeText);
+    $db->prepare("UPDATE crm_followups SET status = ?, outcome = ?, notes = ?, completedAt = ?, completedBy = ?, dueAt = COALESCE(?, dueAt), updatedAt = ? WHERE id = ?")
+        ->execute([$status, $outcomeText !== '' ? $outcomeText : null, $newNotes, $now, (string)($user['id'] ?? ''), $due, $now, $id]);
     $enq = oxyfitCrmFindEnquiry($db, (string)$f['enquiryId'], $instId);
     if ($enq) {
         $ownership = oxyfitCrmEnsureOwnership($db, $enq, $user);
         $db->prepare("INSERT INTO enquiry_activities (id, enquiryId, institutionId, branchId, activityType, subject, note, actorId, actorName, actorRole, performerId, performerName, completedAt, ownershipSnapshotJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, 'followup', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            ->execute([generateUuid('ena'), $enq['id'], $instId, $enq['branchId'] ?? 'HQ', "Follow-up {$status}", trim((string)($body['outcome'] ?? '')), (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), (string)($user['role'] ?? ''), (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), $now, json_encode(oxyfitCrmOwnershipSnapshot($ownership)), $now, $now]);
+            ->execute([generateUuid('ena'), $enq['id'], $instId, $enq['branchId'] ?? 'HQ', "Follow-up {$status}", $outcomeText, (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), (string)($user['role'] ?? ''), (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), $now, json_encode(oxyfitCrmOwnershipSnapshot($ownership)), $now, $now]);
         // Actual follower tracking
         $db->prepare("UPDATE crm_lead_ownership SET actualFollowerId = COALESCE(actualFollowerId, ?), updatedAt = ? WHERE institutionId = ? AND enquiryId = ? AND isActive = 1")
             ->execute([(string)($user['id'] ?? ''), $now, $instId, $enq['id']]);
         $db->prepare("UPDATE enquiries SET lastActivityAt = ?, updatedAt = ? WHERE id = ?")->execute([$now, $now, $enq['id']]);
+        oxyfitCrmSyncNextFollowup($db, (string)$enq['id']);
     }
-    logAudit('crm', 'followup_' . $status, 'enquiry', (string)($f['enquiryId'] ?? ''), "Follow-up {$id} marked {$status}.", ['outcome' => $body['outcome'] ?? ''], $user, $instId, $f['branchId'] ?? null);
-    return ['id' => $id, 'status' => $status];
+    logAudit('crm', 'followup_' . $status, 'enquiry', (string)($f['enquiryId'] ?? ''), "Follow-up {$id} marked {$status}.", ['outcome' => $outcomeText, 'rescheduleAt' => $due], $user, $instId, $f['branchId'] ?? null);
+    return ['id' => $id, 'status' => $status, 'outcome' => $outcomeText];
 }
 
 function oxyfitCrmAddActivity(PDO $db, array $body, array $user): array {
@@ -412,6 +441,7 @@ function oxyfitCrmAddActivity(PDO $db, array $body, array $user): array {
     if (!isRootUser($user)) assertBranchAccess($user, (string)($enq['branchId'] ?? 'HQ'), $instId);
     $ownership = oxyfitCrmEnsureOwnership($db, $enq, $user);
     $type = strtolower(trim((string)($body['activityType'] ?? 'note')));
+    if ($type === 'comment') $type = 'internal_comment';
     if (!in_array($type, ['call', 'meeting', 'email', 'whatsapp', 'reminder', 'task', 'internal_comment', 'note', 'sms', 'followup'], true)) {
         throw new InvalidArgumentException('Unsupported activity type.');
     }
@@ -652,6 +682,36 @@ function oxyfitCrmPatchLead(PDO $db, string $enquiryId, array $body, array $user
             $params[] = trim((string)$body[$key]) !== '' ? trim((string)$body[$key]) : null;
         }
     }
+    // Core editable lead fields from the lead detail form (name, contact, notes, priority, next follow-up).
+    if (array_key_exists('name', $body)) {
+        $name = trim((string)$body['name']);
+        if ($name === '') throw new InvalidArgumentException('Lead name is required.');
+        $fields[] = 'name = ?';
+        $params[] = $name;
+    }
+    foreach (['phone', 'email', 'source', 'interest', 'notes'] as $coreKey) {
+        if (array_key_exists($coreKey, $body)) {
+            $fields[] = "{$coreKey} = ?";
+            $params[] = trim((string)$body[$coreKey]);
+        }
+    }
+    if (array_key_exists('email', $body)) {
+        $em = strtolower(trim((string)$body['email']));
+        if ($em !== '' && !filter_var($em, FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('Enter a valid email address.');
+    }
+    if (array_key_exists('priority', $body)) {
+        $pr = strtolower(trim((string)$body['priority']));
+        if (!in_array($pr, ['low', 'normal', 'high', 'urgent'], true)) $pr = 'normal';
+        $fields[] = 'priority = ?';
+        $params[] = $pr;
+    }
+    if (array_key_exists('nextFollowUpAt', $body)) {
+        $nextFollow = trim((string)($body['nextFollowUpAt'] ?? ''));
+        $normalizedNext = $nextFollow !== '' ? (oxyfitCrmNormDate($nextFollow) ?? '') : '';
+        if ($nextFollow !== '' && $normalizedNext === '') throw new InvalidArgumentException('Invalid next follow-up date/time.');
+        $fields[] = 'nextFollowUpAt = ?';
+        $params[] = $normalizedNext !== '' ? $normalizedNext : null;
+    }
     if (array_key_exists('score', $body)) {
         $fields[] = 'score = ?';
         $params[] = max(0, min(100, (int)$body['score']));
@@ -861,8 +921,18 @@ function oxyfitCrmBuildReports(PDO $db, array $user, array $filters = []): array
     // Transfers / temporary handovers detail
     $transfers = [];
     try {
-        $tStmt = $db->prepare("SELECT * FROM crm_handovers WHERE institutionId = ? ORDER BY createdAt DESC LIMIT 200");
-        $tStmt->execute([$instId]);
+        $tWhere = ['institutionId = ?'];
+        $tParams = [$instId];
+        if (!isRootUser($user) && !isTenantAdmin($user)) {
+            $scoped = getScopedBranchIds($user, $db);
+            if (is_array($scoped)) {
+                if (empty($scoped)) $tWhere[] = '1=0';
+                else { $in = implode(',', array_fill(0, count($scoped), '?')); $tWhere[] = "branchId IN ($in)"; foreach ($scoped as $b) $tParams[] = $b; }
+            }
+        }
+        if (!empty($filters['branch']) && $filters['branch'] !== 'all') { $tWhere[] = 'branchId = ?'; $tParams[] = $filters['branch']; }
+        $tStmt = $db->prepare("SELECT * FROM crm_handovers WHERE " . implode(' AND ', $tWhere) . " ORDER BY createdAt DESC LIMIT 200");
+        $tStmt->execute($tParams);
         $transfers = $tStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     } catch (Throwable $e) {}
 

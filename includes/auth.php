@@ -81,7 +81,7 @@ function isAssignableRoleKey($role) {
 function roleDisplayLabel($role) {
     $r = normalizeRoleKey($role);
     $labels = [
-        'root' => 'Platform Operator',
+        'root' => 'ROOT',
         'admin' => 'Administrator',
         'global_manager' => 'Global Manager',
         'branch_manager' => 'Branch Manager',

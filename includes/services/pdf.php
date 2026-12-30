@@ -479,9 +479,9 @@ function oxyfitGenerateBrandedDocumentPdf(array $doc): string {
     // Footer legal block
     $footerLines = array_values(array_filter(array_map('strval', (array)($doc['footerLines'] ?? []))));
     if (empty($footerLines)) {
-        $footerLines = [
+        $footerLines = function_exists('oxyfitPdfTemplateFooterLines') ? oxyfitPdfTemplateFooterLines() : [
             'CONZEX GLOBAL PRIVATE LIMITED',
-            'Registered office: Flat No. D-403, Atulya Nirman, Kate Wasti, Punawale, Pune City, Maharashtra, India, 411033',
+            'Registered office  Flat No.D-403, Atulya Nirman, Kate Wasti, Punawale, Pune, Pune City, Maharashtra, India, 411033',
             'CIN U62090PN2024PTC233073  |  GSTIN 27AAMCC0247J1ZK',
             'www.oxyfit.org  |  enquiry@oxyfit.org',
         ];
@@ -546,6 +546,355 @@ function oxyfitGenerateBrandedDocumentPdf(array $doc): string {
     }
     $pdf .= "trailer << /Size " . ($maxObj + 1) . " /Root 1 0 R >>\nstartxref\n{$xrefPos}\n%%EOF";
     return $pdf;
+}
+
+
+// ============================================================================
+// Official OxyFit finance templates (assets/brandkit/finance/oxyfit-invoice.xlsx
+// and oxyfit-payslip.xlsx). Pure PHP; Brand Kit source files are never modified.
+// ============================================================================
+
+function oxyfitPdfTemplateFooterLines(): array {
+    return [
+        'CONZEX GLOBAL PRIVATE LIMITED',
+        'Registered office  Flat No.D-403, Atulya Nirman, Kate Wasti, Punawale, Pune, Pune City, Maharashtra, India, 411033',
+        'CIN U62090PN2024PTC233073  |  GSTIN 27AAMCC0247J1ZK',
+        'www.oxyfit.org  |  enquiry@oxyfit.org',
+    ];
+}
+
+function oxyfitPdfBuildBinary(array $pageStreams, ?array $logo): string {
+    $objects = [];
+    $objects[1] = "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj";
+    $objects[3] = "3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj";
+    $objects[4] = "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> endobj";
+    $nextId = 6;
+    $imageRef = '';
+    if ($logo && !empty($logo['idat'])) {
+        $imgId = 5;
+        $imageRef = "/XObject << /ImLogo {$imgId} 0 R >>";
+        $objects[$imgId] = "{$imgId} 0 obj << /Type /XObject /Subtype /Image /Width {$logo['width']} /Height {$logo['height']} /ColorSpace /{$logo['colorspace']} /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors {$logo['colors']} /BitsPerComponent 8 /Columns {$logo['width']} >> /Length " . strlen($logo['idat']) . " >> stream\n{$logo['idat']}\nendstream endobj";
+    }
+    $resources = "/Font << /F1 3 0 R /F2 4 0 R >> {$imageRef}";
+    $pageIds = [];
+    foreach ($pageStreams as $stream) {
+        $pageId = $nextId++;
+        $contentId = $nextId++;
+        $pageIds[] = $pageId;
+        $len = strlen($stream);
+        $objects[$pageId] = "{$pageId} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << {$resources} >> /Contents {$contentId} 0 R >> endobj";
+        $objects[$contentId] = "{$contentId} 0 obj << /Length {$len} >> stream\n{$stream}\nendstream endobj";
+    }
+    $kids = implode(' ', array_map(static fn($id) => "{$id} 0 R", $pageIds));
+    $objects[2] = "2 0 obj << /Type /Pages /Kids [{$kids}] /Count " . count($pageIds) . " >> endobj";
+    ksort($objects);
+    $pdf = "%PDF-1.4\n";
+    $maxObj = max(array_keys($objects));
+    $offsetMap = [];
+    for ($i = 1; $i <= $maxObj; $i++) {
+        if (!isset($objects[$i])) continue;
+        $offsetMap[$i] = strlen($pdf);
+        $pdf .= $objects[$i] . "\n";
+    }
+    $xrefPos = strlen($pdf);
+    $pdf .= "xref\n0 " . ($maxObj + 1) . "\n0000000000 65535 f \n";
+    for ($i = 1; $i <= $maxObj; $i++) {
+        if (!isset($objects[$i])) { $pdf .= "0000000000 65535 f \n"; continue; }
+        $pdf .= sprintf("%010d 00000 n \n", $offsetMap[$i]);
+    }
+    $pdf .= "trailer << /Size " . ($maxObj + 1) . " /Root 1 0 R >>\nstartxref\n{$xrefPos}\n%%EOF";
+    return $pdf;
+}
+
+class OxyfitPdfCanvas {
+    public array $pages = [];
+    public array $current = [];
+    public array $ink = [0.059, 0.090, 0.169];
+    public array $muted = [0.392, 0.455, 0.545];
+    public array $lineColor = [0.886, 0.910, 0.941];
+    public array $soft = [0.973, 0.980, 0.988];
+    public array $accent = [0.855, 0.035, 0.176];
+    public function rgb(array $c): string { return sprintf('%.3F %.3F %.3F', $c[0], $c[1], $c[2]); }
+    public function text(string $str, float $x, float $y, float $size = 9.0, bool $bold = false, ?array $color = null, bool $rightAlign = false): void {
+        if ($rightAlign) $x = max(28.0, $x - strlen($str) * $size * 0.5);
+        $c = $color ?? $this->ink;
+        $font = $bold ? 'F2' : 'F1';
+        $this->current[] = sprintf('q %s rg BT /%s %.2f Tf %.2f %.2f Td (%s) Tj ET Q', $this->rgb($c), $font, $size, $x, $y, pdfEscapeText($str));
+    }
+    public function rect(float $x, float $y, float $w, float $h, array $color): void {
+        $this->current[] = sprintf('q %s rg %.2f %.2f %.2f %.2f re f Q', $this->rgb($color), $x, $y, $w, $h);
+    }
+    public function line(float $x1, float $y1, float $x2, float $y2, array $color, float $width = 0.7): void {
+        $this->current[] = sprintf('q %s RG %.2f w %.2f %.2f m %.2f %.2f l S Q', $this->rgb($color), $width, $x1, $y1, $x2, $y2);
+    }
+    public function logo(?array $logo, float $x, float $topY, float $maxH = 30.0): void {
+        if (!$logo || empty($logo['idat'])) return;
+        $h = $maxH;
+        $w = $h * ($logo['width'] / max(1, $logo['height']));
+        if ($w > 52) { $w = 52.0; $h = 52 * ($logo['height'] / max(1, $logo['width'])); }
+        $this->current[] = sprintf('q 1 1 1 rg %.2f %.2f %.2f %.2f re f Q', $x, $topY - $h, $w, $h);
+        $this->current[] = sprintf('q %.2f 0 0 %.2f %.2f %.2f cm /ImLogo Do Q', $w, $h, $x, $topY - $h);
+    }
+    public function wrap(string $str, int $maxChars): array {
+        $str = trim(preg_replace('/\s+/', ' ', $str));
+        if ($str === '') return [];
+        $out = []; $lineStr = '';
+        foreach (explode(' ', $str) as $word) {
+            $cand = $lineStr === '' ? $word : ($lineStr . ' ' . $word);
+            if (strlen($cand) <= $maxChars) { $lineStr = $cand; continue; }
+            if ($lineStr !== '') $out[] = $lineStr;
+            if (strlen($word) > $maxChars) {
+                foreach (str_split($word, $maxChars) as $chunk) $out[] = $chunk;
+                $lineStr = '';
+            } else { $lineStr = $word; }
+        }
+        if ($lineStr !== '') $out[] = $lineStr;
+        return $out;
+    }
+    public function footer(): void {
+        $fl = oxyfitPdfTemplateFooterLines();
+        $fy = 66.0;
+        $this->line(36, 82, 559, 82, $this->lineColor, 0.6);
+        foreach ($fl as $idx => $fline) {
+            $this->text($fline, 36, $fy, $idx === 0 ? 7.8 : 7.2, $idx === 0, $idx === 0 ? $this->ink : $this->muted);
+            $fy -= 10.5;
+        }
+    }
+    public function newPage(): void {
+        $this->footer();
+        $this->pages[] = implode("\n", $this->current);
+        $this->current = [];
+    }
+    public function finish(): array {
+        $this->footer();
+        $this->pages[] = implode("\n", $this->current);
+        $this->current = [];
+        return $this->pages;
+    }
+}
+
+function oxyfitInvoiceTemplatePdf(array $data): string {
+    $c = new OxyfitPdfCanvas();
+    $logo = null;
+    $logoFile = oxyfitPdfFindLogoFile();
+    if ($logoFile) $logo = oxyfitPdfPngInfo($logoFile);
+    $fmt = static fn($n) => number_format((float)$n, 2);
+    $fmtQty = static fn($n) => rtrim(rtrim(number_format((float)$n, 2, '.', ''), '0'), '.');
+    $W = 595.0;
+
+    $drawTop = static function (bool $first) use ($c, $logo, $W, $data): void {
+        $y = 790.0;
+        $c->logo($logo, 36, $y, 28.0);
+        $title = (string)($data['documentTitle'] ?? 'INVOICE');
+        $c->text($title, $W - 36, $y - 6, 22, true, $c->accent, true);
+        if (!$first) {
+            $c->text('Continued', 100, $y - 8, 9, false, $c->muted);
+        } else {
+            $c->text((string)($data['supplierName'] ?? 'CONZEX GLOBAL PRIVATE LIMITED'), 100, $y - 4, 9.5, true, $c->ink);
+            $c->text('Trading as Oxyfit', 100, $y - 16, 7.8, false, $c->muted);
+        }
+        $c->line(36, 766, $W - 36, 766, $c->accent, 1.6);
+    };
+    $metaRow = static function (float $yy, string $label, string $value, float $x, float $vx) use ($c): void {
+        $c->text($label, $x, $yy, 7.0, true, $c->muted);
+        $c->text($value !== '' ? $value : '-', $vx, $yy, 8.8, true, $c->ink);
+    };
+    $tableHead = static function (float &$yy) use ($c, $W): void {
+        $c->rect(36, $yy - 5, $W - 72, 20, $c->soft);
+        $c->line(36, $yy + 15, $W - 36, $yy + 15, $c->lineColor, 0.5);
+        $c->text('SERVICE OR ITEM', 42, $yy, 7.2, true, $c->ink);
+        $c->text('QTY', 385, $yy, 7.2, true, $c->ink, true);
+        $c->text('UNIT PRICE', 470, $yy, 7.2, true, $c->ink, true);
+        $c->text('AMOUNT', 553, $yy, 7.2, true, $c->ink, true);
+        $yy -= 22;
+    };
+
+    $drawTop(true);
+    $y = 738.0;
+    $metaRow($y, 'Invoice number', (string)($data['invoiceNo'] ?? ''), 36, 145);
+    $metaRow($y, 'Issue date', (string)($data['issueDate'] ?? ''), 320, 430);
+    $y -= 24;
+    $metaRow($y, 'Reference', (string)($data['reference'] ?? ''), 36, 145);
+    $metaRow($y, 'Due date', (string)($data['dueDate'] ?? ''), 320, 430);
+    $y -= 24;
+    $metaRow($y, 'Currency', (string)($data['currency'] ?? 'INR'), 36, 145);
+    $metaRow($y, 'Supplier GSTIN', (string)($data['supplierGstin'] ?? '27AAMCC0247J1ZK'), 320, 430);
+
+    $y -= 34;
+    $fromLines = array_values(array_filter(array_map('strval', (array)($data['fromLines'] ?? []))));
+    if (empty($fromLines)) $fromLines = ['CONZEX GLOBAL PRIVATE LIMITED', 'Trading as Oxyfit', 'enquiry@oxyfit.org'];
+    $toLines = array_values(array_filter(array_map('strval', (array)($data['toLines'] ?? []))));
+    if (empty($toLines)) $toLines = ['-'];
+    $c->text('FROM', 36, $y, 7.4, true, $c->accent);
+    $c->text('BILL TO', 310, $y, 7.4, true, $c->accent);
+    $c->line(36, $y - 6, 290, $y - 6, $c->lineColor, 0.5);
+    $c->line(310, $y - 6, 559, $y - 6, $c->lineColor, 0.5);
+    $yy = $y - 20;
+    foreach ($fromLines as $idx => $fl) {
+        $c->text($fl, 36, $yy, $idx === 0 ? 9.0 : 8.0, $idx === 0, $idx === 0 ? $c->ink : $c->muted);
+        $yy -= 11;
+    }
+    $yy2 = $y - 20;
+    foreach ($toLines as $idx => $tl) {
+        foreach ($c->wrap($tl, 44) as $wrapped) {
+            $c->text($wrapped, 310, $yy2, $idx === 0 ? 9.0 : 8.0, $idx === 0, $idx === 0 ? $c->ink : $c->muted);
+            $yy2 -= 11;
+        }
+    }
+    $y = min($yy, $yy2) - 14;
+
+    $tableHead($y);
+    $items = array_values((array)($data['items'] ?? []));
+    if (empty($items)) {
+        $c->text('No line items.', 42, $y, 8.5, false, $c->muted);
+        $y -= 18;
+    }
+    foreach ($items as $it) {
+        $descLines = $c->wrap((string)($it['description'] ?? ''), 56);
+        if (empty($descLines)) $descLines = [''];
+        $rowH = max(18.0, count($descLines) * 11 + 7);
+        if ($y - $rowH < 160) {
+            $c->newPage();
+            $drawTop(false);
+            $y = 730.0;
+            $tableHead($y);
+        }
+        $ly = $y;
+        foreach ($descLines as $li => $dl) {
+            $c->text($dl, 42, $ly, 8.4, $li === 0);
+            $ly -= 11;
+        }
+        $c->text($fmtQty($it['quantity'] ?? 0), 385, $y, 8.4, false, null, true);
+        $c->text($fmt($it['unitPrice'] ?? 0), 470, $y, 8.4, false, null, true);
+        $c->text($fmt($it['amount'] ?? 0), 553, $y, 8.4, true, null, true);
+        $c->line(36, $y - $rowH + 9, 559, $y - $rowH + 9, [0.941, 0.953, 0.973], 0.5);
+        $y -= $rowH;
+    }
+    $y -= 18;
+
+    $totalsStart = $y;
+    $labels = ['Subtotal', 'Tax rate', 'Tax amount', 'TOTAL DUE'];
+    $values = [
+        $fmt($data['subtotal'] ?? 0),
+        (string)($data['taxRateLabel'] ?? '0%'),
+        $fmt($data['taxAmount'] ?? 0),
+        $fmt($data['totalDue'] ?? 0),
+    ];
+    $ty = $totalsStart;
+    foreach ($labels as $idx => $label) {
+        $isTotal = $idx === 3;
+        if ($isTotal) {
+            $c->rect(340, $ty - 8, 219, 20, $c->soft);
+            $c->line(340, $ty + 12, 559, $ty + 12, $c->lineColor, 0.6);
+        }
+        $c->text($label, 348, $ty, $isTotal ? 9.6 : 8.4, $isTotal, $isTotal ? $c->ink : $c->muted);
+        $c->text($values[$idx], 553, $ty, $isTotal ? 10.6 : 8.8, true, $isTotal ? $c->accent : $c->ink, true);
+        $ty -= $isTotal ? 26 : 16;
+    }
+
+    $payLines = array_values(array_filter(array_map('strval', (array)($data['paymentDetails'] ?? []))));
+    $c->text('PAYMENT DETAILS', 36, $totalsStart, 7.4, true, $c->accent);
+    $py = $totalsStart - 14;
+    if (empty($payLines)) $payLines = ['Payment details available on request.'];
+    foreach ($payLines as $pl) {
+        foreach ($c->wrap($pl, 50) as $wl) {
+            if ($py < 112) break;
+            $c->text($wl, 36, $py, 7.8, false, $c->muted);
+            $py -= 10.5;
+        }
+    }
+    $y = min($ty, $py) - 10;
+    if ($y < 120) {
+        $c->newPage();
+        $drawTop(false);
+    }
+    $pages = $c->finish();
+    return oxyfitPdfBuildBinary($pages, $logo);
+}
+
+function oxyfitPayslipTemplatePdf(array $data): string {
+    $c = new OxyfitPdfCanvas();
+    $logo = null;
+    $logoFile = oxyfitPdfFindLogoFile();
+    if ($logoFile) $logo = oxyfitPdfPngInfo($logoFile);
+    $W = 595.0;
+    $fmt = static fn($n) => number_format((float)$n, 2);
+
+    $c->logo($logo, 36, 790, 28.0);
+    $c->text('PAYSLIP', $W - 36, 784, 22, true, $c->accent, true);
+    $c->text('CONZEX GLOBAL PRIVATE LIMITED', 100, 786, 9.5, true, $c->ink);
+    $c->text('Trading as Oxyfit', 100, 774, 7.8, false, $c->muted);
+    $c->line(36, 762, $W - 36, 762, $c->accent, 1.6);
+
+    $metaRow = static function (float $yy, string $label, string $value, float $x, float $vx) use ($c): void {
+        $c->text($label, $x, $yy, 7.0, true, $c->muted);
+        $c->text($value !== '' ? $value : '-', $vx, $yy, 8.8, true, $c->ink);
+    };
+    $y = 738.0;
+    $metaRow($y, 'Employer', (string)($data['employer'] ?? 'CONZEX GLOBAL PRIVATE LIMITED'), 36, 145);
+    $metaRow($y, 'Pay period', (string)($data['payPeriod'] ?? ''), 320, 425);
+    $y -= 24;
+    $metaRow($y, 'Employee', (string)($data['employee'] ?? ''), 36, 145);
+    $metaRow($y, 'Pay date', (string)($data['payDate'] ?? ''), 320, 425);
+    $y -= 24;
+    $metaRow($y, 'Employee ID', (string)($data['employeeId'] ?? ''), 36, 145);
+    $metaRow($y, 'Currency', (string)($data['currency'] ?? 'INR'), 320, 425);
+    $y -= 24;
+    $metaRow($y, 'Role', (string)($data['role'] ?? ''), 36, 145);
+    $metaRow($y, 'Department', (string)($data['department'] ?? ''), 320, 425);
+
+    $y -= 30;
+    $earnLabels = ['Base pay', 'Overtime', 'Bonus or commission', 'Allowance', 'Other earnings'];
+    $dedLabels = ['Income tax', 'Retirement contribution', 'Insurance', 'Other deduction', 'Additional deduction'];
+    $earnings = array_values((array)($data['earnings'] ?? []));
+    $deductions = array_values((array)($data['deductions'] ?? []));
+
+    $c->rect(36, $y - 5, 250, 20, $c->soft);
+    $c->rect(320, $y - 5, 239, 20, $c->soft);
+    $c->line(36, $y + 15, 286, $y + 15, $c->lineColor, 0.5);
+    $c->line(320, $y + 15, 559, $y + 15, $c->lineColor, 0.5);
+    $c->text('EARNINGS', 42, $y, 7.4, true, $c->accent);
+    $c->text('DEDUCTIONS', 326, $y, 7.4, true, $c->accent);
+    $y -= 22;
+    $rowCount = 5;
+    for ($i = 0; $i < $rowCount; $i++) {
+        $rowY = $y - $i * 18;
+        $c->text($earnLabels[$i], 42, $rowY, 8.4, false, $c->ink);
+        $c->text($fmt($earnings[$i] ?? 0), 280, $rowY, 8.4, true, $c->ink, true);
+        $c->text($dedLabels[$i], 326, $rowY, 8.4, false, $c->ink);
+        $c->text($fmt($deductions[$i] ?? 0), 553, $rowY, 8.4, true, $c->ink, true);
+        $c->line(36, $rowY - 6, 286, $rowY - 6, [0.941, 0.953, 0.973], 0.4);
+        $c->line(320, $rowY - 6, 559, $rowY - 6, [0.941, 0.953, 0.973], 0.4);
+    }
+    $y -= ($rowCount - 1) * 18 + 26;
+
+    $c->rect(36, $y - 7, 250, 20, $c->soft);
+    $c->rect(320, $y - 7, 239, 20, $c->soft);
+    $c->line(36, $y + 13, 286, $y + 13, $c->lineColor, 0.6);
+    $c->line(320, $y + 13, 559, $y + 13, $c->lineColor, 0.6);
+    $c->text('GROSS PAY', 42, $y, 9.2, true, $c->ink);
+    $c->text($fmt($data['grossPay'] ?? 0), 280, $y, 9.6, true, $c->ink, true);
+    $c->text('TOTAL DEDUCTIONS', 326, $y, 9.2, true, $c->ink);
+    $c->text($fmt($data['totalDeductions'] ?? 0), 553, $y, 9.6, true, $c->ink, true);
+    $y -= 34;
+
+    $c->rect(320, $y - 7, 239, 24, $c->accent);
+    $c->text('NET PAY', 326, $y, 10.2, true, [1, 1, 1]);
+    $c->text($fmt($data['netPay'] ?? 0), 553, $y, 11.6, true, [1, 1, 1], true);
+    $y -= 42;
+
+    $c->text('PAYMENT RECORD', 36, $y, 7.4, true, $c->accent);
+    $c->line(36, $y - 6, 559, $y - 6, $c->lineColor, 0.5);
+    $y -= 22;
+    $c->text('Method', 36, $y, 7.0, true, $c->muted);
+    $c->text((string)($data['paymentMethod'] ?? '') ?: '-', 145, $y, 8.8, true, $c->ink);
+    $c->text('Reference', 330, $y, 7.0, true, $c->muted);
+    $c->text((string)($data['paymentReference'] ?? '') ?: '-', 440, $y, 8.8, true, $c->ink);
+    $y -= 34;
+
+    $c->text('Confidential payroll record', 36, max(100.0, min($y, 130.0)), 8.0, false, $c->muted);
+    $pages = $c->finish();
+    return oxyfitPdfBuildBinary($pages, $logo);
 }
 
 function oxyfitOutputPdfDownload(string $filename, string $pdfBytes, bool $inline = false): void {

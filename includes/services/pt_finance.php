@@ -528,37 +528,59 @@ function oxyfitPtRefundOrAdjust(PDO $db, string $invoiceId, array $body, array $
 }
 
 function oxyfitPtClientInvoicePdf(array $invoice): string {
-    $itemRows = [];
+    $currency = strtoupper((string)($invoice['currency'] ?? 'INR')) ?: 'INR';
+    $fmt = static fn($n) => number_format((float)$n, 2);
+    $items = [];
+    $computedSubtotal = 0.0;
     foreach (($invoice['items'] ?? []) as $it) {
-        $itemRows[] = [ (string)$it['description'], (string)(0 + $it['quantity']), number_format((float)$it['unitRate'], 2), number_format((float)$it['discount'], 2), (string)(0 + $it['taxRate']) . '%', number_format((float)$it['lineTotal'], 2) ];
+        $qty = (float)($it['quantity'] ?? 0);
+        $rate = (float)($it['unitRate'] ?? ($it['rate'] ?? 0));
+        $amount = round($qty * $rate, 2);
+        $computedSubtotal += $amount;
+        $items[] = [
+            'description' => (string)($it['description'] ?? 'Personal Training'),
+            'quantity' => $qty,
+            'unitPrice' => $rate,
+            'amount' => $amount,
+        ];
     }
-    return oxyfitGenerateBrandedDocumentPdf([
-        'title' => 'Tax Invoice',
-        'docNoLabel' => 'Invoice No.',
-        'docNo' => (string)$invoice['invoiceNo'],
-        'meta' => [
-            ['Issue date', (string)($invoice['issueDate'] ?? '')],
-            ['Due date', (string)($invoice['dueDate'] ?? '')],
-            ['Currency', (string)($invoice['currency'] ?? 'INR')],
-            ['Status', strtoupper((string)($invoice['status'] ?? 'issued'))],
-        ],
-        'fromTitle' => 'From',
-        'fromLines' => ['CONZEX GLOBAL PRIVATE LIMITED (Oxyfit)', 'Personal Training Services', 'GSTIN 27AAMCC0247J1ZK'],
-        'toTitle' => 'Bill To',
-        'toLines' => array_values(array_filter([(string)$invoice['clientName'], (string)($invoice['clientEmail'] ?? ''), (string)($invoice['clientPhone'] ?? '')])),
-        'headers' => ['Description', 'Qty', 'Rate', 'Discount', 'Tax', 'Amount'],
-        'colWidths' => [230, 40, 75, 65, 45, 80],
-        'rows' => $itemRows,
-        'totals' => [
-            ['Subtotal', number_format((float)$invoice['subtotal'], 2)],
-            ['Discount', number_format((float)$invoice['discount'], 2)],
-            ['Tax', number_format((float)$invoice['taxAmount'], 2)],
-            ['Total Due', number_format((float)$invoice['total'], 2), true],
-            ['Paid', number_format((float)$invoice['paidAmount'], 2)],
-            ['Balance', number_format((float)$invoice['balance'], 2), true],
-        ],
-        'notesTitle' => 'Notes',
-        'notes' => array_values(array_filter([(string)($invoice['notes'] ?? '')])),
+    $subtotal = (float)($invoice['subtotal'] ?? 0);
+    if ($subtotal <= 0 && $computedSubtotal > 0) $subtotal = round($computedSubtotal, 2);
+    $discount = (float)($invoice['discount'] ?? 0);
+    $taxAmount = (float)($invoice['taxAmount'] ?? 0);
+    $taxRate = (float)($invoice['taxRate'] ?? 0);
+    if ($taxRate <= 0 && $taxAmount > 0) {
+        $base = max(0.01, $subtotal - $discount);
+        $taxRate = round(($taxAmount / $base) * 100, 2);
+    } elseif ($taxRate <= 0) {
+        // Derive from line items when header tax is zero but item-level tax exists.
+        foreach (($invoice['items'] ?? []) as $it) {
+            $tr = (float)($it['taxRate'] ?? 0);
+            if ($tr > 0) { $taxRate = $tr; break; }
+        }
+    }
+    $taxRateLabel = rtrim(rtrim(number_format($taxRate, 2, '.', ''), '0'), '.') . '%';
+    $total = (float)($invoice['total'] ?? ($subtotal - $discount + $taxAmount));
+    $paymentDetails = [];
+    $paymentDetails[] = 'Payment status: ' . strtoupper((string)($invoice['status'] ?? 'issued')) . ' | Paid: ' . $fmt($invoice['paidAmount'] ?? 0) . ' | Balance: ' . $fmt($invoice['balance'] ?? ($total - (float)($invoice['paidAmount'] ?? 0)));
+    if ($discount > 0) $paymentDetails[] = 'Discount: ' . $fmt($discount);
+    if (!empty($invoice['notes'])) $paymentDetails[] = trim((string)$invoice['notes']);
+    return oxyfitInvoiceTemplatePdf([
+        'documentTitle' => 'INVOICE',
+        'invoiceNo' => (string)($invoice['invoiceNo'] ?? ''),
+        'issueDate' => (string)($invoice['issueDate'] ?? ''),
+        'dueDate' => (string)($invoice['dueDate'] ?? ''),
+        'reference' => trim((string)($invoice['packageId'] ?? ($invoice['invoiceType'] ?? ''))) ?: trim((string)($invoice['trainerId'] ?? '')),
+        'currency' => $currency,
+        'supplierGstin' => '27AAMCC0247J1ZK',
+        'fromLines' => ['CONZEX GLOBAL PRIVATE LIMITED', 'Trading as Oxyfit', 'enquiry@oxyfit.org'],
+        'toLines' => array_values(array_filter([(string)($invoice['clientName'] ?? ''), (string)($invoice['clientEmail'] ?? ''), (string)($invoice['clientPhone'] ?? '')])),
+        'items' => $items,
+        'subtotal' => $subtotal,
+        'taxRateLabel' => $taxRateLabel,
+        'taxAmount' => $taxAmount,
+        'totalDue' => $total,
+        'paymentDetails' => $paymentDetails,
     ]);
 }
 

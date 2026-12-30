@@ -51,7 +51,8 @@ All suites exited with code `0`. **Total: 1058 assertions/checks passed, 0 faile
 - `GET /` returned HTTP 200 SPA shell with enterprise CSS/JS references.
 - `GET /api/public/system-info` returned 200 JSON with `serverTimestampUtc`, server timezone/offset, version `2.1.0` and graceful public-IP unavailable fallback.
 - Unauthenticated `GET /api/health` and `GET /api/enterprise/crm/leads` returned 401 without data.
-- Headless Chrome login page rendered `#login-system-info` with Public IP/Server Time and no runtime errors.
+- Headless Chrome login page rendered the centered brand header, public IP below the card (`#login-public-ip`) and live local clock (`#login-live-clock`) with no runtime errors; server-time/system-info panel removed.
+- Setup recovery and always-auto-upgrade suites cover verified existing-database recovery, deployment safety gates, version-history sync and automatic cron/post-upload upgrade paths.
 - Headless Chrome authenticated Administrator login succeeded (`role=admin`, dashboard), `#nav-enterprise-link` opened Enterprise Workspace, `/api/enterprise/dashboard` returned 200, Role Dashboard rendered 23 authorized section buttons from live DB data with **0 console/runtime errors**.
 
 Full manual/runtime evidence: `audit/enterprise/16-manual-testing-results.md`.

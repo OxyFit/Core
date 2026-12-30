@@ -234,6 +234,23 @@ function handleEnterpriseCrmRoutes($path, $method) {
         if (!$enq) jsonError('Lead not found.', 404);
         if (!isRootUser($user)) assertBranchAccess($user, (string)($enq['branchId'] ?? 'HQ'), $instId);
         $ownership = oxyfitCrmEnsureOwnership($db, $enq, $user);
+        $nameFor = static function (string $uid) use ($db, $instId): string {
+            if ($uid === '') return '';
+            $u = oxyfitCrmUserSummary($db, $uid, $instId);
+            return $u ? (string)($u['name'] ?? $uid) : $uid;
+        };
+        $ownership['currentOwnerName'] = (string)($ownership['currentOwnerName'] ?? '') ?: $nameFor((string)($ownership['currentOwnerId'] ?? ''));
+        $ownership['originalOwnerName'] = (string)($ownership['originalOwnerName'] ?? '') ?: $nameFor((string)($ownership['originalOwnerId'] ?? ''));
+        $ownership['temporaryAssigneeName'] = $nameFor((string)($ownership['temporaryAssigneeId'] ?? ''));
+        $ownership['actualFollowerName'] = $nameFor((string)($ownership['actualFollowerId'] ?? ''));
+        $ownership['actualCloserName'] = $nameFor((string)($ownership['actualCloserId'] ?? ''));
+        if (!empty($ownership['teamId'])) {
+            try {
+                $tStmt = $db->prepare("SELECT name FROM crm_teams WHERE id = ? AND institutionId = ? LIMIT 1");
+                $tStmt->execute([(string)$ownership['teamId'], $instId]);
+                $ownership['teamName'] = (string)($tStmt->fetchColumn() ?: $ownership['teamId']);
+            } catch (Throwable $e) {}
+        }
         $hStmt = $db->prepare("SELECT * FROM crm_handovers WHERE institutionId = ? AND enquiryId = ? ORDER BY createdAt DESC");
         $hStmt->execute([$instId, $enq['id']]);
         $fStmt = $db->prepare("SELECT * FROM crm_followups WHERE institutionId = ? AND enquiryId = ? ORDER BY dueAt ASC");

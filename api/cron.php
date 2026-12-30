@@ -8,6 +8,7 @@ require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/services/queue.php';
 require_once __DIR__ . '/../includes/services/workflows.php';
 require_once __DIR__ . '/../includes/demo_data.php';
+require_once __DIR__ . '/../includes/deployment.php';
 
 $isAuthorizedCron = (php_sapi_name() === 'cli');
 if (!$isAuthorizedCron) {
@@ -42,6 +43,7 @@ $db = getDB();
 $jobStats = ['processed' => 0, 'succeeded' => 0, 'failed' => 0];
 $wfStats = ['scheduledExecuted' => 0];
 $demoStats = ['ran' => false, 'skipped' => true, 'status' => 'idle', 'message' => ''];
+$autoUpgradeStats = ['status' => 'skipped', 'message' => 'Installation is not ready for automatic upgrade.'];
 
 if ($db) {
     try {
@@ -63,4 +65,34 @@ if ($db) {
     }
 }
 
-echo "[{$timestamp}] OxyFit Cron Sync Completed (Processed: {$jobStats['processed']}, Succeeded: {$jobStats['succeeded']}, Failed: {$jobStats['failed']}, Workflows: {$wfStats['scheduledExecuted']}, DemoRestore: " . (!empty($demoStats['ran']) ? (string)$demoStats['status'] : 'skipped') . ").\n";
+// Always auto-upgrade: validated newer release packages are applied through the
+// safe verified deployment workflow when the installation is healthy.
+if (is_file(__DIR__ . '/../config/database.php') && is_file(__DIR__ . '/../config/installed.lock')) {
+    try {
+        $auto = oxyfitDeploymentAutoUpgrade([
+            'actor' => ['id' => 'system', 'username' => 'auto-upgrade', 'role' => 'root'],
+            'actorUsername' => 'auto-upgrade',
+        ]);
+        $autoUpgradeStats = [
+            'status' => (string)($auto['status'] ?? 'skipped'),
+            'message' => (string)($auto['message'] ?? $auto['error'] ?? ''),
+            'fromVersion' => (string)($auto['fromVersion'] ?? ''),
+            'toVersion' => (string)($auto['toVersion'] ?? ''),
+        ];
+        if (in_array($autoUpgradeStats['status'], ['completed', 'failed', 'blocked'], true)) {
+            logActivity(
+                $autoUpgradeStats['status'] === 'completed' ? 'Automatic Platform Upgrade' : 'Automatic Platform Upgrade Paused',
+                $autoUpgradeStats['status'] === 'completed'
+                    ? "Platform automatically upgraded to v{$autoUpgradeStats['toVersion']} through the verified deployment workflow."
+                    : 'Automatic platform upgrade needs administrator review: ' . $autoUpgradeStats['message'],
+                'system',
+                'Auto Upgrade'
+            );
+        }
+    } catch (Throwable $t) {
+        $autoUpgradeStats = ['status' => 'failed', 'message' => 'Automatic upgrade check failed.'];
+        error_log('[Cron Auto-Upgrade Error] ' . $t->getMessage());
+    }
+}
+
+echo "[{$timestamp}] OxyFit Cron Sync Completed (Processed: {$jobStats['processed']}, Succeeded: {$jobStats['succeeded']}, Failed: {$jobStats['failed']}, Workflows: {$wfStats['scheduledExecuted']}, DemoRestore: " . (!empty($demoStats['ran']) ? (string)$demoStats['status'] : 'skipped') . ", AutoUpgrade: {$autoUpgradeStats['status']}).\n";

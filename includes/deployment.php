@@ -3961,6 +3961,7 @@ function oxyfitDeploymentDeployUpload(string $uploadId, array $opts = []): array
                 'migrationsApplied' => $mig['applied'] ?? [],
             ],
         ], $opts);
+        oxyfitDeploymentRecordPlatformVersion($pdo, (string)$run['fromVersion'], (string)$run['toVersion'], (array)($staged['release'] ?? []), $opts);
         $run['status'] = 'completed';
         $run['finishedAt'] = date('c');
         $run['summary'] = 'Deployment completed successfully. Version ' . $run['toVersion'] . ' is active with verified backup and applied migrations.';
@@ -4040,6 +4041,144 @@ function oxyfitDeploymentDeployUpload(string $uploadId, array $opts = []): array
     } finally {
         oxyfitDeploymentReleaseLock($runId);
     }
+}
+
+/**
+ * Keep the platform version history and release-notes metadata aligned with the
+ * version activated by a verified deployment. This is additive/idempotent and
+ * never touches existing release history rows.
+ */
+function oxyfitDeploymentRecordPlatformVersion(PDO $pdo, string $fromVersion, string $toVersion, array $release = [], array $opts = []): void {
+    $toVersion = ltrim(trim($toVersion), 'vV');
+    $fromVersion = ltrim(trim($fromVersion), 'vV');
+    if ($toVersion === '') return;
+    try {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $exists = $driver === 'sqlite'
+            ? $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='version_history'")->fetchColumn()
+            : $pdo->query("SHOW TABLES LIKE 'version_history'")->fetchColumn();
+        if ($exists) {
+            $check = $pdo->prepare('SELECT id FROM version_history WHERE version = ? LIMIT 1');
+            $check->execute([$toVersion]);
+            if (!$check->fetchColumn()) {
+                $actor = (string)($opts['actorUsername'] ?? (is_array($opts['actor'] ?? null) ? ($opts['actor']['username'] ?? '') : ''));
+                if ($actor === '') $actor = 'auto-upgrade';
+                $now = date('c');
+                $title = 'Platform upgraded to v' . $toVersion;
+                $notes = $fromVersion !== '' && $fromVersion !== $toVersion
+                    ? "Verified deployment upgraded OxyFit from v{$fromVersion} to v{$toVersion}."
+                    : "Verified deployment activated OxyFit v{$toVersion}.";
+                $eco = trim((string)($release['ecosystemRelease'] ?? ''));
+                if ($eco !== '') $notes .= " Ecosystem release {$eco}.";
+                $pdo->prepare("INSERT INTO version_history (id, version, title, notes, releasedBy, releasedAt) VALUES (?, ?, ?, ?, ?, ?)")
+                    ->execute(['ver_' . str_replace('.', '_', $toVersion), $toVersion, $title, $notes, $actor, $now]);
+            }
+        }
+    } catch (Throwable $e) {
+        // Version history bookkeeping must never fail an otherwise verified deployment.
+    }
+    try {
+        $root = oxyfitDeploymentRoot($opts);
+        $notesFile = $root . '/config/release_notes.json';
+        if (is_file($notesFile) && is_writable($notesFile)) {
+            $current = json_decode((string)@file_get_contents($notesFile), true);
+            if (!is_array($current) || ltrim((string)($current['version'] ?? ''), 'vV') !== $toVersion) {
+                $updates = [];
+                if ($fromVersion !== '' && $fromVersion !== $toVersion) $updates[] = "Upgraded from v{$fromVersion} to v{$toVersion} through the verified deployment workflow.";
+                else $updates[] = "Activated platform release v{$toVersion} through the verified deployment workflow.";
+                $eco = trim((string)($release['ecosystemRelease'] ?? ''));
+                if ($eco !== '') $updates[] = "Ecosystem release {$eco}.";
+                $payload = [
+                    'version' => $toVersion,
+                    'title' => 'Platform release v' . $toVersion,
+                    'updates' => $updates,
+                    'releasedAt' => date('c'),
+                ];
+                @file_put_contents($notesFile, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            }
+        }
+    } catch (Throwable $e) {
+        // Release-notes metadata is best-effort and never blocks deployment.
+    }
+}
+
+/**
+ * Return validated uploaded release packages that are newer than the currently
+ * installed version and can be considered for safe automatic upgrade.
+ */
+function oxyfitDeploymentUpgradeCandidates(array $opts = []): array {
+    $state = oxyfitDeploymentDetectState($opts);
+    if (empty($state['safeToUpgrade']) || !empty($state['activeLock']) || !empty($state['staleLock']) || !empty($state['requiresAdminReview'])) return [];
+    if (!in_array((string)($state['state'] ?? ''), ['existing_installation', 'upgrade_available', 'upgrade_completed'], true)) return [];
+    $current = ltrim(trim((string)($state['versions']['appVersion'] ?? '')), 'vV');
+    if ($current === '') return [];
+    $candidates = [];
+    foreach (oxyfitDeploymentListUploads($opts) as $u) {
+        if (empty($u['zipPresent']) || ($u['status'] ?? '') === 'deployed') continue;
+        $ver = ltrim(trim((string)($u['version'] ?? '')), 'vV');
+        if ($ver === '' || !version_compare($ver, $current, '>')) continue;
+        $u['version'] = $ver;
+        $candidates[] = $u;
+    }
+    usort($candidates, function ($a, $b) {
+        $cmp = version_compare((string)$b['version'], (string)$a['version']);
+        if ($cmp !== 0) return $cmp;
+        return strcmp((string)($b['uploadedAt'] ?? ''), (string)($a['uploadedAt'] ?? ''));
+    });
+    return $candidates;
+}
+
+/**
+ * Always-auto-upgrade: automatically preview and apply the newest validated
+ * uploaded release package when the installation is healthy and the full safe
+ * deployment checks pass. Blocked/failed states are left for administrator
+ * review; no destructive action or automatic database restore is ever taken.
+ */
+function oxyfitDeploymentAutoUpgrade(array $opts = []): array {
+    $state = oxyfitDeploymentDetectState($opts);
+    $current = (string)($state['versions']['appVersion'] ?? '');
+    if (!empty($state['activeLock'])) {
+        return ['ok' => false, 'status' => 'skipped', 'autoUpgrade' => true, 'message' => 'A deployment is already in progress.'];
+    }
+    if (empty($state['safeToUpgrade']) || !empty($state['requiresAdminReview']) || !empty($state['staleLock'])) {
+        return ['ok' => false, 'status' => 'skipped', 'autoUpgrade' => true, 'message' => 'Installation state requires administrator review; automatic upgrade skipped.'];
+    }
+    $candidates = oxyfitDeploymentUpgradeCandidates($opts);
+    if (empty($candidates)) {
+        return ['ok' => true, 'status' => 'up_to_date', 'autoUpgrade' => true, 'currentVersion' => $current, 'message' => 'No newer validated release package is waiting to be applied.'];
+    }
+    $candidate = $candidates[0];
+    $uploadId = (string)$candidate['uploadId'];
+    $preview = oxyfitDeploymentPreviewUpload($uploadId, $opts);
+    if (empty($preview['ok']) || empty($preview['canDeploy'])) {
+        $reason = !empty($preview['errors'])
+            ? implode(' ', array_slice(array_map('strval', (array)$preview['errors']), 0, 3))
+            : 'Blocking deployment checks require administrator review.';
+        return [
+            'ok' => false,
+            'status' => 'blocked',
+            'autoUpgrade' => true,
+            'uploadId' => $uploadId,
+            'version' => (string)$candidate['version'],
+            'blocking' => $preview['blocking'] ?? [],
+            'message' => 'Automatic upgrade paused before changes: ' . $reason,
+        ];
+    }
+    $pkgVersion = (string)($preview['package']['version'] ?? $candidate['version']);
+    if ($current !== '' && !version_compare($pkgVersion, $current, '>')) {
+        return ['ok' => true, 'status' => 'up_to_date', 'autoUpgrade' => true, 'currentVersion' => $current, 'message' => 'Package is not newer than the installed version.'];
+    }
+    $deployOpts = array_merge($opts, ['confirmUpgrade' => true, 'autoUpgrade' => true]);
+    if (empty($deployOpts['actor']) || !is_array($deployOpts['actor'])) {
+        $deployOpts['actor'] = ['id' => 'system', 'username' => 'auto-upgrade', 'role' => 'root'];
+    }
+    if (empty($deployOpts['actorUsername'])) $deployOpts['actorUsername'] = (string)($deployOpts['actor']['username'] ?? 'auto-upgrade');
+    $res = oxyfitDeploymentDeployUpload($uploadId, $deployOpts);
+    $res['autoUpgrade'] = true;
+    $res['uploadId'] = $uploadId;
+    $res['fromVersion'] = $res['fromVersion'] ?? $current;
+    $res['toVersion'] = $res['toVersion'] ?? $pkgVersion;
+    return $res;
 }
 
 /**

@@ -34,9 +34,7 @@
       sysInfoPromise: null,
       clockTimer: null,
       lastZone: '',
-      lastOffsetLabel: '',
-      serverOffsetSec: null,
-      serverTimer: null
+      lastOffsetLabel: ''
     },
     cache: {
       users: null,
@@ -253,7 +251,7 @@
    * Login page: public system info, live bottom-right clock, geo consent
    * ===================================================================== */
   function loginShellPresent() {
-    return !!document.getElementById('login-form') || !!document.getElementById('login-system-info');
+    return !!document.getElementById('login-form') || !!document.getElementById('login-public-ip') || !!document.getElementById('login-live-clock');
   }
 
   function isLoginVisible() {
@@ -276,44 +274,6 @@
       }
     }
     return loginShellPresent();
-  }
-
-  function setSystemStatus(kind, text) {
-    var wrap = document.getElementById('login-system-status');
-    var txt = document.getElementById('login-system-status-text');
-    if (txt) txt.textContent = text;
-    if (!wrap) return;
-    wrap.classList.remove('text-emerald-700', 'text-amber-700', 'text-red-700', 'text-slate-600');
-    if (kind === 'online') wrap.classList.add('text-emerald-700');
-    else if (kind === 'degraded') wrap.classList.add('text-amber-700');
-    else if (kind === 'offline') wrap.classList.add('text-red-700');
-    else wrap.classList.add('text-slate-600');
-    var dot = wrap.querySelector('span.inline-block');
-    if (dot) {
-      dot.classList.remove('bg-emerald-500', 'bg-amber-500', 'bg-red-500', 'bg-slate-400');
-      dot.classList.add(kind === 'online' ? 'bg-emerald-500' : (kind === 'degraded' ? 'bg-amber-500' : (kind === 'offline' ? 'bg-red-500' : 'bg-slate-400')));
-    }
-  }
-
-  function formatServerUtc(tsMs) {
-    var d = new Date(tsMs);
-    var hh = String(d.getUTCHours()).padStart(2, '0');
-    var mm = String(d.getUTCMinutes()).padStart(2, '0');
-    var ss = String(d.getUTCSeconds()).padStart(2, '0');
-    return hh + ':' + mm + ':' + ss + ' UTC';
-  }
-
-  function startServerTimeTicker() {
-    if (ENT.login.serverTimer) clearInterval(ENT.login.serverTimer);
-    var render = function () {
-      if (ENT.login.serverOffsetSec === null) return;
-      var el = document.getElementById('login-server-time');
-      if (!el) return;
-      var serverNow = Date.now() + ENT.login.serverOffsetSec * 1000;
-      el.textContent = formatServerUtc(serverNow);
-    };
-    render();
-    ENT.login.serverTimer = setInterval(render, 1000);
   }
 
   function loadLoginSystemInfo() {
@@ -342,29 +302,13 @@
           var ip = data && data.publicIp ? String(data.publicIp) : '';
           if (ipEl) {
             ipEl.textContent = ip || 'Unavailable';
-            ipEl.title = ip ? 'Public IP address observed by the server' : 'Public IP lookup unavailable on this network';
+            ipEl.title = ip ? 'Current public IP address' : 'Public IP lookup unavailable on this network';
           }
-          if (data && data.serverTimestampUnix) {
-            ENT.login.serverOffsetSec = n(data.serverTimestampUnix, Math.floor(Date.now() / 1000)) - Math.floor(Date.now() / 1000);
-          } else if (data && data.serverTimestampUtc) {
-            var parsed = Date.parse(data.serverTimestampUtc);
-            if (!isNaN(parsed)) ENT.login.serverOffsetSec = Math.round((parsed - Date.now()) / 1000);
-          }
-          if (ENT.login.serverOffsetSec !== null) startServerTimeTicker();
-          else {
-            var stEl = document.getElementById('login-server-time');
-            if (stEl) stEl.textContent = data && data.serverTimestampUtc ? String(data.serverTimestampUtc) : 'Unavailable';
-          }
-          setSystemStatus('online', 'Online');
         })
         .catch(function () {
           if (timeoutId) clearTimeout(timeoutId);
           ENT.login.sysInfoLoaded = false;
-          // Allow a later retry (e.g. network regained) but not on every tick.
           if (ipEl) { ipEl.textContent = 'Unavailable'; ipEl.title = 'Public IP could not be determined'; }
-          var stEl = document.getElementById('login-server-time');
-          if (stEl && stEl.textContent === '—') stEl.textContent = 'Unavailable';
-          setSystemStatus('degraded', 'Limited');
         });
     })();
     return ENT.login.sysInfoPromise;
@@ -1839,8 +1783,7 @@
 
     var html = pageHeader(enq.name || 'Lead detail',
       (enq.enquiryId || shortId(enq.id)) + ' · ' + prettyLabel(enq.status || 'new') + ' · Owner: ' + (own.currentOwnerName || enq.currentOwnerName || enq.assignedName || 'Unassigned'),
-      '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="crmLeadBack"><span class="material-symbols-outlined text-sm">arrow_back</span> Back to leads</button>' +
-      '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="refresh">Refresh</button>');
+      '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="crmLeadBack"><span class="material-symbols-outlined text-sm">arrow_back</span> Back to leads</button>');
 
     html += '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">';
     html += card('Lead Details', detailList([
@@ -1903,6 +1846,7 @@
         field('Interest', inputHtml('interest', enq.interest || '')) +
         field('Status', selectHtml('status', LEAD_STATUSES, enq.status || 'new')) +
         field('Stage', selectHtml('stage', LEAD_STAGES, enq.stage || enq.status || 'new')) +
+        field('Priority', selectHtml('priority', LEAD_PRIORITIES, enq.priority || 'normal')) +
         field('Qualification', selectHtml('qualificationStatus', LEAD_QUAL, enq.qualificationStatus || '')) +
         field('Estimated value', inputHtml('estimatedValue', enq.estimatedValue || 0, { type: 'number', min: 0, step: '0.01' })) +
         field('Score (0-100)', inputHtml('score', enq.score || 0, { type: 'number', min: 0, max: 100 })) +
@@ -1944,7 +1888,7 @@
         statusBadge(fu.status || 'pending'),
         fu.status === 'pending' || fu.status === 'rescheduled'
           ? '<button type="button" class="oxy-btn oxy-btn-success oxy-btn-sm" data-ent-action="crmFollowupComplete" data-id="' + esc(fu.id) + '" data-lead="' + esc(enq.id) + '">Complete</button>'
-          : (fu.outcome ? esc(fu.outcome) : '—')
+          : (fu.outcome ? esc(fu.outcome) : (fu.completedAt ? esc(fmtDate(fu.completedAt)) : '—'))
       ];
     });
     var addFollowupForm = '<form data-ent-form="crmLeadAddFollowup" class="oxy-form-grid mb-3">' +
@@ -2025,6 +1969,7 @@
       interest: (vals.interest || '').trim(),
       status: vals.status || undefined,
       stage: vals.stage || undefined,
+      priority: vals.priority || undefined,
       qualificationStatus: vals.qualificationStatus || '',
       estimatedValue: vals.estimatedValue ? n(vals.estimatedValue, 0) : 0,
       score: vals.score !== undefined && vals.score !== '' ? Math.max(0, Math.min(100, parseInt(vals.score, 10) || 0)) : undefined,
@@ -2155,19 +2100,27 @@
   ACTIONS.crmFollowupComplete = function (ds) {
     if (!ds.id) return;
     entOpenModal({
-      title: 'Complete follow-up',
+      title: 'Update follow-up outcome',
       html: '<div class="oxy-form-grid">' +
-        field('Outcome', inputHtml('outcome', 'completed', { placeholder: 'e.g. connected, no answer' })) +
-        field('Reschedule at (optional)', inputHtml('rescheduleAt', '', { type: 'datetime-local' })) +
+        field('Result', selectHtml('status', [
+          { value: 'completed', label: 'Completed' },
+          { value: 'rescheduled', label: 'Rescheduled (needs new date)' },
+          { value: 'no_response', label: 'No response' },
+          { value: 'cancelled', label: 'Cancelled' }
+        ], 'completed')) +
+        field('Outcome summary', inputHtml('outcome', '', { placeholder: 'e.g. Connected — wants evening batch' })) +
+        field('Reschedule to (only for rescheduled)', inputHtml('rescheduleAt', '', { type: 'datetime-local' })) +
         field('Notes', textareaHtml('notes', '', { rows: 2 }), true) +
       '</div>' +
-      '<div class="text-[11px] text-slate-500">Leave outcome blank to mark the follow-up as completed. Provide "rescheduled" plus a future date to reschedule.</div>',
+      '<div class="text-[11px] text-slate-500">The outcome is saved against this follow-up and logged in the lead timeline. Rescheduling keeps the follow-up open with the new due date.</div>',
       submitText: 'Save outcome',
       onSubmit: function (vals) {
+        var status = vals.status || 'completed';
+        if (status === 'rescheduled' && !vals.rescheduleAt) throw new Error('Choose the new date/time for this rescheduled follow-up.');
         return entApi('/enterprise/crm/followups/' + encodeURIComponent(ds.id) + '/complete', {
           method: 'POST',
           body: {
-            status: vals.rescheduleAt ? 'rescheduled' : 'completed',
+            status: status,
             outcome: (vals.outcome || '').trim() || undefined,
             rescheduleAt: vals.rescheduleAt || undefined,
             notes: (vals.notes || '').trim() || undefined
@@ -2321,7 +2274,7 @@
         esc(fu.assignedName || fu.assignedTo || fu.ownerUserId || '—'),
         statusBadge(fu.status || 'pending'),
         open ? '<button type="button" class="oxy-btn oxy-btn-success oxy-btn-sm" data-ent-action="crmFollowupComplete" data-id="' + esc(fu.id) + '">Complete</button>'
-          : esc(fu.outcome || '—'),
+          : esc(fu.outcome || (fu.completedAt ? fmtDate(fu.completedAt) : '—')),
         fu.enquiryId ? '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="crmLeadOpenFromOther" data-id="' + esc(fu.enquiryId) + '">Open lead</button>' : ''
       ];
     });

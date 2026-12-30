@@ -9,8 +9,8 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | Left-aligned titles across roles/pages/modals | `assets/enterprise.css` title/header/modal rules; `assets/enterprise.js` shared render helpers | CSS inspection, `node --check`, headless Chrome dashboard render |
 | Modal overflow/double-scroll repair | `assets/enterprise.css` bounded `.modal-box` flex layout and scroll containment | CSS inspection, prior responsive checks |
 | Mobile nav/sidebar layering | `assets/enterprise.css`, sidebar injection in `assets/enterprise.js`, `app.js` integration | `node --check`, headless smoke |
-| ROOT display name `ROOT`, internal/non-assignable | `includes/provisioning.php` normalization; `includes/auth.php` role guards; RBAC custom-role protection | `tests/test_enterprise_vapt.php`, `tests/test_migration_rbac.php` |
-| Login public IP + server time + live local clock | `api/routes/public.php` `/public/system-info`; `index.php` `#login-system-info`; `assets/enterprise.js` clock/geo retry | HTTP probe, headless DOM check |
+| ROOT display label `ROOT`, internal/non-assignable, hidden from public surfaces | `includes/provisioning.php` normalization; `includes/auth.php` `roleDisplayLabel`; `app.js`; RBAC custom-role protection | `tests/test_enterprise_vapt.php`, `tests/test_migration_rbac.php` |
+| Login public IP below card + live local clock (timezone auto-detected; no server time/system-info panel) | `api/routes/public.php` `/public/system-info`; `index.php` `#login-public-ip` + `#login-live-clock`; `assets/enterprise.js` clock/geo retry | HTTP probe, headless DOM check |
 | Brand Kit preserved (19 files/5 backgrounds) | `assets/brandkit/` source assets; `#DA092D`/`#0F172B` tokens; max 10px radius | Asset count/listing, CSS inspection |
 
 ## 2. CRM
