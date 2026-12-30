@@ -167,7 +167,7 @@ h1, h2, h3, h4, strong, b {
    Uses CSS variables so uploaded/URL branding can override the default gradient.
    Do NOT use !important on background-image — inline styles and JS must win. */
 #view-login {
-  --login-bg-image: url('assets/brandkit/backgrounds/oxyfit-studio.jpg');
+  --login-bg-image: url('assets/brandkit/backgrounds/Oxyfit-Studio.png');
   background-color: #0F172B;
   background-image:
     linear-gradient(135deg, rgba(15, 23, 42, 0.82) 0%, rgba(15, 23, 42, 0.70) 50%, rgba(15, 23, 42, 0.88) 100%),

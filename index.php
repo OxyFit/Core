@@ -2542,7 +2542,7 @@ if ($isDemoHost) {
                       <img id="cfg-login-background-preview" class="oxy-cfg-thumb" alt="" src="" onerror="this.style.visibility='hidden'" onload="this.style.visibility='visible'" />
                       <div class="min-w-0 flex-1 space-y-1.5">
                         <label for="cfg-login-background-url" class="font-semibold text-slate-700 block">Login background</label>
-                        <input type="text" id="cfg-login-background-url" class="w-full" placeholder="assets/brandkit/backgrounds/oxyfit-studio.jpg" />
+                        <input type="text" id="cfg-login-background-url" class="w-full" placeholder="assets/brandkit/backgrounds/Oxyfit-Studio.png" />
                         <div class="flex items-center gap-2 flex-wrap">
                           <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
                             <span class="material-symbols-outlined text-sm">upload</span> Upload

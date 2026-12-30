@@ -2977,12 +2977,17 @@ function setupUserProfileModal() {
     if (!appState.currentUser) return;
     const newName = document.getElementById('prof-input-name').value.trim();
     const newEmail = document.getElementById('prof-input-email').value.trim();
-    await apiFetch('/api/staff', {
+    const res = await apiFetch('/api/staff', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: appState.currentUser.id, name: newName, email: newEmail })
     });
-    appState.currentUser.name = newName;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+      showLightbox({ title: 'Profile Update Failed', message: data.error || data.message || 'Could not update profile.', type: 'error' });
+      return;
+    }
+    appState.currentUser.name = data.name || newName;
     appState.currentUser.email = newEmail;
     updateHeaderUserInfo();
     closeSpecificModal('user-profile-modal');
@@ -2998,7 +3003,15 @@ function openUserProfileModal() {
   const rb = document.getElementById('prof-role-badge');
   const badgeCls = isSuperAdminRole(user.role) ? 'root' : (isMemberPortalRole(user.role) ? 'member' : normalizeRoleKey(user.role));
   if (rb) { rb.textContent = roleDisplayLabel(user.role); rb.className = `role-badge role-${badgeCls}`; }
-  document.getElementById('prof-input-name').value = user.name || '';
+  const unLow = String(user.username || '').toLowerCase();
+  const isReservedAccount = unLow === 'root' || unLow === 'admin';
+  const nameInput = document.getElementById('prof-input-name');
+  if (nameInput) {
+    nameInput.value = user.name || '';
+    nameInput.readOnly = isReservedAccount;
+    nameInput.classList.toggle('bg-slate-100', isReservedAccount);
+    nameInput.title = isReservedAccount ? 'Built-in account names are permanent.' : '';
+  }
   document.getElementById('prof-input-email').value = user.email || '';
   pushModalStack('user-profile-modal');
 }

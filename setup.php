@@ -1,5 +1,5 @@
 <?php
-// OxyFit - Production Installation & Setup Wizard (Steps 0 -> 1 -> 2 -> 3)
+// OxyFit - Production Installation Wizard & Installed Ecosystem Console
 
 error_reporting(E_ALL);
 ini_set('display_errors', '0');
@@ -195,7 +195,7 @@ function setup_root_session_user() {
         $cached = [
             'id' => (string)($u['id'] ?? ''),
             'username' => (string)($u['username'] ?? 'root'),
-            'name' => (string)($u['name'] ?? 'Platform Administrator'),
+            'name' => (string)($u['name'] ?? 'Platform administrator'),
             'email' => (string)($u['email'] ?? ''),
             'role' => 'root',
             'rawRole' => $roleRaw,
@@ -642,6 +642,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
         setup_action_json(['success' => false, 'error' => 'Security token mismatch. Refresh the page and try again.'], 403);
     }
     require_once __DIR__ . '/includes/functions.php';
+    require_once __DIR__ . '/includes/provisioning.php';
+    $reservedResetDefaults = oxyfitReservedAccountDefaults();
     $clientIp = function_exists('getClientIp') ? (string)getClientIp() : 'cli';
     if (function_exists('checkRateLimit') && !checkRateLimit('setup_clean_reset_' . (string)($actor['id'] ?? 'admin') . '_' . $clientIp, 2, 900)) {
         setup_action_json(['success' => false, 'error' => 'Too many reset requests. Wait several minutes and try again.'], 429);
@@ -664,11 +666,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     $setupDomainFile = is_file(__DIR__ . '/config/_domains.php') ? __DIR__ . '/config/_domains.php' : (is_file(__DIR__ . '/public/_domains.php') ? __DIR__ . '/public/_domains.php' : '');
     if ($setupDomainFile !== '') require_once $setupDomainFile;
     $provision = [
-        'rootName' => trim((string)($_POST['reset_root_name'] ?? '')) ?: 'Platform Administrator',
+        'rootName' => $reservedResetDefaults['root']['name'],
         'rootEmail' => trim((string)($_POST['reset_root_email'] ?? '')),
         'rootPassword' => (string)($_POST['reset_root_pass'] ?? ''),
-        'adminName' => trim((string)($_POST['reset_admin_name'] ?? '')) ?: 'OxyFit Administrator',
-        'adminEmail' => trim((string)($_POST['reset_admin_email'] ?? '')) ?: 'admin@oxyfit.org',
+        'adminName' => $reservedResetDefaults['admin']['name'],
+        'adminEmail' => trim((string)($_POST['reset_admin_email'] ?? '')) ?: $reservedResetDefaults['admin']['email'],
         'adminPassword' => (string)($_POST['reset_admin_pass'] ?? ''),
         'orgName' => trim((string)($_POST['reset_org_name'] ?? '')) ?: 'OxyFit',
         'orgCode' => strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($_POST['reset_org_code'] ?? ''))),
@@ -685,10 +687,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
         setup_action_json(['success' => false, 'error' => 'Enter a valid organisation administrator email address or leave it blank.'], 400);
     }
     if ($provision['rootPassword'] !== '' && strlen($provision['rootPassword']) < 8) {
-        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to generate a strong one-time password).'], 400);
+        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to use the platform default password).'], 400);
     }
     if ($provision['adminPassword'] !== '' && strlen($provision['adminPassword']) < 6) {
-        setup_action_json(['success' => false, 'error' => 'Organisation administrator password must be at least 6 characters long (or leave blank to generate one).'], 400);
+        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 6 characters long (or leave blank to use the platform default password).'], 400);
     }
     if ($provision['appBaseUrl'] !== '' && function_exists('oxyfitValidateSetupHost')) {
         $urlCheck = oxyfitValidateSetupHost($provision['appBaseUrl'], $provision['isDemo']);
@@ -710,20 +712,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     $status = (string)($res['status'] ?? ($ok ? 'completed' : 'failed'));
     $code = $ok ? 200 : ($status === 'blocked' ? 409 : ($status === 'denied' ? 403 : 422));
     $safe = setup_clean_ecosystem_value($res);
-    $generated = [];
-    if (is_array($res['credentials'] ?? null)) {
-        foreach (['root', 'admin'] as $credKey) {
-            $cred = $res['credentials'][$credKey] ?? null;
-            if (is_array($cred) && !empty($cred['generated'])) {
-                $generated[$credKey] = [
-                    'username' => (string)($cred['username'] ?? $credKey),
-                    'name' => (string)($cred['name'] ?? ''),
-                    'email' => (string)($cred['email'] ?? ''),
-                    'password' => (string)($cred['password'] ?? ''),
-                ];
-            }
-        }
-    }
     unset($safe['credentials']);
     if ($ok) {
         unset($_SESSION['oxyfit_root_stepup_at'], $_SESSION['setup_backup_payload'], $_SESSION['setup_backup_expires']);
@@ -734,7 +722,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
         'status' => $status,
         'message' => $ok ? (string)($res['message'] ?? 'Clean reset completed.') : (string)($res['error'] ?? 'Clean reset failed.'),
         'result' => $safe,
-        'generatedCredentials' => $generated,
     ], $code);
 }
 
@@ -784,12 +771,16 @@ $dbPass = (string)($_POST['db_pass'] ?? '');
 $sqliteFileRaw = trim($_POST['sqlite_file'] ?? '');
 $sqliteFileInput = setup_resolve_sqlite_path($sqliteFileRaw);
 
-$rootName = trim($_POST['root_name'] ?? 'Platform Administrator');
-$rootEmail = trim($_POST['root_email'] ?? '');
-$rootPass = (string)($_POST['root_pass'] ?? '');
-$adminName = trim($_POST['admin_name'] ?? '');
-$adminEmail = trim($_POST['admin_email'] ?? '');
-$adminPass = (string)($_POST['admin_pass'] ?? '');
+require_once __DIR__ . '/includes/provisioning.php';
+$reservedDefaults = oxyfitReservedAccountDefaults();
+// The two built-in accounts are auto-provisioned with permanent identities and
+// platform-specified default passwords. No account form fields are collected.
+$rootName = $reservedDefaults['root']['name'];
+$rootEmail = $reservedDefaults['root']['email'];
+$rootPass = $reservedDefaults['root']['default_password'];
+$adminName = $reservedDefaults['admin']['name'];
+$adminEmail = $reservedDefaults['admin']['email'];
+$adminPass = $reservedDefaults['admin']['default_password'];
 $orgName = trim($_POST['org_name'] ?? '');
 $orgCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($_POST['org_code'] ?? '')));
 $businessCategory = trim((string)($_POST['business_category'] ?? 'gym_fitness'));
@@ -839,16 +830,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Step 1 requires DB Host, DB Name, and DB Username.';
     } elseif ($orgName === '') {
         $error = 'Organisation Name is required.';
-    } elseif ($rootName === '' || $rootPass === '') {
-        $error = 'Platform Administrator Name and Password are required (username is fixed as root). Owner Email is optional.';
-    } elseif ($rootEmail !== '' && !filter_var($rootEmail, FILTER_VALIDATE_EMAIL)) {
-        $error = 'Please enter a valid Administrator Email address.';
-    } elseif (strlen($rootPass) < 8) {
-        $error = 'Administrator Password must be at least 8 characters long.';
-    } elseif ($adminPass !== '' && strlen($adminPass) < 6) {
-        $error = 'If provided, Default Admin Password must be at least 6 characters long.';
-    } elseif ($adminEmail !== '' && !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
-        $error = 'Please enter a valid Default Admin email address.';
     } elseif ($appTitle !== '' && strlen($appTitle) > 120) {
         $error = 'Application title must be 120 characters or fewer.';
     } elseif ($appTimezone !== '' && !in_array($appTimezone, timezone_identifiers_list(), true)) {
@@ -1073,19 +1054,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            // Auto-provision admin password cleanly if left optional/blank during install
-            $effectiveAdminPass = $adminPass !== '' ? $adminPass : generateStrongInitialSecret(14);
-
-            // Customer installs never receive localhost default passwords.
+            // Auto-provision both built-in accounts with permanent identities and
+            // platform default passwords. Customer installs never use localhost dev passwords.
             ensureReservedAccounts($pdo, [
                 'rootPassword' => $rootPass,
-                'rootName' => $rootName ?: 'Platform Administrator',
+                'rootName' => $rootName,
                 'rootEmail' => $rootEmail,
-                'adminPassword' => $effectiveAdminPass,
-                'adminName' => $adminName ?: 'OxyFit Administrator',
+                'adminPassword' => $adminPass,
+                'adminName' => $adminName,
                 'adminEmail' => $adminEmail,
                 'forceReset' => true,
-                'requireChange' => true,
+                'requireChange' => false,
                 'requireRootChange' => false,
                 'customerInstall' => true,
             ]);
@@ -1181,11 +1160,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 error_log('[Setup Host Binding] ' . $hostEx->getMessage());
             }
 
-            // Post-install credential verification: prove the form-provided passwords actually work now
+            // Post-install credential verification: prove the default passwords actually work now
             $credChecks = [];
             foreach ([
                 ['root', 'root', $rootPass],
-                ['admin', 'admin', $effectiveAdminPass]
+                ['admin', 'admin', $adminPass]
             ] as $chk) {
                 $chkStmt = $pdo->prepare("SELECT password, status FROM users WHERE LOWER(username) = ? LIMIT 1");
                 $chkStmt->execute([$chk[1]]);
@@ -1253,16 +1232,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'repairedColumns' => $preAudit['missingColumns']
                 ],
                 'rootAccount' => [
-                    'username' => 'root',
+                    'username' => $reservedDefaults['root']['username'],
                     'name' => $rootName,
                     'email' => $rootEmail,
                     'password' => $rootPass
                 ],
                 'defaultAdminAccount' => [
-                    'username' => 'admin',
-                    'name' => $adminName ?: 'OxyFit Administrator',
-                    'email' => $adminEmail ?: 'admin@oxyfit.org',
-                    'password' => $effectiveAdminPass
+                    'username' => $reservedDefaults['admin']['username'],
+                    'name' => $adminName,
+                    'email' => $adminEmail,
+                    'password' => $adminPass
                 ],
                 'credentialsVerified' => true,
                 'brandingApplied' => $brandingApplied
@@ -1346,7 +1325,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $displaySummary['cron']['secret'] = $installSummary['cron']['secret'] !== '' ? '••••••••' : '';
             $installSummary = $displaySummary;
 
-            $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready), platform administrator account initialized, and both reserved logins (root + admin) were verified against the passwords you provided." . ($isDemoSetup ? ' Explicit demo installation confirmed for https://demo.oxyfit.app.' : '') . ($demoImport ? ' ' . $demoSummary['message'] : '');
+            $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready) and both built-in administrator accounts were provisioned and verified." . ($isDemoSetup ? ' Explicit demo installation confirmed for https://demo.oxyfit.app.' : '') . ($demoImport ? ' ' . $demoSummary['message'] : '');
         } catch (Throwable $t) {
             $error = "Installation Error: " . $t->getMessage();
         }
@@ -1426,24 +1405,21 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       ? $appTimezone
       : 'Asia/Kolkata';
   $wizardSteps = [
-      0 => ['Welcome', 'Start here', 'waving_hand'],
-      1 => ['Environment Check', 'PHP & permissions', 'fact_check'],
-      2 => ['Database', 'Connection & test', 'database'],
-      3 => ['Application', 'Branding & locale', 'palette'],
-      4 => ['Organisation', 'Tenant identity', 'apartment'],
-      5 => ['Administrator', 'Platform owner login', 'admin_panel_settings'],
-      6 => ['Modules', 'Enable optional modules', 'toggle_on'],
-      7 => ['Demo Data', 'Optional import', 'dataset'],
-      8 => ['Review & Apply', 'Confirm & install', 'rocket_launch'],
-      9 => ['Installation Complete', 'Download & launch', 'check_circle']
+      0 => ['Environment Check', 'PHP & permissions', 'fact_check'],
+      1 => ['Database', 'Connection & test', 'database'],
+      2 => ['Application', 'Branding & locale', 'palette'],
+      3 => ['Organisation', 'Tenant identity', 'apartment'],
+      4 => ['Modules', 'Enable optional modules', 'toggle_on'],
+      5 => ['Demo Data', 'Optional import', 'dataset'],
+      6 => ['Review & Apply', 'Confirm & install', 'rocket_launch'],
+      7 => ['Installation Complete', 'Download & launch', 'check_circle']
   ];
   $initialStep = 0;
   if ($error !== '') {
-      if (preg_match('/database|sqlite|mysql|connection|schema|table/i', $error)) $initialStep = 2;
-      elseif (preg_match('/timezone|application url|title|branding|image/i', $error)) $initialStep = 3;
-      elseif (preg_match('/organisation|business category/i', $error)) $initialStep = 4;
-      elseif (preg_match('/root|admin|password|email/i', $error)) $initialStep = 5;
-      elseif (preg_match('/security token|prerequisite|permission/i', $error)) $initialStep = 1;
+      if (preg_match('/database|sqlite|mysql|connection|schema|table/i', $error)) $initialStep = 1;
+      elseif (preg_match('/timezone|application url|title|branding|image/i', $error)) $initialStep = 2;
+      elseif (preg_match('/organisation|business category/i', $error)) $initialStep = 3;
+      elseif (preg_match('/security token|prerequisite|permission/i', $error)) $initialStep = 0;
   }
   ?>
 
@@ -1457,7 +1433,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           <span>OxyFit</span>
           <span class="text-[10px] font-semibold px-2 py-0.5 rounded-[12px] bg-red-50 text-red-600 border border-red-200">Installation Wizard</span>
         </h1>
-        <p class="text-xs text-slate-500"><?= $ecosystemMode ? 'Installed ecosystem maintenance for repair, clean reset and verified release deployment' : '10-step guided setup for hosting, database, tenancy and administrator security' ?></p>
+        <p class="text-xs text-slate-500"><?= $ecosystemMode ? 'Installed ecosystem maintenance for repair, clean reset and verified release deployment' : '8-step guided setup for environment, database, application, tenancy and modules' ?></p>
       </div>
     </div>
     <div class="hidden sm:flex items-center gap-2 text-xs font-medium text-slate-600 bg-white px-3 py-1.5 rounded-[10px] border border-slate-200 shadow-sm">
@@ -1487,7 +1463,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         <div class="flex items-center justify-between gap-3 text-xs">
           <div class="flex items-center gap-2 font-bold text-emerald-900">
             <span class="material-symbols-outlined text-emerald-600">task_alt</span>
-            <span>Step 10 of 10 — Installation Complete</span>
+            <span>Step 8 of 8 — Installation Complete</span>
           </div>
           <span class="font-semibold text-emerald-700">100%</span>
         </div>
@@ -1496,10 +1472,10 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
     <?php else: ?>
       <div class="bg-slate-100/80 border-b border-slate-200 p-3 sm:p-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span id="wizard-progress-label" class="text-[11px] font-semibold text-slate-600" aria-live="polite">Step <?= (int)$initialStep + 1 ?> of 10 — <?= htmlspecialchars((string)($wizardSteps[$initialStep][0] ?? 'Welcome')) ?></span>
+          <span id="wizard-progress-label" class="text-[11px] font-semibold text-slate-600" aria-live="polite">Step <?= (int)$initialStep + 1 ?> of 8 — <?= htmlspecialchars((string)($wizardSteps[$initialStep][0] ?? 'Environment Check')) ?></span>
           <span id="wizard-draft-note" class="text-[10px] text-slate-400">Draft progress is kept in this browser session (passwords are never stored).</span>
         </div>
-        <div id="wizard-progress" class="mt-2 h-1.5 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-labelledby="wizard-progress-label" aria-valuemin="0" aria-valuemax="10" aria-valuenow="1"><div id="wizard-progress-bar" class="h-full bg-red-600 rounded-full transition-all" style="width: 10%"></div></div>
+        <div id="wizard-progress" class="mt-2 h-1.5 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-labelledby="wizard-progress-label" aria-valuemin="0" aria-valuemax="8" aria-valuenow="1"><div id="wizard-progress-bar" class="h-full bg-red-600 rounded-full transition-all" style="width: 12.5%"></div></div>
       </div>
     <?php endif; ?>
 
@@ -1742,10 +1718,9 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
                     </div>
                   </div>
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 rounded-[10px] bg-slate-50 border border-slate-200">
-                    <div class="md:col-span-2 text-[11px] font-bold text-slate-700 uppercase tracking-wider">Re-provision baseline accounts (blank password generates a strong one-time password shown after reset)</div>
-                    <div>
-                      <label for="reset-root-name" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator name</label>
-                      <input type="text" id="reset-root-name" name="reset_root_name" placeholder="Platform Administrator" class="w-full" />
+                    <div class="md:col-span-2 text-[11px] font-bold text-slate-700 uppercase tracking-wider">Re-provision built-in accounts (names and usernames are permanent; blank password uses the platform default password)</div>
+                    <div class="md:col-span-2 p-2.5 rounded-[10px] bg-white border border-slate-200 text-slate-600">
+                      Platform administrator: <strong class="font-mono">root</strong> (name <strong>ROOT</strong>) · Administrator: <strong class="font-mono">admin</strong> (name <strong>Administrator</strong>)
                     </div>
                     <div>
                       <label for="reset-root-email" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator email</label>
@@ -1753,19 +1728,15 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
                     </div>
                     <div>
                       <label for="reset-root-pass" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator password</label>
-                      <input type="password" id="reset-root-pass" name="reset_root_pass" autocomplete="new-password" placeholder="Blank = generate · min 8 characters" class="w-full font-mono" />
+                      <input type="password" id="reset-root-pass" name="reset_root_pass" autocomplete="new-password" placeholder="Blank = platform default · min 8 characters" class="w-full font-mono" />
                     </div>
                     <div>
-                      <label for="reset-admin-name" class="block text-xs font-semibold text-slate-700 mb-1">Organisation administrator name</label>
-                      <input type="text" id="reset-admin-name" name="reset_admin_name" placeholder="OxyFit Administrator" class="w-full" />
-                    </div>
-                    <div>
-                      <label for="reset-admin-email" class="block text-xs font-semibold text-slate-700 mb-1">Organisation administrator email</label>
+                      <label for="reset-admin-email" class="block text-xs font-semibold text-slate-700 mb-1">Administrator email</label>
                       <input type="email" id="reset-admin-email" name="reset_admin_email" placeholder="admin@oxyfit.org" class="w-full" />
                     </div>
                     <div>
-                      <label for="reset-admin-pass" class="block text-xs font-semibold text-slate-700 mb-1">Organisation administrator password</label>
-                      <input type="password" id="reset-admin-pass" name="reset_admin_pass" autocomplete="new-password" placeholder="Blank = generate · min 6 characters" class="w-full font-mono" />
+                      <label for="reset-admin-pass" class="block text-xs font-semibold text-slate-700 mb-1">Administrator password</label>
+                      <input type="password" id="reset-admin-pass" name="reset_admin_pass" autocomplete="new-password" placeholder="Blank = platform default · min 6 characters" class="w-full font-mono" />
                     </div>
                     <div class="md:col-span-2 flex flex-wrap items-center gap-4">
                       <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-admissions" value="admissions" checked class="text-red-600" /> <span>Admissions module</span></label>
@@ -1819,7 +1790,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           <div>
             <div class="font-bold">Installation could not complete</div>
             <div class="font-medium mt-0.5"><?= htmlspecialchars($error) ?></div>
-            <div class="font-medium mt-1 text-red-600">Your non-secret entries are preserved. Review the highlighted step, re-enter any required passwords, and submit again.</div>
+            <div class="font-medium mt-1 text-red-600">Your non-secret entries are preserved. Review the highlighted step and submit again.</div>
           </div>
         </div>
       <?php endif; ?>
@@ -1837,13 +1808,13 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs bg-white p-4 rounded-[12px] border border-emerald-200">
             <div class="space-y-1.5">
-              <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Platform Owner Credentials</div>
-              <div>Username (Fixed): <strong class="font-mono text-red-600">root</strong></div>
-              <div>Password: <strong class="font-mono text-red-600"><?= htmlspecialchars($installSummary['rootAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
+              <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Built-in Accounts (Auto-Provisioned)</div>
+              <div>Platform administrator username: <strong class="font-mono text-red-600">root</strong> · name: <strong>ROOT</strong></div>
+              <div>Platform administrator password: <strong class="font-mono text-red-600"><?= htmlspecialchars($installSummary['rootAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
               <div>Name: <strong><?= htmlspecialchars($installSummary['rootAccount']['name']) ?></strong></div>
               <div>Email: <strong class="font-mono"><?= $installSummary['rootAccount']['email'] !== '' ? htmlspecialchars($installSummary['rootAccount']['email']) : '<span class="text-slate-400">(none provided)</span>' ?></strong></div>
-              <div class="pt-1 mt-2 border-t border-slate-100">Default Admin Login: <strong class="font-mono">admin</strong></div>
-              <div>Admin Password (One-Time): <strong class="font-mono text-amber-600"><?= htmlspecialchars($installSummary['defaultAdminAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
+              <div class="pt-1 mt-2 border-t border-slate-100">Administrator username: <strong class="font-mono">admin</strong> · name: <strong>Administrator</strong></div>
+              <div>Administrator password: <strong class="font-mono text-amber-600"><?= htmlspecialchars($installSummary['defaultAdminAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
               <div class="text-[11px] text-slate-500 pt-1">Passwords are masked here for safety. Use <strong>Download Backup</strong> below to save the full credentials; the download link is one-time and expires in 15 minutes.</div>
             </div>
             <div class="space-y-1.5">
@@ -1862,7 +1833,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           <div class="p-4 bg-white rounded-[12px] border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div class="text-xs font-bold text-slate-900">Download Credentials &amp; DB Backup File</div>
-              <div class="text-[11px] text-slate-500">Save your platform owner login, Default Admin login, and Database connection credentials locally before launching. Nothing plaintext is stored on the server.</div>
+              <div class="text-[11px] text-slate-500">Save your built-in administrator logins and Database connection credentials locally before launching. Nothing plaintext is stored on the server.</div>
             </div>
             <div class="flex items-center gap-2 shrink-0 flex-wrap">
               <button type="button" onclick="downloadInstallBackup('txt')" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5">
@@ -1905,7 +1876,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           </div>
 
           <div class="p-4 bg-white rounded-[12px] border border-slate-200 text-[11px] text-slate-600">
-            <strong class="text-slate-800">Post-install security:</strong> the installer is locked and redirects away from this page. Sign in with your administrator account, change any temporary password if prompted, review <strong>System → Demo Data Management</strong> if you imported demo data, and keep the credentials backup in a safe place.
+            <strong class="text-slate-800">Post-install security:</strong> the installer is locked and redirects away from this page. Sign in with your administrator account, change the platform default passwords after first sign-in, review <strong>System → Demo Data Management</strong> if you imported demo data, and keep the credentials backup in a safe place.
           </div>
 
           <div class="text-center pt-1">
@@ -1989,26 +1960,32 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         <form method="POST" id="wizard-form" autocomplete="off" class="space-y-6" novalidate>
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>" />
 
-          <!-- STEP 1: WELCOME -->
+          <!-- STEP 1: ENVIRONMENT CHECK (WELCOME + PREREQUISITES) -->
           <ol id="setup-timeline" class="setup-timeline space-y-2" aria-label="Installation timeline">
           <?php setupTimelineOpen(0, $wizardSteps, $initialStep); ?>
-            <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">waving_hand</span>
-                <span>Step 1 of 10: Welcome to OxyFit</span>
-              </h2>
-              <p class="text-xs text-slate-500">This wizard configures the environment, database, application, organisation, administrator account, modules and optional demo data in 10 guided steps.</p>
+            <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span class="material-symbols-outlined text-red-600 text-xl">fact_check</span>
+                  <span>Step 1 of 8: Environment Check</span>
+                </h2>
+                <p class="text-xs text-slate-500">Welcome to OxyFit. Verify PHP extensions and writable directories before configuring database access. The wizard then guides you through database, application, organisation, modules, optional demo data and review in 8 steps.</p>
+              </div>
+              <button type="button" onclick="attemptFixPermissions()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5 shrink-0">
+                <span class="material-symbols-outlined text-sm">build</span>
+                <span>Create &amp; Fix Permissions</span>
+              </button>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
                 <span class="material-symbols-outlined text-red-600 text-xl">security</span>
-                <div class="font-bold text-slate-900 mt-1.5">No universal passwords</div>
-                <p class="text-slate-500 mt-1 text-[11px]">You create the administrator credentials. The installer verifies them against the database before finishing.</p>
+                <div class="font-bold text-slate-900 mt-1.5">Built-in accounts auto-created</div>
+                <p class="text-slate-500 mt-1 text-[11px]">Platform administrator (<code>root</code>, name <strong>ROOT</strong>) and administrator (<code>admin</code>, name <strong>Administrator</strong>) are provisioned automatically with permanent identities and verified before finishing.</p>
               </div>
               <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
                 <span class="material-symbols-outlined text-red-600 text-xl">save</span>
                 <div class="font-bold text-slate-900 mt-1.5">Progress safety</div>
-                <p class="text-slate-500 mt-1 text-[11px]">Non-secret entries are kept in your browser session if you refresh. Passwords are never stored in the browser.</p>
+                <p class="text-slate-500 mt-1 text-[11px]">Non-secret entries are kept in your browser session if you refresh. Passwords and secrets are never stored in the browser.</p>
               </div>
               <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
                 <span class="material-symbols-outlined text-red-600 text-xl">lock</span>
@@ -2018,23 +1995,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             </div>
             <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
               Have your database details ready if you plan to use MySQL. SQLite works out of the box on local hosting. Demo data is optional and can be skipped.
-            </div>
-          </div></li>
-
-          <!-- STEP 2: ENVIRONMENT CHECK -->
-          <?php setupTimelineOpen(1, $wizardSteps, $initialStep); ?>
-            <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <span class="material-symbols-outlined text-red-600 text-xl">fact_check</span>
-                  <span>Step 2 of 10: Environment Check</span>
-                </h2>
-                <p class="text-xs text-slate-500">Verify PHP extensions and writable directories before configuring database access.</p>
-              </div>
-              <button type="button" onclick="attemptFixPermissions()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5 shrink-0">
-                <span class="material-symbols-outlined text-sm">build</span>
-                <span>Create &amp; Fix Permissions</span>
-              </button>
             </div>
             <div id="requirements-list" class="space-y-2">
               <?php foreach ($requirements as $req): ?>
@@ -2054,12 +2014,12 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             </div>
           </div></li>
 
-          <!-- STEP 3: DATABASE CONFIGURATION -->
-          <?php setupTimelineOpen(2, $wizardSteps, $initialStep); ?>
+          <!-- STEP 2: DATABASE CONFIGURATION -->
+          <?php setupTimelineOpen(1, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">database</span>
-                <span>Step 3 of 10: Database Configuration</span>
+                <span>Step 2 of 8: Database Configuration</span>
               </h2>
               <p class="text-xs text-slate-500">Choose SQLite or MySQL, enter connection details and run a live connection test. Fresh installation is only allowed on a verified-empty database; existing installations upgrade through Deployment.</p>
             </div>
@@ -2114,12 +2074,12 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             </div>
           </div></li>
 
-          <!-- STEP 4: APPLICATION CONFIGURATION -->
-          <?php setupTimelineOpen(3, $wizardSteps, $initialStep); ?>
+          <!-- STEP 3: APPLICATION CONFIGURATION -->
+          <?php setupTimelineOpen(2, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">palette</span>
-                <span>Step 4 of 10: Application Configuration</span>
+                <span>Step 3 of 8: Application Configuration</span>
               </h2>
               <p class="text-xs text-slate-500">Set application identity, timezone and the required production FQDN. Branding assets are optional and can be configured later.</p>
             </div>
@@ -2213,19 +2173,19 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
                   <input type="hidden" name="brand_bg_data" id="brand_bg_data" value="" />
                   <div>
                     <label class="block text-[11px] font-semibold text-slate-600 mb-1">Or Background URL / app path</label>
-                    <input type="text" name="brand_bg_url" id="brand_bg_url" value="" placeholder="assets/brandkit/backgrounds/oxyfit-studio.jpg" class="w-full font-mono text-[11px]" />
+                    <input type="text" name="brand_bg_url" id="brand_bg_url" value="" placeholder="assets/brandkit/backgrounds/Oxyfit-Studio.png" class="w-full font-mono text-[11px]" />
                   </div>
                 </div>
               </div>
             </div>
           </div></li>
 
-          <!-- STEP 5: ORGANISATION / TENANT SETUP -->
-          <?php setupTimelineOpen(4, $wizardSteps, $initialStep); ?>
+          <!-- STEP 4: ORGANISATION / TENANT SETUP -->
+          <?php setupTimelineOpen(3, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">apartment</span>
-                <span>Step 5 of 10: Organisation / Tenant Setup</span>
+                <span>Step 4 of 8: Organisation / Tenant Setup</span>
               </h2>
               <p class="text-xs text-slate-500">Configure the default organisation (tenant) identity and business category. Each hosted domain resolves to its tenant.</p>
             </div>
@@ -2256,65 +2216,12 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             </div>
           </div></li>
 
-          <!-- STEP 6: ADMINISTRATOR ACCOUNT -->
-          <?php setupTimelineOpen(5, $wizardSteps, $initialStep); ?>
-            <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">admin_panel_settings</span>
-                <span>Step 6 of 10: Administrator Account</span>
-              </h2>
-              <p class="text-xs text-slate-500">Create the platform owner account (username <code>root</code> is fixed) and optional default organisation administrator. No universal passwords exist.</p>
-            </div>
-            <div class="p-4 rounded-[12px] bg-red-50/50 border border-red-200 space-y-3">
-              <div class="text-xs font-semibold text-red-900 uppercase tracking-wider">1. Platform Owner Account (Required)</div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Username (Default Fixed)</label>
-                  <input type="text" value="root" readonly class="w-full bg-slate-100 font-mono font-bold text-slate-700 cursor-not-allowed" />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Full Name <span class="text-red-600">*</span></label>
-                  <input type="text" name="root_name" id="root_name" value="<?= htmlspecialchars($rootName ?: 'Platform Administrator') ?>" placeholder="Platform Owner" required class="w-full font-semibold" />
-                </div>
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Owner Email Address <span class="text-slate-400 font-medium">(Optional)</span></label>
-                  <input type="email" name="root_email" id="root_email" value="" autocomplete="off" placeholder="root@yourdomain.com — leave blank if not available" class="w-full" />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Owner Password <span class="text-red-600">*</span></label>
-                  <input type="password" name="root_pass" id="root_pass" value="" required autocomplete="new-password" placeholder="Minimum 8 characters" class="w-full font-mono" />
-                </div>
-              </div>
-              <p class="text-[11px] text-slate-500">Passwords require at least 8 characters here and are never stored in browser storage or rendered in HTML. The installer verifies this login against the database before completing.</p>
-            </div>
-
-            <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200 space-y-3">
-              <div class="text-xs font-semibold text-slate-800 uppercase tracking-wider">2. Default Organisation Administrator (username: admin)</div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Display Name</label>
-                  <input type="text" name="admin_name" id="admin_name" value="" placeholder="Organisation Administrator" class="w-full" />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Email (Optional)</label>
-                  <input type="email" name="admin_email" id="admin_email" value="" autocomplete="off" placeholder="admin@yourdomain.com" class="w-full" />
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Password (Optional — if blank, a secure one-time password is auto-generated and shown only on the final step)</label>
-                <input type="password" name="admin_pass" id="admin_pass" value="" autocomplete="new-password" placeholder="Min. 6 characters, or leave blank to auto-generate" class="w-full font-mono" />
-              </div>
-            </div>
-          </div></li>
-
-          <!-- STEP 7: MODULE SELECTION -->
-          <?php setupTimelineOpen(6, $wizardSteps, $initialStep); ?>
+          <!-- STEP 5: MODULE SELECTION -->
+          <?php setupTimelineOpen(4, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">toggle_on</span>
-                <span>Step 7 of 10: Module Selection</span>
+                <span>Step 5 of 8: Module Selection</span>
               </h2>
               <p class="text-xs text-slate-500">Choose which optional modules start enabled. Module availability is separate from user permissions and can be changed later without deleting data.</p>
             </div>
@@ -2341,12 +2248,12 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             </div>
           </div></li>
 
-          <!-- STEP 8: OPTIONAL DEMO DATA IMPORT -->
-          <?php setupTimelineOpen(7, $wizardSteps, $initialStep); ?>
+          <!-- STEP 6: OPTIONAL DEMO DATA IMPORT -->
+          <?php setupTimelineOpen(5, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">dataset</span>
-                <span>Step 8 of 10: Optional Demo Data Import</span>
+                <span>Step 6 of 8: Optional Demo Data Import</span>
               </h2>
               <p class="text-xs text-slate-500">Optionally create a clearly marked demo dataset with five records per category and valid relationships. This step is completely optional.</p>
             </div>
@@ -2363,19 +2270,19 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             </div>
           </div></li>
 
-          <!-- STEP 9: REVIEW & APPLY -->
-          <?php setupTimelineOpen(8, $wizardSteps, $initialStep); ?>
+          <!-- STEP 7: REVIEW & APPLY -->
+          <?php setupTimelineOpen(6, $wizardSteps, $initialStep); ?>
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">rocket_launch</span>
-                <span>Step 9 of 10: Review &amp; Apply</span>
+                <span>Step 7 of 8: Review &amp; Apply</span>
               </h2>
               <p class="text-xs text-slate-500">Review all configuration below, then click Install &amp; Finish. Installation locks on submission to prevent duplicate runs.</p>
             </div>
             <div class="bg-slate-50 p-4 rounded-[12px] border border-slate-200 space-y-2.5 text-xs">
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Application:</span><strong id="summary-app" class="text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Organisation:</span><strong id="summary-org" class="text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Administrator Accounts:</span><strong id="summary-accounts" class="font-mono text-slate-900 text-right">-</strong></div>
+              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Built-in accounts:</span><strong id="summary-accounts" class="font-mono text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database Target:</span><strong id="summary-db" class="font-mono text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database Mode:</span><strong id="summary-db-mode" class="text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Modules Enabled:</span><strong id="summary-modules" class="text-slate-900 text-right">-</strong></div>
@@ -2383,14 +2290,14 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <div class="flex justify-between gap-4"><span class="text-slate-500">Branding:</span><strong id="summary-branding" class="text-slate-900 text-right">Skipped (configure later)</strong></div>
             </div>
             <div class="p-3.5 rounded-[12px] bg-red-50/60 border border-red-200 text-[11px] text-red-800 font-medium">
-              <strong>Important:</strong> installation writes database configuration and a lock file, creates and verifies the reserved <code>root</code> and <code>admin</code> accounts with the passwords you entered, and closes this wizard. Credentials are downloadable only once from the next screen.
+              <strong>Important:</strong> installation writes database configuration and a lock file, auto-creates and verifies the built-in platform administrator <code>root</code> (full name ROOT) and administrator <code>admin</code> (full name Administrator) accounts, and closes this wizard. Credentials are downloadable only once from the next screen.
             </div>
           </div></li>
 
-          <li class="setup-step" data-setup-step="9" data-state="future" aria-disabled="true">
+          <li class="setup-step" data-setup-step="7" data-state="future" aria-disabled="true">
             <div class="setup-step-head cursor-default">
-              <span id="step-badge-9" class="setup-step-badge bg-slate-200 text-slate-500">10</span>
-              <span class="setup-step-label"><span class="setup-step-heading"><span id="step-title-9" class="setup-step-title text-slate-400">Installation Complete</span><span class="setup-step-sub">Download credentials &amp; launch</span></span></span>
+              <span id="step-badge-7" class="setup-step-badge bg-slate-200 text-slate-500">8</span>
+              <span class="setup-step-label"><span class="setup-step-heading"><span id="step-title-7" class="setup-step-title text-slate-400">Installation Complete</span><span class="setup-step-sub">Download credentials &amp; launch</span></span></span>
               <span class="material-symbols-outlined setup-step-chevron" aria-hidden="true">flag</span>
             </div>
           </li>
@@ -2428,7 +2335,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
     const SETUP_DETECTED_URL = <?= json_encode($detectedAppBaseUrl, JSON_UNESCAPED_SLASHES) ?>;
     const SETUP_DEMO_URL = 'https://demo.oxyfit.app';
     const SETUP_DRAFT_KEY = 'oxyfit_setup_draft_v2';
-    const SETUP_TOTAL_STEPS = 10;
+    const SETUP_TOTAL_STEPS = 8;
     let currentStep = <?= (int)$initialStep ?>;
     let prerequisitesOk = <?= $allRequirementsPassed ? 'true' : 'false' ?>;
     let isDbTestedAndVerified = false;
@@ -2470,10 +2377,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         org_name: setupVal('org_name'),
         org_code: setupVal('org_code'),
         business_category: setupVal('business_category'),
-        root_name: setupVal('root_name'),
-        root_email: setupVal('root_email'),
-        admin_name: setupVal('admin_name'),
-        admin_email: setupVal('admin_email'),
         module_admissions: !!document.getElementById('module_admissions')?.checked,
         module_exams: !!document.getElementById('module_exams')?.checked,
         demo_import: !!document.getElementById('demo_import')?.checked
@@ -2502,7 +2405,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       setVal('brand_logo_url', d.brand_logo_url); setVal('brand_icon_url', d.brand_icon_url); setVal('brand_bg_url', d.brand_bg_url);
       setVal('org_name', d.org_name); setVal('org_code', d.org_code);
       if (d.business_category && document.getElementById('business_category')) document.getElementById('business_category').value = d.business_category;
-      setVal('root_name', d.root_name); setVal('root_email', d.root_email); setVal('admin_name', d.admin_name); setVal('admin_email', d.admin_email);
       if (typeof d.module_admissions === 'boolean' && document.getElementById('module_admissions')) document.getElementById('module_admissions').checked = d.module_admissions;
       if (typeof d.module_exams === 'boolean' && document.getElementById('module_exams')) document.getElementById('module_exams').checked = d.module_exams;
       if (typeof d.demo_import === 'boolean' && document.getElementById('demo_import')) document.getElementById('demo_import').checked = d.demo_import;
@@ -2510,7 +2412,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         const modeRadio = document.querySelector(`input[name="db_mode"][value="${d.db_mode}"]`);
         if (modeRadio) modeRadio.checked = true;
       }
-      if (currentStep === 0 && Number.isInteger(d.step) && d.step > 0 && d.step <= 8) currentStep = d.step;
+      if (currentStep === 0 && Number.isInteger(d.step) && d.step > 0 && d.step <= 6) currentStep = d.step;
       const note = document.getElementById('wizard-draft-note');
       if (note) note.textContent = 'Restored your saved non-secret draft from this browser session (passwords must be re-entered).';
       toggleDbDriverFields();
@@ -2518,13 +2420,13 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
     }
 
     function stepTitleLabel(step) {
-      const labels = ['Welcome', 'Environment Check', 'Database Configuration', 'Application Configuration', 'Organisation / Tenant Setup', 'Administrator Account', 'Module Selection', 'Optional Demo Data Import', 'Review & Apply', 'Installation Complete'];
+      const labels = ['Environment Check', 'Database Configuration', 'Application Configuration', 'Organisation / Tenant Setup', 'Module Selection', 'Optional Demo Data Import', 'Review & Apply', 'Installation Complete'];
       return labels[step] || '';
     }
 
     function updateStepUI() {
-      if (currentStep > 8) currentStep = 8;
-      for (let i = 0; i < 9; i++) {
+      if (currentStep > 6) currentStep = 6;
+      for (let i = 0; i < 7; i++) {
         const content = document.getElementById('step-content-' + i);
         const badge = document.getElementById('step-badge-' + i);
         const title = document.getElementById('step-title-' + i);
@@ -2561,8 +2463,8 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           }
         }
       }
-      const lastBadge = document.getElementById('step-badge-9');
-      const lastTitle = document.getElementById('step-title-9');
+      const lastBadge = document.getElementById('step-badge-7');
+      const lastTitle = document.getElementById('step-title-7');
       if (lastBadge && lastTitle) {
         lastBadge.className = 'setup-step-badge bg-slate-200 text-slate-500';
         lastTitle.className = 'setup-step-title text-slate-400';
@@ -2579,15 +2481,15 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       const btnSubmit = document.getElementById('btn-submit');
       if (!btnPrev || !btnNext || !btnSubmit) return;
       btnPrev.classList.toggle('hidden', currentStep === 0);
-      btnNext.classList.toggle('hidden', currentStep >= 8);
-      btnSubmit.classList.toggle('hidden', currentStep !== 8);
+      btnNext.classList.toggle('hidden', currentStep >= 6);
+      btnSubmit.classList.toggle('hidden', currentStep !== 6);
       btnNext.disabled = false;
       btnNext.className = 'px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
-      if (currentStep === 1 && !prerequisitesOk) {
+      if (currentStep === 0 && !prerequisitesOk) {
         btnNext.disabled = true;
         btnNext.className = 'px-5 py-2.5 bg-slate-200 text-slate-400 font-semibold text-xs rounded-[12px] border border-slate-300 inline-flex items-center gap-1.5 cursor-not-allowed';
       }
-      if (currentStep === 8) populateReviewSummary();
+      if (currentStep === 6) populateReviewSummary();
       saveSetupDraft();
     }
 
@@ -2612,7 +2514,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       const orgCat = document.getElementById('business_category');
       const catLabel = orgCat && orgCat.selectedOptions && orgCat.selectedOptions[0] ? orgCat.selectedOptions[0].textContent.split(' — ')[0] : '';
       setText('summary-org', `${setupVal('org_name') || '—'} (${setupVal('org_code') || 'no code'}) • ${catLabel || 'Category'}`);
-      setText('summary-accounts', `@root${setupVal('root_email') ? ' (' + setupVal('root_email') + ')' : ''} • @admin ${setupVal('admin_name') || 'default'}`);
+      setText('summary-accounts', '@root (ROOT) • @admin (Administrator) — auto-created');
       const mods = [];
       if (document.getElementById('module_admissions')?.checked) mods.push('Admissions');
       if (document.getElementById('module_exams')?.checked) mods.push('Belt Exams');
@@ -2745,38 +2647,22 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       return true;
     }
 
-    function validateAccounts(showAlert = true) {
-      const rName = setupVal('root_name');
-      const rEmail = setupVal('root_email');
-      const rPass = document.getElementById('root_pass')?.value || '';
-      const aPass = document.getElementById('admin_pass')?.value || '';
-      const aEmail = setupVal('admin_email');
-      if (!rName || !rPass) { if (showAlert) alert('Please fill in the Platform Owner Full Name and Owner Password.'); return false; }
-      if (rEmail !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rEmail)) { if (showAlert) alert('Please enter a valid Owner Email address (or leave it blank).'); return false; }
-      if (rPass.length < 8) { if (showAlert) alert('Owner Password must be at least 8 characters long.'); return false; }
-      if (aEmail !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(aEmail)) { if (showAlert) alert('Please enter a valid Administrator Email address (or leave it blank).'); return false; }
-      if (aPass !== '' && aPass.length < 6) { if (showAlert) alert('If entered, Administrator Password must be at least 6 characters long.'); return false; }
-      return true;
-    }
-
     function validateStep(step, showAlert = true) {
-      if (step === 0) return true;
-      if (step === 1) {
+      if (step === 0) {
         if (!prerequisitesOk) { if (showAlert) alert('Resolve environment prerequisites and folder permissions first.'); return false; }
         return true;
       }
-      if (step === 2) {
+      if (step === 1) {
         if (!isDbTestedAndVerified) { if (showAlert) alert('Test the database connection successfully before continuing.'); return false; }
         return true;
       }
-      if (step === 3) return validateAppConfig(showAlert);
-      if (step === 4) return validateOrganisation(showAlert);
-      if (step === 5) return validateAccounts(showAlert);
+      if (step === 2) return validateAppConfig(showAlert);
+      if (step === 3) return validateOrganisation(showAlert);
       return true;
     }
 
     function goToStep(step) {
-      if (step < 0 || step > 8) return;
+      if (step < 0 || step > 6) return;
       if (step > currentStep) {
         for (let s = currentStep; s < step; s++) {
           if (!validateStep(s, s === currentStep)) {
@@ -2938,12 +2824,12 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
     }
 
     async function nextStep() {
-      if (currentStep === 2 && !isDbTestedAndVerified) {
+      if (currentStep === 1 && !isDbTestedAndVerified) {
         const ok = await testDbConnection();
         if (!ok) return;
       }
       if (!validateStep(currentStep, true)) return;
-      if (currentStep < 8) {
+      if (currentStep < 6) {
         currentStep++;
         updateStepUI();
         focusActiveSetupStep();
@@ -2971,7 +2857,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
 
     // Duplicate-submit protection: lock the form while installing and restore on failed/invalid submissions.
     document.getElementById('wizard-form')?.addEventListener('submit', (ev) => {
-      for (let s = 0; s < 9; s++) {
+      for (let s = 0; s < 7; s++) {
         if (!validateStep(s, true)) {
           ev.preventDefault();
           currentStep = s;
@@ -3054,7 +2940,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           el.addEventListener('change', resetDbTestStatus);
         }
       });
-      ['app_title', 'app_subtitle', 'app_url', 'org_name', 'org_code', 'root_name', 'root_email', 'admin_name', 'admin_email', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
+      ['app_title', 'app_subtitle', 'app_url', 'org_name', 'org_code', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('input', () => { if (id === 'app_url') updateSetupUrlDetection(); saveSetupDraft(); });
       });
@@ -3130,17 +3016,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       if (addedC.length) bits.push(`${addedC.length} new column(s)`);
       if (changes.filesWritten !== undefined) bits.push(`${Number(changes.filesWritten) || 0} file(s) updated`);
       return bits.length ? `<div class="mt-2 p-2.5 rounded-[10px] bg-white/70 border border-slate-200 text-[11px]"><strong>Change report:</strong> ${bits.join(' · ')}</div>` : '';
-    }
-
-    function ecoRenderGeneratedCredentials(creds) {
-      if (!creds || typeof creds !== 'object') return '';
-      const rows = [];
-      ['root', 'admin'].forEach(key => {
-        const c = creds[key];
-        if (c && c.password) rows.push(`<div><span class="font-sans">${key === 'root' ? 'Platform administrator' : 'Organisation administrator'} (${ecoEsc(c.username || key)}):</span> <strong class="font-mono">${ecoEsc(c.password)}</strong></div>`);
-      });
-      if (!rows.length) return '';
-      return `<div class="mt-2 p-3 rounded-[10px] bg-amber-50 border border-amber-300 text-amber-950 font-mono break-all"><div class="font-sans font-bold mb-1">One-time generated credentials — copy now, they are not stored in this page or browser storage</div>${rows.join('')}</div>`;
     }
 
     async function ecoApiFetch(path, opts = {}) {
@@ -3678,8 +3553,8 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       body.set('reset_acknowledge', '1');
       body.set('confirm_phrase', phrase);
       const map = {
-        reset_root_name: 'reset-root-name', reset_root_email: 'reset-root-email', reset_root_pass: 'reset-root-pass',
-        reset_admin_name: 'reset-admin-name', reset_admin_email: 'reset-admin-email', reset_admin_pass: 'reset-admin-pass',
+        reset_root_email: 'reset-root-email', reset_root_pass: 'reset-root-pass',
+        reset_admin_email: 'reset-admin-email', reset_admin_pass: 'reset-admin-pass',
         reset_org_name: 'reset-org-name', reset_org_code: 'reset-org-code', reset_app_title: 'reset-app-title',
         reset_business_category: 'reset-business-category', reset_app_url: 'reset-app-url'
       };
@@ -3701,7 +3576,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           ecoResultBox('eco-reset-result', false, (data.message || data.error || 'Clean reset failed.') + rec, ecoRenderStepList(result.steps || []));
         } else {
           ecoResetCompleted = true;
-          const extra = `${result.backupId ? `<div class="mt-2 text-[11px]">Verified pre-reset backup: <strong class="font-mono">${ecoEsc(result.backupId)}</strong></div>` : ''}${result.droppedTableCount !== undefined ? `<div class="mt-1 text-[11px]">Tables dropped: ${Number(result.droppedTableCount) || 0} · Clean tables rebuilt: ${Number(result.tableCount) || 0}</div>` : ''}${ecoRenderGeneratedCredentials(data.generatedCredentials || {})}${ecoRenderStepList(result.steps || [])}<div class="mt-2 text-[11px]">You have been signed out. <a href="./" class="underline font-semibold">Sign in again</a></div>`;
+          const extra = `${result.backupId ? `<div class="mt-2 text-[11px]">Verified pre-reset backup: <strong class="font-mono">${ecoEsc(result.backupId)}</strong></div>` : ''}${result.droppedTableCount !== undefined ? `<div class="mt-1 text-[11px]">Tables dropped: ${Number(result.droppedTableCount) || 0} · Clean tables rebuilt: ${Number(result.tableCount) || 0}</div>` : ''}<div class="mt-2 text-[11px]">Built-in accounts were re-provisioned with permanent identities (platform administrator <strong>root</strong> / name <strong>ROOT</strong>; administrator <strong>admin</strong> / name <strong>Administrator</strong>) using supplied passwords or platform defaults.</div>${ecoRenderStepList(result.steps || [])}<div class="mt-2 text-[11px]">You have been signed out. <a href="./" class="underline font-semibold">Sign in again</a></div>`;
           ecoResultBox('eco-reset-result', true, data.message || 'Clean reset completed.', extra);
           ['reset-root-pass', 'reset-admin-pass', 'eco-reset-password', 'eco-reset-phrase'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
           document.getElementById('reset-acknowledge').checked = false;

@@ -2231,33 +2231,37 @@ function handleCoreRoutes($path, $method) {
         $hasBranchInput = array_key_exists('branchId', $body) || array_key_exists('branchIds', $body);
         $existingBranchIds = json_decode($target['branchIdsJson'] ?? '[]', true);
         if (!is_array($existingBranchIds) || empty($existingBranchIds)) $existingBranchIds = [$target['branchId']];
-        $branchId = ($hasBranchInput && isset($body['branchId']) && trim((string)$body['branchId']) !== '')
-            ? trim((string)$body['branchId'])
-            : $target['branchId'];
-        if ($branchId !== 'all' && $branchId !== '*' && $branchId !== '') {
-            $branchId = oxyfitCanonicalBranchCode($db, $targetInstId, $branchId);
-        }
-        if (!empty($body['branchIds']) && is_array($body['branchIds'])) {
-            $rawBranchIds = $body['branchIds'];
-        } elseif ($hasBranchInput && array_key_exists('branchId', $body)) {
-            $rawBranchIds = [$branchId];
-        } else {
-            $rawBranchIds = $existingBranchIds;
-        }
-        $branchIds = [];
-        foreach ($rawBranchIds as $bid) {
-            $bid = trim((string)$bid);
-            if ($bid === '') continue;
-            if ($bid !== 'all' && $bid !== '*') $bid = oxyfitCanonicalBranchCode($db, $targetInstId, $bid);
-            if (!in_array($bid, $branchIds, true)) $branchIds[] = $bid;
-        }
-        if (empty($branchIds)) $branchIds = [$branchId];
-        if (!in_array($branchId, $branchIds, true)) array_unshift($branchIds, $branchId);
-        if (in_array('*', $branchIds, true) || $branchId === '*') {
-            jsonError("Wildcard branch assignment '*' is not permitted.", 400);
-        }
         $canAssignAllBranches = $isRootActor || isTenantAdmin($actorRoleKey) || $actorRoleKey === 'global_manager';
-        if ($hasBranchInput) {
+        if (!$hasBranchInput) {
+            // No branch change requested: preserve existing branch scope (including root wildcard "*").
+            $branchId = (string)$target['branchId'];
+            $branchIds = $existingBranchIds;
+        } else {
+            $branchId = (isset($body['branchId']) && trim((string)$body['branchId']) !== '')
+                ? trim((string)$body['branchId'])
+                : $target['branchId'];
+            if ($branchId !== 'all' && $branchId !== '*' && $branchId !== '') {
+                $branchId = oxyfitCanonicalBranchCode($db, $targetInstId, $branchId);
+            }
+            if (!empty($body['branchIds']) && is_array($body['branchIds'])) {
+                $rawBranchIds = $body['branchIds'];
+            } elseif (array_key_exists('branchId', $body)) {
+                $rawBranchIds = [$branchId];
+            } else {
+                $rawBranchIds = $existingBranchIds;
+            }
+            $branchIds = [];
+            foreach ($rawBranchIds as $bid) {
+                $bid = trim((string)$bid);
+                if ($bid === '') continue;
+                if ($bid !== 'all' && $bid !== '*') $bid = oxyfitCanonicalBranchCode($db, $targetInstId, $bid);
+                if (!in_array($bid, $branchIds, true)) $branchIds[] = $bid;
+            }
+            if (empty($branchIds)) $branchIds = [$branchId];
+            if (!in_array($branchId, $branchIds, true)) array_unshift($branchIds, $branchId);
+            if (in_array('*', $branchIds, true) || $branchId === '*') {
+                jsonError("Wildcard branch assignment '*' is not permitted.", 400);
+            }
             foreach ($branchIds as $bid) {
                 if ($bid === 'all') {
                     if (!$canAssignAllBranches) {
@@ -2273,18 +2277,6 @@ function handleCoreRoutes($path, $method) {
                         jsonError("Invalid branch '{$bid}' for this institution.", 400);
                     }
                 }
-            }
-        } elseif (in_array('*', $branchIds, true) || in_array('all', $branchIds, true)) {
-            if (in_array('all', $branchIds, true) && !$canAssignAllBranches) {
-                jsonError("403 Forbidden. Cannot retain the 'all' branch sentinel.", 403);
-            }
-            if (in_array('*', $branchIds, true)) {
-                $branchIds = array_values(array_filter($existingBranchIds, function ($b) {
-                    $b = trim((string)$b);
-                    return $b !== '' && $b !== '*' && $b !== 'all';
-                }));
-                if (empty($branchIds)) $branchIds = [$branchId];
-                if (!in_array($branchId, $branchIds, true)) array_unshift($branchIds, $branchId);
             }
         }
 
@@ -2361,16 +2353,19 @@ function handleCoreRoutes($path, $method) {
         $permsJson = json_encode($perms);
         $isPromotedOffMember = ($currentTargetRole === 'member' && $newRole !== 'member');
         $isOnboardedMemberRole = ($newRole === 'member' && $currentTargetRole !== 'member');
+        // Built-in reserved accounts have permanent full names; ignore any rename attempt.
+        $reservedFixedName = isReservedCoreUsername($target['username']) ? oxyfitReservedAccountFixedName($target['username']) : '';
+        $effectiveTargetName = $reservedFixedName !== '' ? $reservedFixedName : trim((string)($body['name'] ?? $target['name']));
         $needsSessionRevoke = ($newRole !== $currentTargetRole)
             || ($branchId !== $target['branchId'])
             || (json_encode(array_values($branchIds)) !== json_encode(array_values($existingBranchIds)))
             || ($newStatus !== ($target['status'] ?? 'active'));
 
-        dbRunInTransaction(function (PDO $tx) use ($targetId, $target, $targetInstId, $body, $emailCheck, $newRole, $branchId, $branchIds, $permsJson, $userPermsJson, $newStatus, $now, $isPromotedOffMember, $isOnboardedMemberRole, $currentTargetRole, $user) {
+        dbRunInTransaction(function (PDO $tx) use ($targetId, $target, $targetInstId, $body, $emailCheck, $newRole, $branchId, $branchIds, $permsJson, $userPermsJson, $newStatus, $now, $isPromotedOffMember, $isOnboardedMemberRole, $currentTargetRole, $user, $effectiveTargetName) {
             $tx->prepare("UPDATE users SET institutionId = ?, name = ?, email = ?, phone = ?, role = ?, branchId = ?, branchIdsJson = ?, designation = ?, department = ?, monthlySalary = ?, permissions = ?, userPermissionsJson = ?, status = ?, updatedAt = ? WHERE id = ?")
                ->execute([
                    $targetInstId,
-                   trim((string)($body['name'] ?? $target['name'])),
+                   $effectiveTargetName,
                    $emailCheck['email'],
                    trim((string)($body['phone'] ?? $target['phone'])),
                    $newRole,
@@ -2415,7 +2410,7 @@ function handleCoreRoutes($path, $method) {
         }
 
         logAudit('users', 'staff_updated', 'user', $targetId, "Updated user {$target['username']} (role: {$newRole}, branches: " . implode(',', $branchIds) . ").", ['role' => $newRole, 'branchId' => $branchId, 'branchIds' => $branchIds, 'status' => $newStatus], $user);
-        jsonResponse(['success' => true, 'message' => 'Staff account updated successfully.']);
+        jsonResponse(['success' => true, 'message' => 'Staff account updated successfully.', 'name' => $effectiveTargetName]);
     }
 
     // 9b. Member Approval Workflow (Pending -> Approved / Rejected) with full history

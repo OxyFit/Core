@@ -4670,14 +4670,15 @@ function oxyfitDeploymentCleanReset(array $opts = []): array {
         }
     }
     require_once __DIR__ . '/provisioning.php';
+    $reservedDefaults = oxyfitReservedAccountDefaults();
     $rootPassword = trim((string)($provision['rootPassword'] ?? ''));
     $adminPassword = trim((string)($provision['adminPassword'] ?? ''));
+    if ($rootPassword === '') { $rootPassword = $reservedDefaults['root']['default_password']; }
+    if ($adminPassword === '') { $adminPassword = $reservedDefaults['admin']['default_password']; }
     $generatedRoot = false;
     $generatedAdmin = false;
-    if ($rootPassword === '') { $rootPassword = generateStrongInitialSecret(18); $generatedRoot = true; }
-    if ($adminPassword === '') { $adminPassword = generateStrongInitialSecret(16); $generatedAdmin = true; }
     if (strlen($rootPassword) < 8) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 8 characters long for clean reset.'];
-    if (strlen($adminPassword) < 6) return ['ok' => false, 'status' => 'failed', 'error' => 'Default organisation administrator password must be at least 6 characters long.'];
+    if (strlen($adminPassword) < 6) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 6 characters long.'];
     $runId = 'reset_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
     $startedAt = date('c');
     $run = [
@@ -4786,10 +4787,10 @@ function oxyfitDeploymentCleanReset(array $opts = []): array {
             throw new RuntimeException((string)($migrations['error'] ?? 'Database migrations failed during clean reset.'));
         }
 
-        $rootName = trim((string)($provision['rootName'] ?? '')) ?: 'Platform Administrator';
+        $rootName = $reservedDefaults['root']['name'];
         $rootEmail = trim((string)($provision['rootEmail'] ?? ''));
-        $adminName = trim((string)($provision['adminName'] ?? '')) ?: 'OxyFit Administrator';
-        $adminEmail = trim((string)($provision['adminEmail'] ?? '')) ?: 'admin@oxyfit.org';
+        $adminName = $reservedDefaults['admin']['name'];
+        $adminEmail = trim((string)($provision['adminEmail'] ?? '')) ?: $reservedDefaults['admin']['email'];
         ensureReservedAccounts($pdo, [
             'rootPassword' => $rootPassword,
             'rootName' => $rootName,
@@ -4933,8 +4934,8 @@ function oxyfitDeploymentCleanReset(array $opts = []): array {
         ];
         if (!empty($opts['returnCredentials']) || $generatedRoot || $generatedAdmin) {
             $result['credentials'] = [
-                'root' => ['username' => 'root', 'name' => $rootName, 'email' => $rootEmail, 'password' => $rootPassword, 'generated' => $generatedRoot],
-                'admin' => ['username' => 'admin', 'name' => $adminName, 'email' => $adminEmail, 'password' => $adminPassword, 'generated' => $generatedAdmin],
+                'root' => ['username' => $reservedDefaults['root']['username'], 'name' => $reservedDefaults['root']['name'], 'email' => $rootEmail, 'password' => $rootPassword, 'generated' => $generatedRoot],
+                'admin' => ['username' => $reservedDefaults['admin']['username'], 'name' => $reservedDefaults['admin']['name'], 'email' => $adminEmail, 'password' => $adminPassword, 'generated' => $generatedAdmin],
             ];
         }
         return $result;

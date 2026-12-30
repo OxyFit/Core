@@ -2168,7 +2168,7 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $supportUrl = sanitizeConfigUrl($pick('supportUrl', '', $productBase . '/support'));
     $privacyUrl = sanitizeConfigUrl($pick('privacyUrl', '', $productBase . '/privacy'));
     $termsUrl = sanitizeConfigUrl($pick('termsUrl', '', $productBase . '/terms'));
-    $loginBackground = sanitizeConfigUrl($pick('loginBackgroundUrl', 'loginBackgroundUrl', 'assets/brandkit/backgrounds/oxyfit-studio.jpg'));
+    $loginBackground = sanitizeConfigUrl($pick('loginBackgroundUrl', 'loginBackgroundUrl', 'assets/brandkit/backgrounds/Oxyfit-Studio.png'));
     $legalContent = (string)($effectiveCfg['legalContent'] ?? '');
     if (mb_strlen($legalContent) > 20000) {
         $legalContent = mb_substr($legalContent, 0, 20000);
