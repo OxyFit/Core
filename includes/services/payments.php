@@ -870,8 +870,8 @@ function oxyfitCompletePaymentOrder(PDO $db, array $order, array $verified, ?arr
     }
     $provider = strtolower((string)($order['provider'] ?? ''));
     $amountProvided = ($verifiedAmount !== null && $verifiedAmount !== '' && is_numeric($verifiedAmount) && (float)$verifiedAmount > 0);
-    // BillDesk's status/JWS payloads may omit amount; all other gateway integrations must confirm it.
-    if (!$amountProvided && $provider !== 'billdesk') {
+    // Every gateway must confirm the amount; without it the order stays pending for reconciliation.
+    if (!$amountProvided) {
         throw new RuntimeException('Gateway confirmation did not include a verified payment amount.');
     }
     if ($amountProvided && abs((float)$verifiedAmount - $expectedPaid) > 0.01) {

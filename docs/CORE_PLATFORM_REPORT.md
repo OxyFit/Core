@@ -4,7 +4,7 @@
 
 **Status key:** **Done** = completed and tested · **Credentials** = awaiting external credentials · **Partial** = partially implemented · **Not done** = not implemented · **Blocked** = blocked
 
-**Overall verdict:** not production-ready yet. The automated evidence is strong (1,610 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 783 page views), but live payment gateways (no live or sandbox transaction has been made; all gateway tests use stubbed provider responses), MySQL staging rehearsal, physical-device UAT and several items below remain open.
+**Overall verdict:** not production-ready yet. The automated evidence is strong (1,611 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 783 page views), but live payment gateways (no live or sandbox transaction has been made; all gateway tests use stubbed provider responses), MySQL staging rehearsal, physical-device UAT and several items below remain open.
 
 ---
 
@@ -20,7 +20,7 @@
 | `tests/test_enterprise.php` | 327 passed, 0 failed |
 | `tests/test_enterprise_vapt.php` | 107 passed, 0 failed |
 | `tests/test_deployment_engine.php` | 232 passed, 0 failed |
-| `tests/test_hardening_regressions.php` | 128 passed, 0 failed |
+| `tests/test_hardening_regressions.php` | 129 passed, 0 failed |
 | `tests/test_setup_recovery.php` | 59 passed, 0 failed |
 | `tests/test_deployment_api.php` | 37 passed, 0 failed |
 | `tests/test_fitness_platform.php` | 29 passed, 0 failed |

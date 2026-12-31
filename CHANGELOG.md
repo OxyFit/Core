@@ -6,6 +6,7 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 ## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
 
 ### Security
+- BillDesk payments are no longer marked paid when the confirmation lacks an amount; like every other gateway, the confirmed amount must match the order, otherwise the order stays pending until the status check confirms it.
 - Removed the fixed built-in account passwords from source. Setup and Clean Reset now use operator-supplied passwords (`OXYFIT_ROOT_PASSWORD` / `OXYFIT_ADMIN_PASSWORD` or reset input) or generate random temporary passwords, deliver them only through the one-time credentials download or reset response, and require a change at first sign-in. The previous fixed passwords remain in Git history: rotate the `root` and `admin` passwords on every installation provisioned before this change.
 
 ### Features
