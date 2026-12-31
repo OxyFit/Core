@@ -2914,7 +2914,7 @@
    * 7. PT Confirmation Workflow — sessions, actions, disputes, settings
    * ===================================================================== */
   var PT_STATUSES = [
-    'scheduled', 'awaiting_client_confirmation', 'confirmed', 'in_progress',
+    'scheduled', 'awaiting_client_confirmation', 'trainer_arrived', 'confirmed', 'in_progress',
     'awaiting_completion_confirmation', 'completed', 'client_disputed',
     'client_absent', 'trainer_absent', 'cancelled', 'rescheduled', 'escalated'
   ];
@@ -2971,8 +2971,8 @@
         esc(s.sessionDate || '—') + '<div class="text-[10px] text-slate-500">' + esc((s.startTime || '') + (s.endTime ? ' – ' + s.endTime : '')) + '</div>',
         '<div class="font-semibold">' + esc(s.clientName || s.memberId || '—') + '</div><div class="text-[10px] text-slate-500">Trainer: ' + esc(s.trainerName || s.trainerId || '—') + '</div>',
         esc(s.branchId || '—'),
-        statusBadge(status),
-        '<div class="text-[10px] text-slate-500">' + (s.reminderCount ? s.reminderCount + ' reminder(s)' : '') + (s.releaseStatus ? ' · ' + esc(s.releaseStatus) : '') + '</div>',
+        statusBadge(s.displayStatus || status) + (s.displayStatus && s.displayStatus !== status ? '<div class="text-[10px] text-slate-500">' + esc(prettyLabel(status)) + '</div>' : ''),
+        '<div class="text-[10px] text-slate-500">' + (s.originalTrainerId ? 'Substitute trainer · ' : '') + (s.reminderCount ? s.reminderCount + ' reminder(s)' : '') + (s.releaseStatus ? ' · ' + esc(s.releaseStatus) : '') + '</div>',
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptSessionOpen" data-id="' + esc(s.id) + '">Open</button>'
       ];
     });
@@ -3086,7 +3086,11 @@
       ['Branch', s.branchId],
       ['Date', s.sessionDate],
       ['Time', (s.startTime || '—') + (s.endTime ? ' – ' + s.endTime : '')],
-      ['Status', statusBadge(status), true],
+      ['Status', statusBadge(s.displayStatus || status) + ' <span class="text-[10px] text-slate-500">' + esc(prettyLabel(status)) + '</span>', true],
+      ['Trainer arrived', s.trainerArrivedAt ? fmtDate(s.trainerArrivedAt) : '—'],
+      ['Member confirmed', s.clientConfirmedAt ? fmtDate(s.clientConfirmedAt) : '—'],
+      ['Substituted for', s.originalTrainerId ? (s.originalTrainerId + (s.substitutionReason ? ' — ' + s.substitutionReason : '')) : '—'],
+      ['PT invoice', s.clientInvoiceId || 'Not linked to a package'],
       ['Client notified', s.clientNotifiedAt ? fmtDate(s.clientNotifiedAt) : '—'],
       ['Confirmation deadline', s.confirmationDeadline ? fmtDate(s.confirmationDeadline) : '—'],
       ['Reminders sent', s.reminderCount || 0],
@@ -3130,7 +3134,7 @@
       btns.push('<button type="button" class="oxy-btn ' + (cls || 'oxy-btn-primary') + ' oxy-btn-sm" data-ent-action="ptSessionAction" data-id="' + esc(s.id) + '" data-act="' + esc(action) + '">' + esc(label) + '</button>');
     }
     if (role === 'member') {
-      if (['awaiting_client_confirmation', 'scheduled'].indexOf(status) !== -1) {
+      if (['awaiting_client_confirmation', 'scheduled', 'trainer_arrived'].indexOf(status) !== -1) {
         btn('client_confirm', 'Confirm session', 'oxy-btn-success');
         btn('client_dispute', 'Dispute session', 'oxy-btn-danger');
       }
@@ -3142,13 +3146,17 @@
       return '<div class="oxy-row-actions">' + btns.join('') + '</div><div class="text-[11px] text-slate-500 mt-2">Your confirmation is recorded with timestamp and audit trail. Disputes are reviewed by a manager.</div>';
     }
     if (isTrainer) {
-      if (status === 'confirmed') btn('trainer_start', 'Start session', 'oxy-btn-primary');
+      if (['awaiting_client_confirmation', 'scheduled', 'confirmed'].indexOf(status) !== -1) btn('trainer_arrive', 'I have arrived', 'oxy-btn-secondary');
+      if (status === 'confirmed' || (status === 'trainer_arrived' && s.clientConfirmedAt)) btn('trainer_start', 'Start session', 'oxy-btn-primary');
       if (['in_progress', 'confirmed'].indexOf(status) !== -1) btn('trainer_record_outcome', 'Record outcome', 'oxy-btn-success');
     }
     if (active) {
       btn('reschedule', 'Reschedule', 'oxy-btn-secondary');
       btn('cancel', 'Cancel session', 'oxy-btn-danger');
       if (['awaiting_client_confirmation', 'awaiting_completion_confirmation', 'client_disputed', 'scheduled'].indexOf(status) !== -1) btn('escalate', 'Escalate to manager', 'oxy-btn-secondary');
+    }
+    if (role === 'manager' && ['scheduled', 'awaiting_client_confirmation', 'confirmed', 'trainer_arrived', 'escalated'].indexOf(status) !== -1) {
+      btn('substitute', 'Substitute trainer', 'oxy-btn-secondary');
     }
     if (role === 'manager' && !isTerminal) {
       btn('manager_complete', 'Manager verify complete', 'oxy-btn-success');
@@ -3166,9 +3174,11 @@
     var action = ds.act;
     var needsOutcome = action === 'trainer_record_outcome' || action === 'manager_complete' || action === 'manager_verify' || action === 'verify_no_show' || action === 'manual_complete';
     var needsReschedule = action === 'reschedule';
-    var needsNote = ['client_dispute', 'trainer_record_outcome', 'cancel', 'reschedule', 'escalate', 'manager_complete', 'manager_verify', 'verify_no_show', 'manual_complete'].indexOf(action) !== -1;
+    var needsSubstitute = action === 'substitute';
+    var needsNote = ['substitute', 'client_dispute', 'trainer_record_outcome', 'cancel', 'reschedule', 'escalate', 'manager_complete', 'manager_verify', 'verify_no_show', 'manual_complete'].indexOf(action) !== -1;
     var titles = {
       client_confirm: 'Confirm PT session', client_dispute: 'Dispute PT session', client_confirm_completion: 'Confirm session completion',
+      trainer_arrive: 'Record trainer arrival', substitute: 'Substitute trainer',
       trainer_start: 'Start PT session', trainer_record_outcome: 'Record session outcome', cancel: 'Cancel session',
       reschedule: 'Reschedule session', escalate: 'Escalate to manager', manager_complete: 'Manager complete session',
       manager_verify: 'Manager verify session', verify_no_show: 'Verify no-show', manual_complete: 'Manual completion'
@@ -3178,6 +3188,9 @@
       html += field('Outcome', selectHtml('outcome', action === 'trainer_record_outcome'
         ? [{ value: 'completed', label: 'Completed — await client confirmation' }, { value: 'client_absent', label: 'Client absent (documented no-show)' }, { value: 'trainer_absent', label: 'Trainer absent' }, { value: 'client_disputed', label: 'Client disputed' }]
         : [{ value: 'completed', label: 'Completed' }, { value: 'client_absent', label: 'Client absent (no-show)' }, { value: 'trainer_absent', label: 'Trainer absent' }, { value: 'cancelled', label: 'Cancelled' }], 'completed'));
+    }
+    if (needsSubstitute) {
+      html += field('Substitute trainer *', selectHtml('substituteTrainerId', userOptions('', { placeholder: 'Select trainer…', crmOnly: true }), ''));
     }
     if (needsReschedule) {
       html += field('New date *', inputHtml('sessionDate', todayStr(), { type: 'date', required: true }));
@@ -3196,6 +3209,10 @@
         if (needsReschedule && !vals.sessionDate) throw new Error('A new session date is required to reschedule.');
         var body = { action: action, note: note };
         if (needsOutcome) body.outcome = vals.outcome || 'completed';
+        if (needsSubstitute) {
+          if (!vals.substituteTrainerId) throw new Error('Choose the substitute trainer.');
+          body.substituteTrainerId = vals.substituteTrainerId;
+        }
         if (needsReschedule) {
           body.sessionDate = vals.sessionDate;
           body.startTime = vals.startTime || '';
@@ -3520,7 +3537,9 @@
       (canEdit ? '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptInvEmail" data-id="' + esc(inv.id) + '" data-email="' + esc(inv.clientEmail || '') + '"><span class="material-symbols-outlined text-sm">mail</span> Email</button>' : '') +
       (canEdit && !isCancelled && n(inv.balance, 0) > 0.009 ? '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="ptInvPayment" data-id="' + esc(inv.id) + '" data-balance="' + esc(inv.balance) + '"><span class="material-symbols-outlined text-sm">payments</span> Record Payment</button>' : '') +
       (canApprove && !isCancelled ? '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptInvAdjust" data-id="' + esc(inv.id) + '" data-type="adjustment">Adjust</button>' +
-        '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="ptInvAdjust" data-id="' + esc(inv.id) + '" data-type="refund">Refund</button>' : ''));
+        '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="ptInvAdjust" data-id="' + esc(inv.id) + '" data-type="refund">Refund</button>' : '') +
+      (canApprove && !isCancelled && n(inv.paidAmount, 0) <= 0.009 ? '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="ptInvCancel" data-id="' + esc(inv.id) + '">Cancel invoice</button>' : ''));
+    var sb = inv.sessionBalance || null;
 
     html += card('Invoice details', detailList([
       ['Invoice no', inv.invoiceNo],
@@ -3539,6 +3558,8 @@
       ['Total', fmtMoney(inv.total, inv.currency)],
       ['Paid', fmtMoney(inv.paidAmount, inv.currency)],
       ['Balance', fmtMoney(inv.balance, inv.currency)],
+      ['Sessions purchased / used / remaining', sb && sb.purchased ? (sb.purchased + ' / ' + sb.consumed + ' / ' + sb.remaining + (sb.scheduled ? ' (' + sb.scheduled + ' scheduled)' : '')) : '—'],
+      ['Cancelled', isCancelled ? ((inv.cancelledAt ? fmtDate(inv.cancelledAt) : '') + (inv.cancelReason ? ' — ' + inv.cancelReason : '')) : '—'],
       ['Notes', inv.notes || '—']
     ]));
 
@@ -3561,6 +3582,227 @@
     html += card('Payment history (' + payments.length + ')', tableHtml(['Paid at', 'Amount', 'Method', 'Reference', 'Status', 'Notes'], payRows, { empty: 'No payments recorded yet.' }));
     return html;
   }
+
+  ACTIONS.ptInvCancel = function (ds) {
+    if (!ds.id) return;
+    entOpenModal({
+      title: 'Cancel PT Invoice',
+      subtitle: 'Only invoices with no payments and no used sessions can be cancelled. The invoice and its number are kept, marked cancelled.',
+      html: '<div class="oxy-form-grid">' + field('Reason *', textareaHtml('reason', '', { rows: 3 }), true) + '</div>',
+      submitText: 'Cancel invoice',
+      onSubmit: function (vals) {
+        var reason = String(vals.reason || '').trim();
+        if (reason.length < 3) throw new Error('A cancellation reason is required.');
+        return entApi('/enterprise/pt/client-invoices/' + encodeURIComponent(ds.id) + '/cancel', { method: 'POST', body: { reason: reason } })
+          .then(function () { notify('PT invoice cancelled.'); return loadSection('pt-invoices'); });
+      }
+    });
+  };
+
+  /* ---------------- Memberships and attendance reports ---------------- */
+  async function renderMemberships() {
+    var f = getFilter('memberships', { memberId: '' });
+    var html = pageHeader('Memberships', 'Look up a member to see their membership status and history, and to renew, change plan, freeze, cancel or set branch access. Every change is recorded.');
+    html += card('Find member', '<form data-ent-form="membershipLookup" class="oxy-form-grid">' +
+      field('Member ID', inputHtml('memberId', f.memberId, { placeholder: 'e.g. OXY-0001' })) +
+      '<div class="flex items-end"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Open</button></div></form>');
+    if (!f.memberId) return html;
+    var res = await entApi('/memberships/' + encodeURIComponent(f.memberId));
+    var m = res.membership || {};
+    var canEdit = entCan('students', 'edit');
+    var id = esc(f.memberId);
+    var acts = canEdit ? ['renew', 'change-plan', 'freeze', 'unfreeze', 'cancel', 'reactivate', 'branches'].map(function (a) {
+      return '<button type="button" class="oxy-btn ' + (a === 'cancel' ? 'oxy-btn-danger' : 'oxy-btn-secondary') + ' oxy-btn-sm" data-ent-action="membershipAction" data-id="' + id + '" data-act="' + a + '">' + esc(prettyLabel(a.replace('-', '_'))) + '</button>';
+    }).join('') : '';
+    html += card('Membership', detailList([
+      ['Status', statusBadge(m.state || 'no_expiry'), true],
+      ['Plan', m.plan || '—'],
+      ['Valid until', m.expiresAt || 'No expiry date set'],
+      ['Frozen', m.freezeFrom ? (m.freezeFrom + ' → ' + m.freezeUntil) : '—'],
+      ['Branch access', (res.accessBranches || []).join(', ') || '—']
+    ]) + (acts ? '<div class="oxy-row-actions flex-wrap mt-3">' + acts + '</div>' : ''));
+    var rows = (res.history || []).map(function (e) {
+      return [esc(fmtDate(e.createdAt)), esc(prettyLabel(e.action)), esc((e.fromPlan || '') + (e.toPlan && e.toPlan !== e.fromPlan ? ' → ' + e.toPlan : '')),
+        esc((e.fromExpiresAt || '') + (e.toExpiresAt ? ' → ' + e.toExpiresAt : '')), esc(e.freezeFrom ? e.freezeFrom + ' → ' + e.freezeUntil : ''), esc(e.reason || e.sourceRef || ''), esc(e.actorName || '')];
+    });
+    html += card('History', tableHtml(['When', 'Change', 'Plan', 'Expiry', 'Freeze', 'Reason / reference', 'By'], rows, { empty: 'No membership changes recorded yet.' }));
+    return html;
+  }
+
+  FORMS.membershipLookup = function (form) {
+    ENT.filters.memberships = { memberId: String(formValues(form).memberId || '').trim() };
+    return loadSection('memberships');
+  };
+
+  ACTIONS.membershipAction = function (ds) {
+    var act = ds.act;
+    var fields = {
+      renew: field('Plan', selectHtml('plan', ['Monthly', 'Quarterly', 'Half-Yearly', 'Yearly'], 'Monthly')) + field('Or months', inputHtml('months', '', { type: 'number', min: 1, max: 36 })) + field('Receipt / reference', inputHtml('sourceRef', '')),
+      'change-plan': field('New plan *', selectHtml('plan', ['Monthly', 'Quarterly', 'Half-Yearly', 'Yearly'], 'Quarterly')) + field('Direction', selectHtml('direction', [{ value: 'upgraded', label: 'Upgrade' }, { value: 'downgraded', label: 'Downgrade' }], 'upgraded')) + field('New monthly fee', inputHtml('monthlyFee', '', { type: 'number', min: 0, step: '0.01' })) + field('New expiry (optional)', inputHtml('expiresAt', '', { type: 'date' })),
+      freeze: field('From *', inputHtml('from', todayStr(), { type: 'date' })) + field('Until *', inputHtml('until', todayStr(), { type: 'date' })),
+      unfreeze: '', cancel: '', reactivate: '',
+      branches: field('Additional branch IDs (comma separated)', inputHtml('branchIds', ''))
+    };
+    entOpenModal({
+      title: prettyLabel(act.replace('-', '_')) + ' membership',
+      subtitle: act === 'change-plan' ? 'Takes effect now. No automatic proration: record any difference as a payment or refund.' : (act === 'freeze' ? 'The expiry date moves out by the frozen days.' : ''),
+      html: '<div class="oxy-form-grid">' + (fields[act] || '') + (act === 'branches' ? '' : field('Reason' + (['renew', 'unfreeze'].indexOf(act) === -1 ? ' *' : ''), textareaHtml('reason', '', { rows: 2 }), true)) + '</div>',
+      submitText: 'Save',
+      onSubmit: function (vals) {
+        var body = {};
+        Object.keys(vals).forEach(function (k) { if (vals[k] !== '' && vals[k] !== undefined) body[k] = vals[k]; });
+        if (act === 'branches') body.branchIds = String(vals.branchIds || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (act === 'renew' && body.months) { body.months = parseInt(body.months, 10); delete body.plan; }
+        if (act === 'cancel' && !confirm('Cancel this membership? Check-in access stops immediately.')) return false;
+        return entApi('/memberships/' + encodeURIComponent(ds.id) + '/' + act, { method: 'POST', body: body }).then(function () {
+          notify('Membership updated.');
+          return loadSection('memberships');
+        });
+      }
+    });
+  };
+
+  async function renderAttendanceReports() {
+    var f = getFilter('attReport', { period: 'daily', from: '', to: '' });
+    var res = await entApi('/attendance/report' + qs({ period: f.period, from: f.from, to: f.to }));
+    var r = res.report || {};
+    var html = pageHeader('Attendance Reports', 'Check-ins by day, week or month, the busiest hours, check-in methods, and access exceptions.');
+    html += card('Filters', '<form data-ent-form="attReportFilter" class="oxy-form-grid">' +
+      field('Period', selectHtml('period', ['daily', 'weekly', 'monthly'], f.period)) +
+      field('From', inputHtml('from', f.from || r.from, { type: 'date' })) + field('To', inputHtml('to', f.to || r.to, { type: 'date' })) +
+      '<div class="flex items-end"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Apply</button></div></form>');
+    var maxH = Math.max.apply(null, (r.byHour || [0]).concat([1]));
+    var bars = (r.byHour || []).map(function (c, h) {
+      return '<div class="flex flex-col items-center" style="width:4%"><div class="w-full bg-emerald-500 rounded-t" style="height:' + Math.round((c / maxH) * 80) + 'px" title="' + c + ' check-ins"></div><div class="text-[9px] text-slate-500">' + h + '</div></div>';
+    }).join('');
+    html += card('Check-ins by hour' + (r.peakHour ? ' — busiest ' + esc(r.peakHour) : ''), '<div class="flex items-end gap-px" style="height:100px">' + bars + '</div>');
+    html += card('Summary', detailList([
+      ['Average visit', r.averageVisitMinutes ? r.averageVisitMinutes + ' min (members who checked out)' : '—'],
+      ['By weekday', Object.keys(r.byWeekday || {}).map(function (k) { return k + ' ' + r.byWeekday[k]; }).join(' · ')],
+      ['By method', Object.keys(r.byMethod || {}).map(function (k) { return prettyLabel(k) + ' ' + r.byMethod[k]; }).join(' · ') || '—'],
+      ['Entries allowed by override', r.overrides || 0],
+      ['Entries refused', Object.keys(r.deniedByReason || {}).map(function (k) { return prettyLabel(k) + ' ' + r.deniedByReason[k]; }).join(' · ') || 'None']
+    ]));
+    html += card('By ' + (r.period === 'daily' ? 'day' : r.period === 'weekly' ? 'week' : 'month'), tableHtml(['Period', 'Present', 'Absent', 'Excused'], (r.buckets || []).map(function (b) { return [esc(b.period), esc(b.present), esc(b.absent), esc(b.excused)]; }), { empty: 'No attendance in this range.' }));
+    if (isAdminUserJs() || isRootUserJs() || normRole() === 'global_manager') {
+      var p = (await entApi('/attendance/policy')).policy || {};
+      html += card('Check-in access policy', '<form data-ent-form="attPolicy" class="oxy-form-grid">' +
+        checkboxHtml('blockExpired', !!p.blockExpired, 'Refuse expired memberships') + checkboxHtml('blockFrozen', !!p.blockFrozen, 'Refuse frozen memberships') +
+        checkboxHtml('blockCancelled', !!p.blockCancelled, 'Refuse cancelled memberships') + checkboxHtml('blockInactive', !!p.blockInactive, 'Refuse inactive accounts') +
+        field('Grace days after expiry', inputHtml('expiryGraceDays', p.expiryGraceDays || 0, { type: 'number', min: 0, max: 60 })) +
+        field('Longest freeze (days)', inputHtml('maxFreezeDays', p.maxFreezeDays || 90, { type: 'number', min: 1, max: 365 })) +
+        '<div class="flex items-end"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Save policy</button></div></form>' +
+        '<div class="text-[11px] text-slate-500 mt-2">Staff with attendance edit permission can let a refused member in by giving a reason; every exception is logged.</div>');
+    }
+    return html;
+  }
+
+  async function renderGstReport() {
+    var f = getFilter('gstReport', { from: '', to: '' });
+    var params = { from: f.from, to: f.to, branch: activeBranchFilter() || 'all' };
+    var r = (await entApi('/enterprise/tax/gst-report' + qs(params))).report || {};
+    var cur = function (v) { return esc(fmtMoney(v || 0, 'INR')); };
+    var html = pageHeader('GST Report', 'Tax collected per branch GST registration: taxable value, CGST, SGST, IGST and credit notes, read from each issued document.',
+      '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="gstReportCsv"><span class="material-symbols-outlined text-sm">download</span> Export CSV</button>');
+    html += card('Period', '<form data-ent-form="gstReportFilter" class="oxy-form-grid">' +
+      field('From', inputHtml('from', f.from || r.from, { type: 'date' })) + field('To', inputHtml('to', f.to || r.to, { type: 'date' })) +
+      '<div class="flex items-end"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Apply</button></div></form>');
+    var rows = (r.rows || []).map(function (x) {
+      return [esc(x.branchId), '<span class="font-mono text-[11px]">' + esc(x.gstin || 'No GSTIN') + '</span><div class="text-[10px] text-slate-500">' + esc(x.state || '') + '</div>',
+        esc(x.invoiceCount), cur(x.taxableValue), cur(x.cgst), cur(x.sgst), cur(x.igst),
+        esc(x.creditNoteCount) + ' · ' + cur(x.creditNoteTax), '<strong>' + cur(x.netTax) + '</strong>', esc(x.receiptCount) + ' · ' + cur(x.receiptTax)];
+    });
+    var t = r.totals || {};
+    if (rows.length) rows.push(['<strong>Total</strong>', '', esc(t.invoiceCount), cur(t.taxableValue), cur(t.cgst), cur(t.sgst), cur(t.igst), esc(t.creditNoteCount) + ' · ' + cur(t.creditNoteTax), '<strong>' + cur(t.netTax) + '</strong>', esc(t.receiptCount) + ' · ' + cur(t.receiptTax)]);
+    html += card('By registration', tableHtml(['Branch', 'GSTIN', 'Invoices', 'Taxable value', 'CGST', 'SGST', 'IGST', 'Credit notes (tax)', 'Net invoice tax', 'Fee receipts (tax)'], rows, { empty: 'No taxed documents in this period.' }) +
+      '<ul class="text-[11px] text-slate-500 mt-2 list-disc pl-4">' + (r.notes || []).map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>');
+    return html;
+  }
+
+  FORMS.gstReportFilter = function (form) {
+    var v = formValues(form);
+    ENT.filters.gstReport = { from: v.from || '', to: v.to || '' };
+    return loadSection('gst-report');
+  };
+
+  ACTIONS.gstReportCsv = function () {
+    var f = getFilter('gstReport', { from: '', to: '' });
+    return entDownload('/enterprise/tax/gst-report' + qs({ from: f.from, to: f.to, branch: activeBranchFilter() || 'all', format: 'csv' }), 'gst_report.csv')
+      .then(function (name) { notify('Exported ' + name); });
+  };
+
+  FORMS.attReportFilter = function (form) {
+    var v = formValues(form);
+    ENT.filters.attReport = { period: v.period || 'daily', from: v.from || '', to: v.to || '' };
+    return loadSection('attendance-reports');
+  };
+
+  FORMS.attPolicy = function (form) {
+    var v = formValues(form);
+    return entApi('/attendance/policy', { method: 'PUT', body: {
+      blockExpired: !!v.blockExpired, blockFrozen: !!v.blockFrozen, blockCancelled: !!v.blockCancelled, blockInactive: !!v.blockInactive,
+      expiryGraceDays: parseInt(v.expiryGraceDays, 10) || 0, maxFreezeDays: parseInt(v.maxFreezeDays, 10) || 90
+    } }).then(function () { notify('Check-in policy saved.'); return loadSection('attendance-reports'); });
+  };
+
+  async function renderPtLeave() {
+    var res = await entApi('/enterprise/pt/leave');
+    var rows = (res.leave || []).map(function (l) {
+      var acts = '';
+      if (l.status === 'pending' && isManagerJs() && String(l.trainerId) !== String(currentUser().id || '')) {
+        acts += '<button type="button" class="oxy-btn oxy-btn-success oxy-btn-sm" data-ent-action="ptLeaveDecide" data-id="' + esc(l.id) + '" data-decision="approve">Approve</button>' +
+          '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="ptLeaveDecide" data-id="' + esc(l.id) + '" data-decision="reject">Reject</button>';
+      }
+      if (l.status === 'pending' || l.status === 'approved') acts += '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptLeaveDecide" data-id="' + esc(l.id) + '" data-decision="cancel">Cancel</button>';
+      return [esc(l.trainerName || l.trainerId), esc(l.startDate + (l.endDate !== l.startDate ? ' → ' + l.endDate : '')), esc(l.reason || ''), statusBadge(l.status), esc(l.decisionNote || '—'), '<div class="oxy-row-actions">' + acts + '</div>'];
+    });
+    var html = pageHeader('Trainer Leave', 'Trainers request leave; a manager approves it. Sessions cannot be booked with a trainer on approved leave — substitute the trainer on affected sessions instead.',
+      '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="ptLeaveRequest"><span class="material-symbols-outlined text-sm">add</span> Request leave</button>');
+    html += card('Leave requests', tableHtml(['Trainer', 'Dates', 'Reason', 'Status', 'Decision note', ''], rows, { empty: 'No leave requests yet.' }));
+    return html;
+  }
+
+  ACTIONS.ptLeaveRequest = function () {
+    var mgr = isManagerJs();
+    entOpenModal({
+      title: 'Request trainer leave',
+      html: '<div class="oxy-form-grid">' +
+        (mgr ? field('Trainer', selectHtml('trainerId', userOptions(currentUser().id || '', { placeholder: 'Myself', crmOnly: true }), currentUser().id || '')) : '') +
+        field('From *', inputHtml('startDate', todayStr(), { type: 'date', required: true })) +
+        field('To *', inputHtml('endDate', todayStr(), { type: 'date', required: true })) +
+        field('Reason *', textareaHtml('reason', '', { rows: 2 }), true) + '</div>',
+      submitText: 'Submit request',
+      onSubmit: function (vals) {
+        if (!String(vals.reason || '').trim()) throw new Error('A leave reason is required.');
+        var body = { startDate: vals.startDate, endDate: vals.endDate, reason: String(vals.reason).trim() };
+        if (mgr && vals.trainerId) body.trainerId = vals.trainerId;
+        return entApi('/enterprise/pt/leave', { method: 'POST', body: body }).then(function (res) {
+          var n2 = ((res.leave || {}).affectedSessions || []).length;
+          notify('Leave requested.' + (n2 ? ' ' + n2 + ' scheduled session(s) fall in this period and will need a substitute.' : ''));
+          return loadSection('pt-leave');
+        });
+      }
+    });
+  };
+
+  ACTIONS.ptLeaveDecide = function (ds) {
+    if (!ds.id) return;
+    var decision = ds.decision;
+    entOpenModal({
+      title: prettyLabel(decision) + ' leave',
+      html: '<div class="oxy-form-grid">' + field(decision === 'reject' ? 'Reason *' : 'Note', textareaHtml('note', '', { rows: 2 }), true) + '</div>',
+      submitText: prettyLabel(decision),
+      onSubmit: function (vals) {
+        var note = String(vals.note || '').trim();
+        if (decision === 'reject' && !note) throw new Error('A reason is required to reject leave.');
+        return entApi('/enterprise/pt/leave/' + encodeURIComponent(ds.id) + '/' + decision, { method: 'POST', body: { note: note } }).then(function (res) {
+          var n2 = ((res.leave || {}).affectedSessions || []).length;
+          notify('Leave ' + prettyLabel((res.leave || {}).status || decision) + '.' + (decision === 'approve' && n2 ? ' Substitute the trainer on ' + n2 + ' affected session(s).' : ''));
+          return loadSection('pt-leave');
+        });
+      }
+    });
+  };
 
   ACTIONS.ptInvPdf = function (ds) {
     if (!ds.id) return;
@@ -3846,7 +4088,8 @@
     var canPrint = ptSettleAllowed('print') || ptSettleAllowed('view');
 
     var actions = '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptSettleBack"><span class="material-symbols-outlined text-sm">arrow_back</span> Back</button>' +
-      (canPrint ? '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptSettlePdf" data-id="' + esc(s.id) + '"><span class="material-symbols-outlined text-sm">picture_as_pdf</span> Statement PDF</button>' : '');
+      (canPrint ? '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptSettlePdf" data-id="' + esc(s.id) + '"><span class="material-symbols-outlined text-sm">picture_as_pdf</span> Statement PDF</button>' +
+        '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="ptSettleEmail" data-id="' + esc(s.id) + '"><span class="material-symbols-outlined text-sm">mail</span> Email to trainer</button>' : '');
     if (canApprove && ['draft', 'pending'].indexOf(status) !== -1) actions += '<button type="button" class="oxy-btn oxy-btn-success oxy-btn-sm" data-ent-action="ptSettleTransition" data-id="' + esc(s.id) + '" data-act="approve">Approve</button>';
     if (canApprove && ['draft', 'pending', 'approved'].indexOf(status) !== -1) actions += '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="ptSettleTransition" data-id="' + esc(s.id) + '" data-act="reject">Reject</button>';
     if (canEdit && status === 'approved') actions += '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="ptSettleTransition" data-id="' + esc(s.id) + '" data-act="mark_paid">Mark Paid</button>';
@@ -3894,6 +4137,12 @@
     if (!ds.id) return;
     return entDownload('/enterprise/pt/settlements/' + encodeURIComponent(ds.id) + '/pdf', 'pt_settlement.pdf')
       .then(function (name) { notify('Downloaded ' + name); });
+  };
+
+  ACTIONS.ptSettleEmail = function (ds) {
+    if (!ds.id) return;
+    return entApi('/enterprise/pt/settlements/' + encodeURIComponent(ds.id) + '/email', { method: 'POST', body: {} })
+      .then(function (res) { notify(res.message || 'Statement emailed.'); });
   };
 
   ACTIONS.ptSettleTransition = function (ds) {
@@ -4309,6 +4558,7 @@
         '<div class="oxy-row-actions">' +
           '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="payrollPayslipView" data-id="' + esc(s.id) + '">View</button>' +
           '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="payrollPayslipPdf" data-id="' + esc(s.id) + '">PDF</button>' +
+          '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="payrollPayslipEmail" data-id="' + esc(s.id) + '">Email</button>' +
         '</div>'
       ];
     });
@@ -4332,6 +4582,12 @@
     if (!ds.id) return;
     return entDownload('/enterprise/payroll/payslips/' + encodeURIComponent(ds.id) + '/pdf', 'payslip.pdf')
       .then(function (name) { notify('Downloaded ' + name); });
+  };
+
+  ACTIONS.payrollPayslipEmail = function (ds) {
+    if (!ds.id) return;
+    return entApi('/enterprise/payroll/payslips/' + encodeURIComponent(ds.id) + '/email', { method: 'POST', body: {} })
+      .then(function (res) { notify(res.message || 'Payslip emailed.'); });
   };
 
   ACTIONS.payrollPayslipView = function (ds) {
@@ -4479,6 +4735,7 @@
         field('Legal entity', inputHtml('legalEntityId', 'default', { placeholder: 'Legal entity / company code' })) +
         field('Currency', selectHtml('currency', ['INR', 'USD', 'AED', 'GBP', 'EUR'], 'INR')) +
         field('Invoice prefix', inputHtml('prefix', 'INV')) +
+        field('Prices entered', selectHtml('priceMode', [{ value: 'exclusive', label: 'Before tax (tax added on top)' }, { value: 'inclusive', label: 'Including tax (tax backed out)' }], 'exclusive')) +
         field('Default tax %', inputHtml('taxRate', '0', { type: 'number', min: 0, max: 100, step: '0.01' })) +
         field('Bill-level discount', inputHtml('discountAmount', '0', { type: 'number', min: 0, step: '0.01' })) +
         field('Billing address', textareaHtml('billingAddress', '', { rows: 2 }), true) +
@@ -4514,7 +4771,7 @@
             placeOfSupply: (vals.placeOfSupply || '').trim() || undefined,
             branchId: vals.branchId || undefined, legalEntityId: (vals.legalEntityId || 'default').trim(),
             invoiceDate: vals.invoiceDate || todayStr(), dueDate: vals.dueDate || shiftDays(7),
-            currency: vals.currency || 'INR', items: items,
+            currency: vals.currency || 'INR', items: items, priceMode: vals.priceMode === 'inclusive' ? 'inclusive' : 'exclusive',
             discountAmount: n(vals.discountAmount, 0), taxRate: n(vals.taxRate, 0),
             notes: (vals.notes || '').trim(), terms: (vals.terms || '').trim(),
             prefix: (vals.prefix || 'INV').trim() || 'INV'
@@ -4615,14 +4872,23 @@
           '<button type="button" class="oxy-btn oxy-btn-success oxy-btn-sm" data-ent-action="invAdjDecision" data-inv="' + esc(inv.id) + '" data-id="' + esc(a.id) + '" data-decision="approve">Approve</button>' +
           '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="invAdjDecision" data-inv="' + esc(inv.id) + '" data-id="' + esc(a.id) + '" data-decision="reject">Reject</button></div>';
       }
+      if (st === 'approved' && a.adjustmentType === 'credit_note' && canPrint) {
+        acts = '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="invCreditNotePdf" data-inv="' + esc(inv.id) + '" data-id="' + esc(a.id) + '">Credit note PDF</button>';
+      }
       return [
-        esc(fmtDate(a.createdAt)), esc(prettyLabel(a.adjustmentType || '')), esc(fmtMoney(a.amount, inv.currency)),
+        esc(fmtDate(a.createdAt)), esc(prettyLabel(a.adjustmentType || '')) + (a.adjustmentNo ? '<div class="text-[10px] text-slate-500 font-mono">' + esc(a.adjustmentNo) + '</div>' : ''), esc(fmtMoney(a.amount, inv.currency)),
         esc(a.reason || '—'), statusBadge(st), acts
       ];
     });
     html += card('Credit / Debit Notes & Adjustments (' + adjustments.length + ')', tableHtml(['Created', 'Type', 'Amount', 'Reason', 'Status', ''], adjRows, { empty: 'No adjustments recorded. Issued invoice values are never edited directly.' }));
     return html;
   }
+
+  ACTIONS.invCreditNotePdf = function (ds) {
+    if (!ds.inv || !ds.id) return;
+    return entDownload('/enterprise/invoices/' + encodeURIComponent(ds.inv) + '/credit-notes/' + encodeURIComponent(ds.id) + '/pdf', 'credit_note.pdf')
+      .then(function (name) { notify('Downloaded ' + name); });
+  };
 
   ACTIONS.invPdf = function (ds) {
     if (!ds.id) return;
@@ -5603,6 +5869,7 @@
       { key: 'crm-setup', label: 'Custom Fields & Campaigns', icon: 'tune', group: 'CRM', allowed: canSeeCrm, render: renderCrmSetup },
 
       { key: 'pt-sessions', label: 'PT Confirmation Sessions', icon: 'fitness_center', group: 'Personal Training', render: renderPtSessions },
+      { key: 'pt-leave', label: 'Trainer Leave', icon: 'event_busy', group: 'Personal Training', allowed: function () { return !isMemberJs(); }, render: renderPtLeave },
       { key: 'pt-disputes', label: 'PT Disputes', icon: 'gavel', group: 'Personal Training', allowed: function () { return !isMemberJs() && (isManagerJs() || hasModulePerm('pt', 'approve')); }, render: renderPtDisputes },
       { key: 'pt-settings', label: 'PT Workflow Settings', icon: 'rule', group: 'Personal Training', allowed: function () { return !isMemberJs() && (isManagerJs() || hasModulePerm('pt', 'configure') || hasModulePerm('pt', 'manage')); }, render: renderPtSettings },
 
@@ -5616,7 +5883,10 @@
       { key: 'payroll-profiles', label: 'Payroll Profiles', icon: 'badge', group: 'Payroll', allowed: canSeePayrollManager, render: renderPayrollProfiles },
       { key: 'payroll-payslips', label: 'Payslips', icon: 'description', group: 'Payroll', allowed: function () { return !isMemberJs() && (canSeePayrollManager() || normRole() === 'staff' || normRole() === 'branch_manager' || normRole() === 'front_desk'); }, render: renderPayrollPayslips },
 
+      { key: 'memberships', label: 'Memberships', icon: 'card_membership', group: 'Members', allowed: function () { return !isMemberJs() && entCan('students', 'view'); }, render: renderMemberships },
+      { key: 'attendance-reports', label: 'Attendance Reports', icon: 'query_stats', group: 'Members', allowed: function () { return !isMemberJs() && entCan('attendance', 'view'); }, render: renderAttendanceReports },
       { key: 'invoices', label: 'Customer Invoices', icon: 'receipt', group: 'Finance', allowed: canSeeInvoice, render: renderInvoices },
+      { key: 'gst-report', label: 'GST Report', icon: 'account_balance', group: 'Finance', allowed: function () { return !isMemberJs() && entCan('financials', 'view'); }, render: renderGstReport },
 
       { key: 'geo', label: 'Geolocation Access', icon: 'my_location', group: 'Access & Security', allowed: canSeeGeo, render: renderGeoAdmin },
       { key: 'custom-roles', label: 'Custom Roles & RBAC', icon: 'admin_panel_settings', group: 'Access & Security', allowed: canSeeCustomRoles, render: renderCustomRoles },

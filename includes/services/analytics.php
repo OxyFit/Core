@@ -133,7 +133,7 @@ function oxyfitAnalyticsBuild(PDO $db, array $user, array $range, string $branch
         'newLeads' => oxyfitAnalyticsSeries($db, $user, $branch, 'enquiries', 'createdAt', 'COUNT(*)', $range),
         'conversions' => oxyfitAnalyticsSeries($db, $user, $branch, 'enquiries', 'convertedAt', 'COUNT(*)', $range),
         'attendance' => oxyfitAnalyticsSeries($db, $user, $branch, 'attendance', 'date', 'COUNT(*)', $range, "LOWER(COALESCE(t.status, 'present')) IN ('present', 'late')"),
-        'ptSessions' => oxyfitAnalyticsSeries($db, $user, $branch, 'pt_sessions', 'sessionDate', 'COUNT(*)', $range, "LOWER(COALESCE(t.confirmationStatus, t.status)) IN ('completed', 'confirmed', 'client_confirmed', 'manager_verified', 'auto_completed')"),
+        'ptSessions' => oxyfitAnalyticsSeries($db, $user, $branch, 'pt_sessions', 'sessionDate', 'COUNT(*)', $range, "LOWER(COALESCE(t.confirmationStatus, t.status)) = 'completed'"),
     ];
     $totalRevenueSeries = [];
     foreach ($series['labels'] as $i => $_) {
@@ -217,7 +217,7 @@ function oxyfitAnalyticsBuild(PDO $db, array $user, array $range, string $branch
         $params = [];
         $scope = buildScopeWhere($user, 't', $params, $branch, 'branchId', 'institutionId');
         $params[] = $from; $params[] = $to;
-        $st = $db->prepare("SELECT t.trainerId, COALESCE(u.name, t.trainerId) AS name, COUNT(*) AS scheduled, SUM(CASE WHEN LOWER(COALESCE(t.confirmationStatus, t.status)) IN ('completed', 'confirmed', 'client_confirmed', 'manager_verified', 'auto_completed') THEN 1 ELSE 0 END) AS completed, SUM(CASE WHEN LOWER(COALESCE(t.confirmationStatus, t.status)) IN ('cancelled', 'no_show', 'missed') THEN 1 ELSE 0 END) AS missed FROM pt_sessions t LEFT JOIN users u ON u.id = t.trainerId WHERE {$scope} AND substr(t.sessionDate, 1, 10) BETWEEN ? AND ? GROUP BY t.trainerId, u.name ORDER BY completed DESC LIMIT 12");
+        $st = $db->prepare("SELECT t.trainerId, COALESCE(u.name, t.trainerId) AS name, COUNT(*) AS scheduled, SUM(CASE WHEN LOWER(COALESCE(t.confirmationStatus, t.status)) = 'completed' THEN 1 ELSE 0 END) AS completed, SUM(CASE WHEN LOWER(COALESCE(t.confirmationStatus, t.status)) IN ('no_show', 'missed', 'client_absent', 'trainer_absent') THEN 1 ELSE 0 END) AS missed FROM pt_sessions t LEFT JOIN users u ON u.id = t.trainerId WHERE {$scope} AND substr(t.sessionDate, 1, 10) BETWEEN ? AND ? GROUP BY t.trainerId, u.name ORDER BY completed DESC LIMIT 12");
         $st->execute($params);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) $trainers[] = ['name' => $r['name'], 'scheduled' => (int)$r['scheduled'], 'completed' => (int)$r['completed'], 'missed' => (int)$r['missed']];
     } catch (Throwable $e) {

@@ -179,6 +179,19 @@ function handleEnterpriseGrowthRoutes($path, $method) {
         $res = oxyfitCouponGuard(fn() => oxyfitRefundRequest($db, $user, $body));
         jsonResponse(['success' => true] + $res, 201);
     }
+    if (preg_match('#^/enterprise/refunds/([A-Za-z0-9_\-]+)/pdf$#', $path, $m) && $method === 'GET') {
+        require_once __DIR__ . '/../../includes/services/documents.php';
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'financials', 'view');
+        $refund = oxyfitCouponGuard(fn() => oxyfitRefundLoad($db, $user, $m[1]));
+        try {
+            $pdf = oxyfitRefundVoucherPdf($db, $refund);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 409);
+        }
+        logAudit('refunds', 'refund_voucher_downloaded', 'payment_refund', (string)$refund['id'], 'Refund voucher PDF downloaded.', [], $user, (string)$refund['institutionId'], (string)($refund['branchId'] ?? null));
+        oxyfitEntPdfResponse('Refund-' . $refund['id'] . '.pdf', $pdf, true);
+    }
     if (preg_match('#^/enterprise/refunds/([A-Za-z0-9_\-]+)/(decision|retry|refresh|complete|cancel)$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
         $id = $m[1];

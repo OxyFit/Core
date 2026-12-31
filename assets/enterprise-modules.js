@@ -917,6 +917,7 @@
     if (r.status === 'processing' && finCan('refund')) out += b('refundRefresh', 'Check Status');
     if (r.status === 'failed' && finCan('refund')) out += b('refundRetry', 'Retry');
     if ((r.status === 'failed' || (r.status === 'approved' && r.method === 'manual')) && finCan('approve')) out += b('refundCancel', 'Cancel', 'oxy-btn-danger');
+    if (r.status === 'succeeded') out += b('refundVoucherPdf', 'Voucher PDF');
     return out;
   }
 
@@ -1002,6 +1003,9 @@
       return API.loadSection('refunds');
     });
   };
+  API_ACTION('refundVoucherPdf', function (ds) {
+    return API.download('/enterprise/refunds/' + encodeURIComponent(ds.id) + '/pdf', 'refund_voucher.pdf').then(function (name) { API.notify('Downloaded ' + name); });
+  });
   API_ACTION('refundApprove', function (ds) {
     return API.confirm('Approve this refund? Automatic gateway refunds are sent to the provider immediately.').then(function (ok) {
       if (ok) return refundPost(ds.id, 'decision', { decision: 'approve' }, 'Refund approved.');

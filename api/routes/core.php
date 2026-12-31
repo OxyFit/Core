@@ -1657,6 +1657,11 @@ function handleCoreRoutes($path, $method) {
             }
             require_once __DIR__ . '/../../includes/services/tax.php';
             $gstInput = $canManageOwnOrgBranches ? $body : [];
+            foreach (['legalEntityName', 'registeredAddress', 'invoiceAddress'] as $legalKey) {
+                if (!$canManageOwnOrgBranches && array_key_exists($legalKey, $body) && trim((string)$body[$legalKey]) !== trim((string)($existingRow[$legalKey] ?? ''))) {
+                    jsonError('Only an Administrator can change the branch legal entity or invoice addresses.', 403);
+                }
+            }
             if (!$canManageOwnOrgBranches && (array_key_exists('gstin', $body) || array_key_exists('gstStateCode', $body))
                 && (strtoupper(trim((string)($body['gstin'] ?? ($existingRow['gstin'] ?? '')))) !== strtoupper((string)($existingRow['gstin'] ?? ''))
                     || trim((string)($body['gstStateCode'] ?? ($existingRow['gstStateCode'] ?? ''))) !== (string)($existingRow['gstStateCode'] ?? ''))) {
@@ -1672,6 +1677,9 @@ function handleCoreRoutes($path, $method) {
                 'code' => $code,
                 'gstin' => $gst['gstin'],
                 'gstStateCode' => $gst['gstStateCode'],
+                'legalEntityName' => $gst['legalEntityName'],
+                'registeredAddress' => $gst['registeredAddress'],
+                'invoiceAddress' => $gst['invoiceAddress'],
                 'city' => trim((string)($body['city'] ?? ($existingRow['city'] ?? ''))),
                 'state' => trim((string)($body['state'] ?? ($existingRow['state'] ?? ''))),
                 'address' => trim((string)($body['address'] ?? ($existingRow['address'] ?? ''))),

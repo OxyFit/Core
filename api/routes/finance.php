@@ -8,6 +8,44 @@ require_once __DIR__ . '/../../includes/services/workflows.php';
 function handleFinanceRoutes($path, $method) {
     $db = getDB();
 
+    // Branded payment receipt (download or email) for a recorded fee payment.
+    if (preg_match('#^/financials/([A-Za-z0-9_-]+)/receipt-(pdf|email)$#', $path, $rm) && $method === ($rm[2] === 'pdf' ? 'GET' : 'POST')) {
+        require_once __DIR__ . '/../../includes/services/documents.php';
+        $user = requireAuth();
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $fin = oxyfitDocFindReceipt($db, $instId, $rm[1]);
+        if (!$fin) jsonError('Receipt not found.', 404);
+        if (normalizeRoleKey($user['role'] ?? '') === 'member') {
+            $own = array_map('strval', oxyfitPtMemberIdentifiers($db, $user));
+            if (!in_array((string)$fin['studentId'], $own, true) || $rm[2] !== 'pdf') jsonError('403 Forbidden. This receipt does not belong to you.', 403);
+        } else {
+            if (!hasPermission($user, 'financials', 'view') && !isTenantAdmin($user) && !isRootUser($user)) jsonError('403 Forbidden. Missing financials view permission.', 403);
+            assertBranchAccess($user, (string)($fin['branchId'] ?? 'HQ'), $instId);
+        }
+        $pdf = oxyfitReceiptPdf($db, $fin);
+        $file = 'Receipt-' . preg_replace('/[^A-Za-z0-9_.-]/', '_', (string)$fin['invoiceId']) . '.pdf';
+        if ($rm[2] === 'pdf') {
+            logAudit('financials', 'receipt_pdf_downloaded', 'financial', (string)$fin['id'], "Receipt {$fin['invoiceId']} PDF downloaded.", [], $user, $instId, (string)($fin['branchId'] ?? null));
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: ' . (!empty($_GET['inline']) ? 'inline' : 'attachment') . '; filename="' . $file . '"');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Length: ' . strlen($pdf));
+            echo $pdf;
+            exit;
+        }
+        require_once __DIR__ . '/../../includes/services/invoices.php';
+        $body = getJsonBody();
+        $st = $db->prepare("SELECT email, name FROM students WHERE institutionId = ? AND (studentId = ? OR id = ?) LIMIT 1");
+        $st->execute([$instId, $fin['studentId'], $fin['studentId']]);
+        $mem = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        $to = trim((string)($body['email'] ?? ($mem['email'] ?? '')));
+        if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) jsonError('The member has no valid email address.', 400);
+        $res = oxyfitSendBrandedPdfEmail($db, $instId, (string)($fin['branchId'] ?? 'HQ'), $to, (string)($mem['name'] ?? $fin['studentName'] ?? ''), 'Payment receipt ' . $fin['invoiceId'], '<p>Thank you for your payment. Your receipt <strong>' . htmlspecialchars((string)$fin['invoiceId'], ENT_QUOTES, 'UTF-8') . '</strong> is attached.</p>', $file, $pdf);
+        if (empty($res['success'])) jsonError((string)($res['error'] ?? 'Email delivery is not configured.'), 502);
+        logAudit('financials', 'receipt_emailed', 'financial', (string)$fin['id'], "Receipt {$fin['invoiceId']} emailed.", ['to' => $to], $user, $instId, (string)($fin['branchId'] ?? null));
+        jsonResponse(['success' => true, 'message' => "Receipt emailed to {$to}."]);
+    }
+
     // 1. Financials (Tuition, Admission, Exam & Other Income)
     if ($path === '/financials') {
         if ($method === 'GET') {
@@ -70,6 +108,16 @@ function handleFinanceRoutes($path, $method) {
                     'status' => $status
                 ], $user);
 
+                $membershipResult = null;
+                if (($body['feeType'] ?? '') === 'membership_renewal' && $studentLookup && strcasecmp($status, 'Paid') === 0) {
+                    require_once __DIR__ . '/../../includes/services/memberships.php';
+                    try {
+                        $membershipResult = oxyfitMembershipRenew($db, $studentLookup, ['plan' => $body['membershipPlan'] ?? ($studentLookup['membershipPlan'] ?? ''), 'sourceRef' => 'receipt:' . $res['invoiceId'], 'amount' => $res['finalPaid'] ?? 0], $user);
+                    } catch (InvalidArgumentException $me) {
+                        $membershipResult = ['error' => oxyfitPublicErrorMessage($me)];
+                    }
+                }
+
                 // Fire fee_paid notification + workflow (WhatsApp mandatory + Email if valid)
                 try {
                     $sStmt = $db->prepare("SELECT name, parentName, phone, email, dueAmount FROM students WHERE studentId = ? AND institutionId = ?");
@@ -94,7 +142,7 @@ function handleFinanceRoutes($path, $method) {
                     }
                 } catch (Throwable $we) {}
 
-                jsonResponse(['success' => true, 'invoice' => $res, 'message' => "Payment recorded: Invoice #{$res['invoiceId']}"]);
+                jsonResponse(['success' => true, 'invoice' => $res, 'membership' => $membershipResult, 'message' => "Payment recorded: Invoice #{$res['invoiceId']}" . (!empty($membershipResult['membership']['expiresAt']) ? "; membership valid until {$membershipResult['membership']['expiresAt']}" : '')]);
             } catch (Exception $e) {
                 jsonError(oxyfitPublicErrorMessage($e), 400);
             }

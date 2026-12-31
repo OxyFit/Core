@@ -12,7 +12,7 @@ require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/ledger.php';
 require_once __DIR__ . '/payments.php';
 
-const OXYFIT_REFUND_GATEWAYS = ['razorpay', 'stripe', 'cashfree'];
+const OXYFIT_REFUND_GATEWAYS = ['razorpay', 'stripe', 'cashfree', 'billdesk', 'paytm'];
 const OXYFIT_REFUND_OPEN_STATUSES = ['requested', 'approved', 'processing', 'succeeded'];
 
 function oxyfitPaymentHttpJson(string $provider, string $method, string $url, array $headers, ?string $body = null): array {
@@ -42,6 +42,9 @@ function oxyfitRefundMapStatus(string $provider, string $raw): string {
         'razorpay' => ['processed' => 'succeeded', 'failed' => 'failed'],
         'stripe' => ['succeeded' => 'succeeded', 'failed' => 'failed', 'canceled' => 'failed'],
         'cashfree' => ['success' => 'succeeded', 'failed' => 'failed', 'cancelled' => 'failed'],
+        // BillDesk: 0799 = refund of a settled transaction, 0699 = cancellation of an unsettled one; both return the money.
+        'billdesk' => ['0799' => 'succeeded', '0699' => 'succeeded'],
+        'paytm' => ['txn_success' => 'succeeded', 'txn_failure' => 'failed'],
     ];
     return $map[$provider][$s] ?? 'processing';
 }
@@ -51,6 +54,9 @@ function oxyfitRefundProviderPaymentRef(array $order): string {
     $provider = strtolower((string)($order['provider'] ?? ''));
     if ($provider === 'cashfree') return (string)($order['providerOrderId'] ?? '');
     $txn = (string)($order['providerTransactionId'] ?? '');
+    if (in_array($provider, ['billdesk', 'paytm'], true)) {
+        return ($txn !== '' && (string)($order['providerOrderId'] ?? '') !== '') ? $txn : '';
+    }
     if ($provider === 'razorpay' && strpos($txn, 'pay_') !== 0) return '';
     if ($provider === 'stripe' && strpos($txn, 'pi_') !== 0) return '';
     return $txn;
@@ -61,9 +67,10 @@ function oxyfitRefundCapability(PDO $db, array $order): array {
     if (!in_array($provider, OXYFIT_REFUND_GATEWAYS, true)) {
         return ['gateway' => false, 'reason' => 'This payment was not taken through an integrated refund gateway; pay the refund out manually and record its reference.'];
     }
-    $settings = getPaymentGatewaySettings($db);
-    if (empty($settings['enabled']) || empty($settings['providerReady']) || strtolower((string)$settings['provider']) !== $provider) {
-        return ['gateway' => false, 'reason' => ucfirst($provider) . ' is not currently configured, so the refund must be issued from the provider dashboard and recorded manually.'];
+    $settings = getPaymentGatewaySettings($db, $provider, (string)($order['providerMode'] ?? 'test'));
+    $validated = in_array((string)($settings['validation']['state'] ?? ''), OXYFIT_GATEWAY_VALID_STATES, true);
+    if (empty($settings['providerReady']) || !$validated || !oxyfitGatewayAdapter($provider)->capabilities()['refund']) {
+        return ['gateway' => false, 'reason' => ucfirst($provider) . ' credentials for this payment are not configured and validated, so the refund must be issued from the provider dashboard and recorded manually.'];
     }
     if (oxyfitRefundProviderPaymentRef($order) === '') {
         return ['gateway' => false, 'reason' => 'The provider payment reference for this order is missing; refund it from the provider dashboard and record the reference.'];
@@ -101,7 +108,42 @@ function oxyfitGatewayRefundCreate(array $settings, array $order, array $refund)
         ]));
         return ['providerRefundId' => (string)($dec['cf_refund_id'] ?? $refund['id']), 'providerStatus' => (string)($dec['refund_status'] ?? ''), 'status' => oxyfitRefundMapStatus('cashfree', (string)($dec['refund_status'] ?? '')), 'raw' => $dec];
     }
+    if ($provider === 'billdesk') {
+        $txn = billdeskVerifyTransactionStatus((string)$order['providerOrderId'], $settings)['raw'] ?? [];
+        $dec = billdeskApiCall(billdeskApiBase($settings) . '/payments/ve1_2/refunds/create', [
+            'transactionid' => $paymentRef,
+            'orderid' => (string)$order['providerOrderId'],
+            'mercid' => trim((string)$settings['merchantId']),
+            'transaction_date' => (string)($txn['transaction_date'] ?? ''),
+            'txn_amount' => number_format((float)($txn['amount'] ?? oxyfitRefundPaidAmount($order)), 2, '.', ''),
+            'refund_amount' => number_format((float)$refund['amount'], 2, '.', ''),
+            'currency' => '356',
+            'merc_refund_ref_no' => oxyfitRefundProviderRef($refund),
+        ], $settings);
+        if (isset($dec['error_type']) || isset($dec['error_code'])) {
+            return ['providerRefundId' => '', 'providerStatus' => (string)($dec['error_code'] ?? 'error'), 'status' => 'failed', 'raw' => $dec];
+        }
+        $st = (string)($dec['refund_status'] ?? '');
+        return ['providerRefundId' => (string)($dec['refundid'] ?? ''), 'providerStatus' => $st, 'status' => oxyfitRefundMapStatus('billdesk', $st), 'raw' => $dec];
+    }
+    if ($provider === 'paytm') {
+        $body = oxyfitPaytmApi($settings, '/refund/apply', [
+            'mid' => trim((string)$settings['merchantId']),
+            'txnType' => 'REFUND',
+            'orderId' => (string)$order['providerOrderId'],
+            'txnId' => $paymentRef,
+            'refId' => oxyfitRefundProviderRef($refund),
+            'refundAmount' => number_format((float)$refund['amount'], 2, '.', ''),
+        ]);
+        $st = (string)($body['resultInfo']['resultStatus'] ?? '');
+        return ['providerRefundId' => (string)($body['refundId'] ?? oxyfitRefundProviderRef($refund)), 'providerStatus' => $st, 'status' => oxyfitRefundMapStatus('paytm', $st), 'raw' => $body];
+    }
     throw new RuntimeException('Refunds are not supported for this provider.');
+}
+
+/** Merchant refund reference accepted by providers that only allow letters and digits. */
+function oxyfitRefundProviderRef(array $refund): string {
+    return substr(preg_replace('/[^A-Za-z0-9]/', '', (string)$refund['id']), 0, 35);
 }
 
 function oxyfitGatewayRefundFetch(array $settings, array $order, array $refund): array {
@@ -121,6 +163,24 @@ function oxyfitGatewayRefundFetch(array $settings, array $order, array $refund):
         $dec = oxyfitPaymentHttpJson('cashfree', 'GET', $url, oxyfitCashfreeHeaders($settings));
         return ['providerRefundId' => (string)($dec['cf_refund_id'] ?? $refId), 'providerStatus' => (string)($dec['refund_status'] ?? ''), 'status' => oxyfitRefundMapStatus('cashfree', (string)($dec['refund_status'] ?? '')), 'raw' => $dec];
     }
+    if ($provider === 'billdesk') {
+        $dec = billdeskApiCall(billdeskApiBase($settings) . '/payments/ve1_2/refunds/get', array_filter([
+            'mercid' => trim((string)$settings['merchantId']),
+            'refundid' => $refId,
+            'merc_refund_ref_no' => $refId === '' ? oxyfitRefundProviderRef($refund) : '',
+        ], static fn($v) => $v !== ''), $settings);
+        $st = (string)($dec['refund_status'] ?? '');
+        return ['providerRefundId' => (string)($dec['refundid'] ?? $refId), 'providerStatus' => $st, 'status' => oxyfitRefundMapStatus('billdesk', $st), 'raw' => $dec];
+    }
+    if ($provider === 'paytm') {
+        $body = oxyfitPaytmApi($settings, '/v2/refund/status', [
+            'mid' => trim((string)$settings['merchantId']),
+            'orderId' => (string)$order['providerOrderId'],
+            'refId' => oxyfitRefundProviderRef($refund),
+        ]);
+        $st = (string)($body['resultInfo']['resultStatus'] ?? '');
+        return ['providerRefundId' => (string)($body['refundId'] ?? $refId), 'providerStatus' => $st, 'status' => oxyfitRefundMapStatus('paytm', $st), 'raw' => $body];
+    }
     throw new RuntimeException('Refund status checks are not supported for this provider.');
 }
 
@@ -135,7 +195,7 @@ function oxyfitCashfreeHeaders(array $settings): array {
 
 /** Keep only non-sensitive provider fields when storing a response payload. */
 function oxyfitRefundSafePayload(array $raw): string {
-    $keep = ['id', 'cf_refund_id', 'refund_id', 'status', 'refund_status', 'amount', 'refund_amount', 'currency', 'payment_id', 'payment_intent', 'order_id', 'created_at', 'processed_at', 'failure_reason', 'status_description', 'speed_processed'];
+    $keep = ['id', 'cf_refund_id', 'refund_id', 'refundid', 'refundId', 'status', 'refund_status', 'amount', 'refund_amount', 'refundAmount', 'currency', 'payment_id', 'payment_intent', 'order_id', 'orderid', 'orderId', 'created_at', 'processed_at', 'failure_reason', 'status_description', 'speed_processed', 'resultInfo'];
     return json_encode(array_intersect_key($raw, array_flip($keep)));
 }
 
@@ -446,15 +506,9 @@ function oxyfitRefundList(PDO $db, array $user, array $f): array {
 
 function oxyfitReconcileProviderStatus(array $settings, array $order): array {
     $provider = strtolower((string)$order['provider']);
-    $ref = (string)($order['providerOrderId'] ?? '');
-    if ($ref === '') throw new RuntimeException('Order has no provider reference.');
-    switch ($provider) {
-        case 'razorpay': return razorpayVerifyOrderPayments($ref, $settings);
-        case 'stripe': return stripeRetrieveSession($ref, $settings);
-        case 'cashfree': return cashfreeGetOrder($ref, $settings);
-        case 'billdesk': return billdeskVerifyTransactionStatus($ref, $settings);
-    }
-    throw new RuntimeException('Provider cannot be reconciled.');
+    if ((string)($order['providerOrderId'] ?? '') === '') throw new RuntimeException('Order has no provider reference.');
+    if (!oxyfitIsGatewayProvider($provider)) throw new RuntimeException('Provider cannot be reconciled.');
+    return oxyfitGatewayAdapter($provider)->fetchStatus($order, $settings);
 }
 
 function oxyfitReconcilePayments(PDO $db, array $opts): array {
@@ -463,7 +517,6 @@ function oxyfitReconcilePayments(PDO $db, array $opts): array {
     $includePaid = !empty($opts['includePaid']);
     $sinceDays = max(1, min(90, (int)($opts['sinceDays'] ?? 7)));
     $actor = $opts['actor'] ?? ['id' => 'system', 'username' => 'reconciliation', 'role' => 'system'];
-    $settings = getPaymentGatewaySettings($db);
     $runId = generateUuid('rec');
     $now = gmdate('c');
     $db->prepare('INSERT INTO payment_reconciliation_runs (id, institutionId, triggerSource, startedBy, startedAt) VALUES (?, ?, ?, ?, ?)')
@@ -478,13 +531,22 @@ function oxyfitReconcilePayments(PDO $db, array $opts): array {
         $items[] = ['entityType' => $type, 'entityId' => $row['id'], 'provider' => $row['provider'], 'localStatus' => $local, 'providerStatus' => $providerStatus, 'outcome' => $outcome, 'note' => $note];
     };
 
-    $ready = !empty($settings['enabled']) && !empty($settings['providerReady']);
+    $readyModes = [];
+    foreach (OXYFIT_GATEWAY_PROVIDERS as $p) {
+        foreach (OXYFIT_GATEWAY_MODES as $m) {
+            $cfg = getPaymentGatewaySettings($db, $p, $m);
+            if ($cfg['providerReady'] && in_array((string)($cfg['validation']['state'] ?? ''), OXYFIT_GATEWAY_VALID_STATES, true)) {
+                $readyModes["{$p}:{$m}"] = $cfg;
+            }
+        }
+    }
+    $ready = $readyModes !== [];
     if ($ready) {
-        $provider = strtolower((string)$settings['provider']);
         $pendingCutoff = gmdate('c', time() - 600);
         $paidSince = gmdate('c', time() - $sinceDays * 86400);
-        $params = [$provider, $pendingCutoff];
-        $where = "provider = ? AND providerOrderId IS NOT NULL AND providerOrderId <> '' AND ((status IN ('pending', 'expired') AND createdAt <= ?)";
+        $placeholders = implode(',', array_fill(0, count(OXYFIT_GATEWAY_PROVIDERS), '?'));
+        $params = array_merge(OXYFIT_GATEWAY_PROVIDERS, [$pendingCutoff]);
+        $where = "provider IN ({$placeholders}) AND providerOrderId IS NOT NULL AND providerOrderId <> '' AND ((status IN ('pending', 'expired') AND createdAt <= ?)";
         if ($includePaid) {
             $where .= " OR (status = 'paid' AND COALESCE(reconcileStatus, '') <> 'matched' AND createdAt >= ?)";
             $params[] = $paidSince;
@@ -495,6 +557,11 @@ function oxyfitReconcilePayments(PDO $db, array $opts): array {
         $st->execute($params);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $order) {
             $local = (string)$order['status'];
+            $settings = $readyModes[strtolower((string)$order['provider']) . ':' . (((string)($order['providerMode'] ?? 'test')) === 'live' ? 'live' : 'test')] ?? null;
+            if ($settings === null) {
+                $record($order, 'order', $local, '', 'error', 'No validated credentials for this provider and mode.');
+                continue;
+            }
             try {
                 $remote = oxyfitReconcileProviderStatus($settings, $order);
                 $rs = (string)($remote['status'] ?? 'pending');

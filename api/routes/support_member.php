@@ -49,6 +49,17 @@ function oxyfitRequireLinkedMemberPayer(array $payer): void {
 /**
  * Load the institution payment profile (bank, UPI branding and instructions).
  */
+/** Date the member made a manual bank transfer: required, YYYY-MM-DD, not in the future, within the last year. */
+function oxyfitBankTransferDate(array $body): string {
+    $raw = trim((string)($body['transferDate'] ?? ''));
+    if ($raw === '') jsonError('Transfer date is required for bank transfer.', 400);
+    $d = DateTime::createFromFormat('!Y-m-d', $raw);
+    if (!$d || $d->format('Y-m-d') !== $raw) jsonError('Transfer date must be a valid date (YYYY-MM-DD).', 400);
+    if ($raw > date('Y-m-d')) jsonError('Transfer date cannot be in the future.', 400);
+    if ($raw < date('Y-m-d', strtotime('-365 days'))) jsonError('Transfer date is more than a year old. Contact the administration.', 400);
+    return $raw;
+}
+
 function oxyfitLoadInstitutionPaymentInfo(PDO $db, string $instId): array {
     try {
         $stmt = $db->prepare("SELECT id, name, logoUrl, bankName, bankAccountName, bankAccountNumber, bankIfsc, upiId, upiPayeeName, upiBrandName, upiLogoUrl, upiBranchLabel, upiEnabled, bankTransferEnabled, netBankingEnabled, paymentInstructions FROM institutions WHERE id = ?");
@@ -837,31 +848,40 @@ function handleSupportAndMemberRoutes($path, $method) {
     }
 
     // 2. Root-Only Online Payment Gateway Config
+    if ($path === '/admin/payment-gateway/validate' && $method === 'POST') {
+        $user = requireRoot();
+        $body = getJsonBody();
+        $provider = strtolower(trim((string)($body['provider'] ?? '')));
+        $mode = strtolower(trim((string)($body['mode'] ?? 'test')));
+        if (!oxyfitIsGatewayProvider($provider) || !in_array($mode, OXYFIT_GATEWAY_MODES, true)) {
+            jsonError('Choose a supported provider and a mode of test or live.', 400);
+        }
+        $result = oxyfitGatewayValidate($db, $provider, $mode, $user);
+        jsonResponse(['success' => true, 'ok' => $result['ok'], 'validation' => array_diff_key($result, ['ok' => 1])]);
+    }
+
     if ($path === '/admin/payment-gateway') {
         if ($method === 'GET') {
             $user = requireAuth();
             if (!isRootUser($user) && !isTenantAdmin($user['role'])) {
                 jsonError('403 Forbidden. You do not have permission to view platform payment gateway settings.', 403);
             }
-            $isRoot = isRootUser($user);
-            $rawCfg = [];
-            foreach ($db->query("SELECT `key`, `value` FROM config WHERE `key` LIKE 'paymentGateway%'")->fetchAll() as $r) {
-                $rawCfg[$r['key']] = $r['value'];
-            }
             $s = getPaymentGatewaySettings($db);
             $mask = '••••••••';
-            $isSet = static function (string $raw) { return trim((string)$raw) !== ''; };
+            $masked = static fn(string $v) => $v !== '' ? $mask : '';
             $out = [
                 'enabled' => $s['enabled'],
+                'enabledFlag' => oxyfitGatewayConfigGet($db, 'paymentGatewayEnabled') === 'true',
                 'provider' => $s['provider'],
                 'mode' => $s['mode'],
                 'keyId' => $s['keyId'],
-                'keySecret' => ($isRoot ? $s['keySecret'] : ($s['keySecret'] !== '' ? $mask : '')),
-                'clientId' => ($isRoot ? $s['clientId'] : ($s['clientId'] !== '' ? $mask : '')),
-                'hmacKey' => ($isRoot ? $s['hmacKey'] : ($s['hmacKey'] !== '' ? $mask : '')),
-                'merchantId' => ($isRoot ? $s['merchantId'] : ($s['merchantId'] !== '' ? $mask : '')),
+                'merchantId' => $s['merchantId'],
+                'website' => $s['website'],
+                'keySecret' => $masked($s['keySecret']),
+                'clientId' => $masked($s['clientId']),
+                'hmacKey' => $masked($s['hmacKey']),
+                'webhookSecret' => $masked($s['webhookSecret']),
                 'itemCode' => $s['itemCode'],
-                'webhookSecret' => ($isRoot ? $s['webhookSecret'] : ($s['webhookSecret'] !== '' ? $mask : '')),
                 'uatPrefix' => $s['uatPrefix'],
                 'merchantLogo' => $s['merchantLogo'],
                 'sdkBase' => $s['sdkBase'],
@@ -869,17 +889,19 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'retryCount' => $s['retryCount'],
                 'currency' => $s['currency'],
                 'providerReady' => $s['providerReady'],
+                'validation' => $s['validation'],
                 'configured' => [
-                    'keySecret' => $isSet($s['keySecret']),
-                    'clientId' => $isSet($rawCfg['paymentGatewayClientId'] ?? ''),
-                    'hmacKey' => $isSet($rawCfg['paymentGatewayHmacKey'] ?? ''),
-                    'merchantId' => $isSet($rawCfg['paymentGatewayMerchantId'] ?? ''),
-                    'webhookSecret' => $isSet($rawCfg['paymentGatewayWebhookSecret'] ?? '')
+                    'keySecret' => $s['keySecret'] !== '',
+                    'clientId' => $s['clientId'] !== '',
+                    'hmacKey' => $s['hmacKey'] !== '',
+                    'merchantId' => $s['merchantId'] !== '',
+                    'webhookSecret' => $s['webhookSecret'] !== ''
                 ]
             ];
             jsonResponse([
                 'success' => true,
                 'gateway' => $out,
+                'providers' => oxyfitGatewayOverview($db),
                 'links' => paymentProviderPublicInfo(oxyfit_site_url()),
                 'siteUrl' => rtrim(oxyfit_site_url(), '/')
             ]);
@@ -887,78 +909,82 @@ function handleSupportAndMemberRoutes($path, $method) {
         if ($method === 'POST') {
             $user = requireRoot();
             $body = getJsonBody();
-            $allowedProviders = ['razorpay', 'stripe', 'cashfree', 'billdesk'];
-            $allowedModes = ['test', 'live'];
             $provider = strtolower(trim((string)($body['provider'] ?? 'razorpay')));
-            if (!in_array($provider, $allowedProviders, true)) {
-                jsonError('Unsupported payment gateway provider. Choose razorpay, stripe, cashfree or billdesk.');
+            if (!oxyfitIsGatewayProvider($provider)) {
+                jsonError('Unsupported payment gateway provider. Choose razorpay, stripe, cashfree, billdesk or paytm.');
             }
             $mode = strtolower(trim((string)($body['mode'] ?? 'test')));
-            if (!in_array($mode, $allowedModes, true)) {
+            if (!in_array($mode, OXYFIT_GATEWAY_MODES, true)) {
                 jsonError('Payment gateway mode must be test or live.');
-            }
-            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-            $replacePrefix = $driver === 'mysql' ? 'REPLACE INTO' : 'INSERT OR REPLACE INTO';
-            $stmt = $db->prepare("{$replacePrefix} config (`key`, `value`) VALUES (?, ?)");
-            $mask = '••••••••';
-
-            $stmt->execute(['paymentGatewayEnabled', filter_var($body['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false']);
-            $stmt->execute(['paymentGatewayProvider', $provider]);
-            $stmt->execute(['paymentGatewayMode', $mode]);
-            $stmt->execute(['paymentGatewayKeyId', trim((string)($body['keyId'] ?? ''))]);
-
-            // Secret fields: encrypt at rest; ignore empty or masked values so existing secrets are preserved.
-            $secretMap = [
-                'keySecret' => 'paymentGatewayKeySecret',
-                'clientId' => 'paymentGatewayClientId',
-                'hmacKey' => 'paymentGatewayHmacKey',
-                'merchantId' => 'paymentGatewayMerchantId',
-                'webhookSecret' => 'paymentGatewayWebhookSecret'
-            ];
-            foreach ($secretMap as $field => $cfgKey) {
-                if (!array_key_exists($field, $body)) continue;
-                $val = trim((string)($body[$field] ?? ''));
-                if ($val === '' || $val === $mask || strpos($val, 'enc:v1:') === 0) continue;
-                $stmt->execute([$cfgKey, oxyfitEncryptSecret($val)]);
-            }
-
-            // Plain config fields: only update when explicitly provided.
-            $plainMap = [
-                'itemCode' => 'paymentGatewayItemCode',
-                'uatPrefix' => 'paymentGatewayUatPrefix',
-                'merchantLogo' => 'paymentGatewayMerchantLogo',
-                'currency' => 'paymentGatewayCurrency'
-            ];
-            foreach ($plainMap as $field => $cfgKey) {
-                if (!array_key_exists($field, $body)) continue;
-                $val = trim((string)($body[$field] ?? ''));
-                if ($field === 'currency') $val = strtoupper($val !== '' ? $val : 'INR');
-                if ($field === 'itemCode' && $val === '') $val = 'DIRECT';
-                $stmt->execute([$cfgKey, $val]);
             }
             if (array_key_exists('sdkBase', $body)) {
                 $sdkBase = trim((string)($body['sdkBase'] ?? ''));
                 if ($sdkBase !== '' && !preg_match('#^https://[A-Za-z0-9.\-]+/#', $sdkBase)) {
                     jsonError('BillDesk SDK base URL must be a valid https:// URL.');
                 }
-                $stmt->execute(['paymentGatewaySdkBase', $sdkBase]);
-            }
-            if (array_key_exists('childWindow', $body)) {
-                $stmt->execute(['paymentGatewayChildWindow', filter_var($body['childWindow'], FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false']);
-            }
-            if (array_key_exists('retryCount', $body)) {
-                $retry = max(0, min(10, (int)$body['retryCount']));
-                $stmt->execute(['paymentGatewayRetryCount', (string)$retry]);
             }
 
-            logAudit('settings', 'payment_gateway_updated', 'config', 'payment_gateway', "Root User updated platform online payment gateway settings ({$provider}, {$mode}).", [], $user);
+            // Upgraded installations: keep the previous single credential set under its provider/mode before switching.
+            $legacy = getPaymentGatewaySettings($db);
+            if ($legacy['credentialsSource'] === 'legacy' && $legacy['providerReady'] && oxyfitGatewayStoredCreds($db, $legacy['provider'], $legacy['mode']) === null) {
+                oxyfitGatewayConfigSet($db, oxyfitGatewayCredKey($legacy['provider'], $legacy['mode']), oxyfitEncryptSecret(json_encode(array_intersect_key($legacy, oxyfitGatewayAdapter($legacy['provider'])->credentialFields()))));
+                oxyfitGatewaySetStatus($db, $legacy['provider'], $legacy['mode'], 'legacy_unverified', 'Saved before credential validation existed; validate to confirm.', $user);
+            }
+
+            $saved = oxyfitGatewaySaveCreds($db, $provider, $mode, $body, $user);
+            oxyfitGatewayConfigSet($db, 'paymentGatewayProvider', $provider);
+            oxyfitGatewayConfigSet($db, 'paymentGatewayMode', $mode);
+
+            $plainMap = [
+                'itemCode' => 'paymentGatewayItemCode',
+                'uatPrefix' => 'paymentGatewayUatPrefix',
+                'merchantLogo' => 'paymentGatewayMerchantLogo',
+                'currency' => 'paymentGatewayCurrency',
+                'sdkBase' => 'paymentGatewaySdkBase'
+            ];
+            foreach ($plainMap as $field => $cfgKey) {
+                if (!array_key_exists($field, $body)) continue;
+                $val = trim((string)($body[$field] ?? ''));
+                if ($field === 'currency') $val = strtoupper($val !== '' ? $val : 'INR');
+                if ($field === 'itemCode' && $val === '') $val = 'DIRECT';
+                oxyfitGatewayConfigSet($db, $cfgKey, $val);
+            }
+            if (array_key_exists('childWindow', $body)) {
+                oxyfitGatewayConfigSet($db, 'paymentGatewayChildWindow', filter_var($body['childWindow'], FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false');
+            }
+            if (array_key_exists('retryCount', $body)) {
+                oxyfitGatewayConfigSet($db, 'paymentGatewayRetryCount', (string)max(0, min(10, (int)$body['retryCount'])));
+            }
+
+            $validation = null;
+            if (!empty($body['validate'])) {
+                $validation = oxyfitGatewayValidate($db, $provider, $mode, $user);
+            }
+            $wantEnabled = filter_var($body['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $current = getPaymentGatewaySettings($db, $provider, $mode);
+            $canEnable = $current['providerReady'] && in_array((string)($current['validation']['state'] ?? ''), OXYFIT_GATEWAY_VALID_STATES, true);
+            oxyfitGatewayConfigSet($db, 'paymentGatewayEnabled', ($wantEnabled && $canEnable) ? 'true' : 'false');
+
+            logAudit('settings', 'payment_gateway_updated', 'config', 'payment_gateway',
+                "Root User updated payment gateway settings ({$provider}, {$mode}).",
+                ['provider' => $provider, 'mode' => $mode, 'credentialsChanged' => $saved['changed'], 'enabled' => $wantEnabled && $canEnable], $user);
             $settings = getPaymentGatewaySettings($db);
+            $message = 'Payment gateway configuration saved.';
+            if ($wantEnabled && !$canEnable) {
+                $message = $current['providerReady']
+                    ? 'Credentials saved. The gateway stays off until the credentials pass validation.'
+                    : 'Credentials saved, but required fields are missing, so the gateway stays off.';
+            }
             jsonResponse([
                 'success' => true,
-                'message' => 'Platform payment gateway configuration saved.',
+                'message' => $message,
+                'enabled' => $settings['enabled'],
+                'activationBlocked' => $wantEnabled && !$canEnable,
                 'providerReady' => $settings['providerReady'],
                 'provider' => $settings['provider'],
-                'mode' => $settings['mode']
+                'mode' => $settings['mode'],
+                'validation' => $settings['validation'],
+                'validationResult' => $validation
             ]);
         }
     }
@@ -1233,6 +1259,7 @@ function handleSupportAndMemberRoutes($path, $method) {
         oxyfitRequireLinkedMemberPayer($payer);
         $instId = $payer['institutionId'];
         $partialApproval = oxyfitAssertMemberPayAmount($db, $user, $payer, $amount);
+        $transferDate = $mode === 'bank_transfer' ? oxyfitBankTransferDate($body) : null;
 
         if ($mode !== 'gateway') {
             $instInfo = oxyfitLoadInstitutionPaymentInfo($db, $instId);
@@ -1292,8 +1319,9 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'partialApprovalId' => $partialApproval['id'] ?? null,
                 'createdBy' => $user['username'] ?? 'member'
             ]);
+            if ($transferDate !== null) $db->prepare("UPDATE payment_orders SET transferDate = ? WHERE id = ?")->execute([$transferDate, $orderId]);
             logAudit('financials', 'payment_order_created', 'payment_orders', $orderId,
-                "Member submitted {$mode} payment of {$amount} (pending verification).", [], $user, $instId, $payer['branchId']);
+                "Member submitted {$mode} payment of {$amount} (pending verification).", ['transferDate' => $transferDate], $user, $instId, $payer['branchId']);
 
             jsonResponse([
                 'success' => true,
@@ -1338,6 +1366,7 @@ function handleSupportAndMemberRoutes($path, $method) {
             if ($txnRef === '') {
                 jsonError('Transaction / UTR Reference is required for bank transfer.', 400);
             }
+            $transferDate = oxyfitBankTransferDate($body);
             // Reject duplicate UTRs across pending manual orders and already-recorded transactions.
             $dupOrder = $db->prepare("SELECT id FROM payment_orders WHERE institutionId = ? AND transactionRef = ? AND provider IN ('upi','bank_transfer','netbanking') LIMIT 1");
             $dupOrder->execute([$instId, $txnRef]);
@@ -1375,8 +1404,9 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'createdBy' => $user['username'] ?? 'member'
                 ]);
                 if ($proofMeta) $db->prepare("UPDATE payment_orders SET proofJson = ? WHERE id = ?")->execute([json_encode($proofMeta), $orderId]);
+                $db->prepare("UPDATE payment_orders SET transferDate = ? WHERE id = ?")->execute([$transferDate, $orderId]);
                 logAudit('financials', 'payment_order_created', 'payment_orders', $orderId,
-                    "Member submitted bank transfer of {$amount} (UTR {$txnRef}, pending verification).", ['proofAttached' => (bool)$proofMeta, 'proofSha256' => $proofMeta['sha256'] ?? null], $user, $instId, $payer['branchId']);
+                    "Member submitted bank transfer of {$amount} (UTR {$txnRef}, transferred {$transferDate}, pending verification).", ['proofAttached' => (bool)$proofMeta, 'proofSha256' => $proofMeta['sha256'] ?? null, 'transferDate' => $transferDate], $user, $instId, $payer['branchId']);
                 jsonResponse([
                     'success' => true,
                     'status' => 'pending',
@@ -1485,7 +1515,7 @@ function handleSupportAndMemberRoutes($path, $method) {
             jsonError('Payment gateway is not fully configured yet. Please use UPI or bank transfer.', 400);
         }
         $provider = strtolower((string)$settings['provider']);
-        if (!in_array($provider, ['razorpay', 'stripe', 'cashfree', 'billdesk'], true)) {
+        if (!oxyfitIsGatewayProvider($provider)) {
             jsonError('Unsupported payment gateway provider.', 400);
         }
         $inst = oxyfitLoadInstitutionPaymentInfo($db, $instId);
@@ -1519,126 +1549,27 @@ function handleSupportAndMemberRoutes($path, $method) {
             jsonError('Could not create payment order. Please try again.', 500);
         }
 
-        $providerOrderId = '';
-        $providerAuthToken = '';
-        $providerRedirectUrl = '';
-        $providerPayload = '';
-        $checkout = [];
-
         try {
-            if ($provider === 'razorpay') {
-                $res = razorpayCreateOrder([
-                    'orderId' => $localOrderId,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                    'studentId' => $payer['studentId'],
-                    'institutionId' => $instId,
-                    'branchId' => $payer['branchId'],
-                    'customerName' => $payer['studentName'],
-                    'customerEmail' => $payer['customerEmail']
-                ], $settings);
-                $providerOrderId = (string)($res['providerOrderId'] ?? '');
-                $providerPayload = json_encode($res['raw'] ?? []);
-                if ($providerOrderId === '') throw new Exception('Razorpay did not return an order id.');
-                $checkout = [
-                    'mode' => 'razorpay',
-                    'provider' => 'razorpay',
-                    'providerKeyId' => $settings['keyId'],
-                    'providerOrderId' => $providerOrderId,
-                    'amount' => (int)($res['amount'] ?? 0),
-                    'amountDisplay' => $amount,
-                    'currency' => $res['currency'] ?? $currency,
-                    'customerName' => $payer['studentName'],
-                    'customerEmail' => $payer['customerEmail'],
-                    'customerPhone' => $payer['customerPhone'],
-                    'institutionName' => $instName
-                ];
-            } elseif ($provider === 'stripe') {
-                $res = stripeCreateCheckoutSession([
-                    'orderId' => $localOrderId,
-                    'amount' => $amount,
-                    'currency' => strtolower($currency),
-                    'successUrl' => $returnUrl,
-                    'cancelUrl' => $returnUrl,
-                    'customerName' => $instName . ' Fee Payment',
-                    'studentId' => $payer['studentId'],
-                    'institutionId' => $instId
-                ], $settings);
-                $providerOrderId = (string)($res['providerOrderId'] ?? '');
-                $providerRedirectUrl = (string)($res['redirectUrl'] ?? '');
-                $providerPayload = json_encode($res['raw'] ?? []);
-                if ($providerOrderId === '' || $providerRedirectUrl === '') throw new Exception('Stripe did not return a checkout session URL.');
-                $checkout = [
-                    'mode' => 'redirect',
-                    'provider' => 'stripe',
-                    'providerOrderId' => $providerOrderId,
-                    'redirectUrl' => $providerRedirectUrl,
-                    'publishableKey' => $settings['keyId'],
-                    'amountDisplay' => $amount,
-                    'currency' => $currency
-                ];
-            } elseif ($provider === 'cashfree') {
-                $res = cashfreeCreateOrder([
-                    'orderId' => $localOrderId,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                    'studentId' => $payer['studentId'],
-                    'customerName' => $payer['studentName'],
-                    'customerEmail' => $payer['customerEmail'] !== '' ? $payer['customerEmail'] : 'member@oxyfit.app',
-                    'customerPhone' => $payer['customerPhone'] !== '' ? $payer['customerPhone'] : '9999999999',
-                    'returnUrl' => $returnUrl
-                ], $settings);
-                $providerOrderId = (string)($res['providerOrderId'] ?? '');
-                $providerAuthToken = (string)($res['paymentSessionId'] ?? '');
-                $providerRedirectUrl = (string)($res['redirectUrl'] ?? '');
-                $providerPayload = json_encode($res['raw'] ?? []);
-                if ($providerOrderId === '' || $providerAuthToken === '') throw new Exception('Cashfree did not return a payment session.');
-                $checkout = [
-                    'mode' => 'cashfree',
-                    'provider' => 'cashfree',
-                    'providerOrderId' => $providerOrderId,
-                    'paymentSessionId' => $providerAuthToken,
-                    'redirectUrl' => $providerRedirectUrl,
-                    'providerMode' => $settings['mode'],
-                    'environment' => $settings['mode'] === 'live' ? 'production' : 'sandbox',
-                    'amountDisplay' => $amount,
-                    'currency' => $currency
-                ];
-            } elseif ($provider === 'billdesk') {
-                $res = billdeskCreateOrder([
-                    'orderId' => $localOrderId,
-                    'localOrderId' => $localOrderId,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                    'returnUrl' => $returnUrl,
-                    'studentId' => $payer['studentId'],
-                    'institutionId' => $instId,
-                    'customerName' => $payer['studentName'],
-                    'customerEmail' => $payer['customerEmail'] !== '' ? $payer['customerEmail'] : 'member@oxyfit.app',
-                    'customerPhone' => $payer['customerPhone'] !== '' ? $payer['customerPhone'] : '9999999999'
-                ], $settings);
-                $providerOrderId = (string)($res['providerOrderId'] ?? '');
-                $providerAuthToken = (string)($res['authToken'] ?? '');
-                $providerRedirectUrl = (string)($res['redirectUrl'] ?? '');
-                $providerPayload = json_encode($res['raw'] ?? []);
-                if ($providerOrderId === '' || $providerAuthToken === '') throw new Exception('BillDesk did not return an authentication token.');
-                $checkout = [
-                    'mode' => 'billdesk',
-                    'provider' => 'billdesk',
-                    'providerOrderId' => $providerOrderId,
-                    'bdOrderId' => $res['bdOrderId'] ?? '',
-                    'authToken' => $providerAuthToken,
-                    'merchantId' => $settings['merchantId'],
-                    'sdkBase' => $settings['sdkBase'],
-                    'merchantLogo' => $settings['merchantLogo'],
-                    'childWindow' => (bool)$settings['childWindow'],
-                    'retryCount' => (int)$settings['retryCount'],
-                    'redirectUrl' => $providerRedirectUrl,
-                    'providerMode' => $settings['mode'],
-                    'amountDisplay' => $amount,
-                    'currency' => $currency
-                ];
-            }
+            $started = oxyfitGatewayAdapter($provider)->createCheckout($orderRow, [
+                'name' => (string)$payer['studentName'],
+                'email' => (string)$payer['customerEmail'],
+                'phone' => preg_replace('/\D+/', '', (string)$payer['customerPhone']),
+                'description' => $instName . ' Fee Payment',
+            ], $settings, $returnUrl);
+            $providerOrderId = (string)$started['providerOrderId'];
+            $providerAuthToken = (string)$started['authToken'];
+            $providerRedirectUrl = (string)$started['redirectUrl'];
+            $providerPayload = json_encode($started['payload'] ?? []);
+            $checkout = array_merge($started['checkout'], [
+                'provider' => $provider,
+                'providerMode' => $settings['mode'],
+                'institutionName' => $instName,
+                'amountDisplay' => $amount,
+                'currency' => $currency,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            try { oxyfitFailPaymentOrder($db, $orderRow, 'Gateway initiation failed.'); } catch (Throwable $ignore) {}
+            jsonError(oxyfitPublicErrorMessage($e), 422);
         } catch (Throwable $e) {
             error_log('Gateway initiation failed: ' . $e->getMessage());
             try {
@@ -1646,7 +1577,7 @@ function handleSupportAndMemberRoutes($path, $method) {
             } catch (Throwable $ignore) {
                 error_log('Failed to mark gateway order failed: ' . $ignore->getMessage());
             }
-            jsonError('Unable to start ' . ucfirst($provider) . ' checkout. Please try again.', 502);
+            jsonError('Unable to start ' . oxyfitGatewayAdapter($provider)->label() . ' checkout. Please try again.', 502);
         }
 
         try {
@@ -1844,9 +1775,12 @@ function handleSupportAndMemberRoutes($path, $method) {
             }
         }
 
-        // --- Gateway order: verify server-side with the provider ---
-        $settings = getPaymentGatewaySettings($db);
-        if (strtolower((string)$settings['provider']) !== $provider || !$settings['providerReady']) {
+        // --- Gateway order: verify server-side with the provider, using the credentials of the mode it was created in ---
+        if (!oxyfitIsGatewayProvider($provider)) {
+            jsonError('Unsupported payment provider.', 400);
+        }
+        $settings = getPaymentGatewaySettings($db, $provider, (string)($order['providerMode'] ?? 'test'));
+        if (!$settings['providerReady']) {
             jsonError('Payment gateway is not configured for this order. Please contact the administrator.', 400);
         }
 
@@ -1873,18 +1807,12 @@ function handleSupportAndMemberRoutes($path, $method) {
                     }
                     $verified = $v;
                 }
-            } elseif ($provider === 'stripe') {
-                $verified = stripeRetrieveSession((string)$order['providerOrderId'], $settings);
-            } elseif ($provider === 'cashfree') {
-                $verified = cashfreeGetOrder((string)$order['providerOrderId'], $settings);
-            } elseif ($provider === 'billdesk') {
-                $verified = billdeskVerifyTransactionStatus((string)$order['providerOrderId'], $settings);
             } else {
-                jsonError('Unsupported payment provider.', 400);
+                $verified = oxyfitGatewayAdapter($provider)->fetchStatus($order, $settings);
             }
         } catch (Throwable $e) {
             error_log('Gateway verification failed: ' . $e->getMessage());
-            jsonError('Unable to verify payment with ' . ucfirst($provider) . '. Please try again later.', 502);
+            jsonError('Unable to verify payment with ' . oxyfitGatewayAdapter($provider)->label() . '. Please try again later.', 502);
         }
 
         $vStatus = strtolower((string)($verified['status'] ?? 'pending'));
@@ -1966,13 +1894,13 @@ function handleSupportAndMemberRoutes($path, $method) {
 
         $providerFilter = strtolower(trim((string)($_GET['provider'] ?? 'manual')));
         if ($providerFilter !== '' && $providerFilter !== 'all') {
-            if (!in_array($providerFilter, ['manual', 'upi', 'bank_transfer', 'netbanking', 'gateway', 'razorpay', 'stripe', 'cashfree', 'billdesk'], true)) {
+            if (!in_array($providerFilter, ['manual', 'upi', 'bank_transfer', 'netbanking', 'gateway', 'razorpay', 'stripe', 'cashfree', 'billdesk', 'paytm'], true)) {
                 jsonError('Invalid provider filter.', 400);
             }
             if ($providerFilter === 'manual') {
                 $whereClauses[] = "provider IN ('upi','bank_transfer','netbanking')";
             } elseif ($providerFilter === 'gateway') {
-                $whereClauses[] = "provider IN ('razorpay','stripe','cashfree','billdesk','gateway')";
+                $whereClauses[] = "provider IN ('razorpay','stripe','cashfree','billdesk','paytm','gateway')";
             } else {
                 $whereClauses[] = 'provider = ?';
                 $params[] = $providerFilter;
@@ -1981,7 +1909,7 @@ function handleSupportAndMemberRoutes($path, $method) {
 
         $whereSql = $whereClauses ? ('WHERE ' . implode(' AND ', $whereClauses)) : '';
         try {
-            $stmt = $db->prepare("SELECT id, institutionId, branchId, userId, studentId, studentName, invoiceId, provider, providerMode, orderMode, orderAmount, discount, finalPaid, paymentMethod, upiId, transactionRef, customerUpi, status, currency, failureReason, expiresAt, verifiedAt, recordedInvoiceId, memberConfirmedAt, partialApprovalId, createdBy, createdAt, updatedAt, CASE WHEN proofJson IS NOT NULL AND proofJson <> '' THEN 1 ELSE 0 END AS hasProof FROM payment_orders {$whereSql} ORDER BY createdAt DESC LIMIT 500");
+            $stmt = $db->prepare("SELECT id, institutionId, branchId, userId, studentId, studentName, invoiceId, provider, providerMode, orderMode, orderAmount, discount, finalPaid, paymentMethod, upiId, transactionRef, customerUpi, status, currency, failureReason, expiresAt, verifiedAt, recordedInvoiceId, memberConfirmedAt, partialApprovalId, transferDate, createdBy, createdAt, updatedAt, CASE WHEN proofJson IS NOT NULL AND proofJson <> '' THEN 1 ELSE 0 END AS hasProof FROM payment_orders {$whereSql} ORDER BY createdAt DESC LIMIT 500");
             $stmt->execute($params);
             $orders = array_map(function ($o) use ($db) {
                 $o = oxyfitExpireStalePaymentOrder($db, $o);

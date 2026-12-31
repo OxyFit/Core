@@ -4501,12 +4501,19 @@ window.setStudentStatus = async function (idStr, status, targetDate) {
     return;
   }
 
-  const res = await apiFetch('/api/attendance', {
+  const payload = { studentId: student.studentId, date: dateStr, status, allowUpdate: true, method: 'manual', correctionReason: existing ? 'Tracker update' : '' };
+  let res = await apiFetch('/api/attendance', {
     method: existing ? 'PUT' : 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ studentId: student.studentId, date: dateStr, status, allowUpdate: true, correctionReason: existing ? 'Tracker update' : '' })
+    body: JSON.stringify(payload)
   });
-  const data = await res.json();
+  let data = await res.json();
+  if (res.status === 403 && data.code === 'access_denied' && data.canOverride) {
+    const reason = window.prompt(`${data.error}\n\nTo let ${student.name} in anyway, enter the reason for this exception (it is recorded in the audit log):`, '');
+    if (!reason || !reason.trim()) { showToast('Check-in not recorded.'); return; }
+    res = await apiFetch('/api/attendance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, overrideReason: reason.trim() }) });
+    data = await res.json();
+  }
   if (!res.ok) {
     showToast(data.error || 'Failed to update attendance.');
     return;
@@ -4670,7 +4677,7 @@ function setupKioskScanner() {
   document.getElementById('manual-qr-submit')?.addEventListener('click', () => {
     const inp = document.getElementById('manual-qr-input');
     if (inp && inp.value.trim()) {
-      processScannedQR(inp.value.trim());
+      processScannedQR(inp.value.trim(), 'kiosk');
       inp.value = '';
     }
   });
@@ -4725,7 +4732,7 @@ function startLiveQRFrameScanner() {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'dontInvert' });
-      if (code && code.data) processScannedQR(code.data);
+      if (code && code.data) processScannedQR(code.data, 'qr');
     }
     if (cameraStream) animFrameId = requestAnimationFrame(scanFrame);
   }
@@ -4740,7 +4747,7 @@ function getStudentPublicRef(studentOrId) {
   return `${prefix}STD-${Math.abs(hash).toString(36).toUpperCase().padStart(4, 'X').slice(-4)}`;
 }
 
-async function processScannedQR(qrCodeStr) {
+async function processScannedQR(qrCodeStr, method = 'qr') {
   const cleanCode = qrCodeStr.trim().toUpperCase();
   const lastResultBox = document.getElementById('kiosk-last-result');
   const student = (appState.students || []).find(s =>
@@ -4763,9 +4770,13 @@ async function processScannedQR(qrCodeStr) {
   const res = await apiFetch('/api/attendance', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ studentId: student.studentId, date: today, status: 'present' })
+    body: JSON.stringify({ studentId: student.studentId, date: today, status: 'present', method })
   });
   const data = await res.json();
+  if (res.status === 403 && data.code === 'access_denied') {
+    if (lastResultBox) lastResultBox.innerHTML = `<div class="p-4 bg-red-50 border border-red-200 rounded-xl text-center"><h4 class="font-extrabold text-sm text-red-800">Entry not allowed: ${escHtml(student.name)}</h4><p class="text-xs text-red-700">${escHtml(data.error || '')} Please see the front desk.</p></div>`;
+    return;
+  }
   if (!res.ok) {
     if (lastResultBox) lastResultBox.innerHTML = `<div class="p-4 bg-amber-50 border border-amber-200 rounded-xl text-center"><h4 class="font-extrabold text-sm text-amber-900">Already Checked In</h4><p class="text-xs text-amber-800">${escHtml(data.error || '')}</p></div>`;
     return;
@@ -5847,7 +5858,20 @@ function showReceiptModal(inv, { org, canShare = true } = {}) {
   wrapper.innerHTML = buildReceiptHtml(inv, org || getDocumentOrg());
   const name = `${inv.invoiceId || inv.id}.pdf`;
   const pdfBtn = document.getElementById('btn-download-receipt-pdf');
-  if (pdfBtn) pdfBtn.onclick = () => {
+  if (pdfBtn) pdfBtn.onclick = async () => {
+    if (inv.invoiceId) {
+      try {
+        const res = await apiFetch(`/api/financials/${encodeURIComponent(inv.invoiceId)}/receipt-pdf`);
+        if (res.ok && (res.headers.get('Content-Type') || '').includes('application/pdf')) {
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url; a.download = `Receipt-${inv.invoiceId}.pdf`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          return;
+        }
+      } catch (_) { /* fall back to the on-screen receipt below */ }
+    }
     const el = document.getElementById('receipt-printable-content');
     if (typeof html2pdf !== 'undefined') html2pdf().set({ margin: 10, filename: name, html2canvas: { scale: 2 }, jsPDF: { format: 'a4' } }).from(el).save();
     else printDocumentHtml(name, el.outerHTML);
@@ -5896,6 +5920,16 @@ async function shareReceiptEmail(inv) {
   const st = (appState.students || []).find(s => s.studentId === inv.studentId);
   const email = st?.email || st?.contactEmail || '';
   if (!email) { showToast('No student email on file.'); return; }
+  if (inv.invoiceId) {
+    const pdfRes = await apiFetch(`/api/financials/${encodeURIComponent(inv.invoiceId)}/receipt-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    });
+    const pdfData = await pdfRes.json().catch(() => ({}));
+    if (pdfRes.ok && pdfData.success) { showToast(pdfData.message || 'Receipt emailed.'); return; }
+    if (pdfRes.status !== 404) { showToast(pdfData.error || 'Receipt email failed.'); return; }
+  }
   const res = await apiFetch('/api/email-receipt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -6314,7 +6348,10 @@ window.deleteScheduleSlot = async function (schedId) {
 const GST_STATE_CODES = [['01','Jammu and Kashmir'],['02','Himachal Pradesh'],['03','Punjab'],['04','Chandigarh'],['05','Uttarakhand'],['06','Haryana'],['07','Delhi'],['08','Rajasthan'],['09','Uttar Pradesh'],['10','Bihar'],['11','Sikkim'],['12','Arunachal Pradesh'],['13','Nagaland'],['14','Manipur'],['15','Mizoram'],['16','Tripura'],['17','Meghalaya'],['18','Assam'],['19','West Bengal'],['20','Jharkhand'],['21','Odisha'],['22','Chhattisgarh'],['23','Madhya Pradesh'],['24','Gujarat'],['26','Dadra and Nagar Haveli and Daman and Diu'],['27','Maharashtra'],['29','Karnataka'],['30','Goa'],['31','Lakshadweep'],['32','Kerala'],['33','Tamil Nadu'],['34','Puducherry'],['35','Andaman and Nicobar Islands'],['36','Telangana'],['37','Andhra Pradesh'],['38','Ladakh'],['97','Other Territory']];
 const branchGstFields = (branch = {}) => [
   { name: 'gstin', label: 'Branch GSTIN (optional; blank uses the organisation GSTIN)', value: branch.gstin || '', placeholder: '15 characters, e.g. 27AAMCC0247J1ZK' },
-  { name: 'gstStateCode', label: 'GST State (set automatically from the GSTIN)', type: 'select', value: branch.gstStateCode || '', options: [{ value: '', label: 'Not set' }, ...GST_STATE_CODES.map(([code, name]) => ({ value: code, label: `${code} - ${name}` }))] }
+  { name: 'gstStateCode', label: 'GST State (set automatically from the GSTIN)', type: 'select', value: branch.gstStateCode || '', options: [{ value: '', label: 'Not set' }, ...GST_STATE_CODES.map(([code, name]) => ({ value: code, label: `${code} - ${name}` }))] },
+  { name: 'legalEntityName', label: 'Legal entity (only if this branch is run by a different company, e.g. a franchise)', value: branch.legalEntityName || '' },
+  { name: 'registeredAddress', label: 'Registered office of that legal entity', type: 'textarea', value: branch.registeredAddress || '' },
+  { name: 'invoiceAddress', label: 'Address printed on invoices (blank uses the branch address)', type: 'textarea', value: branch.invoiceAddress || '' }
 ];
 
 const BRANCH_IDCARD_BRANDING_FIELDS = [
@@ -10467,6 +10504,7 @@ function setupFormsAndCalculators() {
         studentName: student.name,
         branchId: student.branchId || oxyfitDefaultBranchId(),
         feeType: document.getElementById('pay-fee-type').value,
+        category: ({ tuition: 'Tuition Fee', admission: 'Admission Fee', membership_renewal: 'Membership Renewal', exam: 'Examination Fee', other: 'Other Income' })[document.getElementById('pay-fee-type').value] || 'Tuition Fee',
         origAmount: parseFloat(payOrig.value || 0),
         discount: parseFloat(payDisc.value || 0),
         paymentMethod: document.getElementById('pay-method').value,
@@ -12135,7 +12173,8 @@ async function loadAdminPaymentGateway() {
     setV('pg-webhook-secret', '');
     setV('pg-client-id', '');
     setV('pg-hmac-key', '');
-    setV('pg-merchant-id', '');
+    setV('pg-merchant-id', gw.merchantId || '');
+    setV('pg-paytm-website', gw.website || '');
     setV('pg-item-code', gw.itemCode || 'DIRECT');
     setV('pg-uat-prefix', gw.uatPrefix || '');
     setV('pg-merchant-logo', gw.merchantLogo || '');
@@ -12144,13 +12183,10 @@ async function loadAdminPaymentGateway() {
     const childSel = document.getElementById('pg-child-window');
     if (childSel) childSel.value = String(gw.childWindow === true || gw.childWindow === 'true' ? 'true' : 'false');
     if (chk) chk.dataset.confirmed = (chk.checked ? '1' : '0');
-    const badge = document.getElementById('pg-ready-badge');
     const ready = Boolean(gw.providerReady);
-    if (badge) {
-      badge.textContent = ready ? 'Credentials present' : 'Incomplete';
-      badge.className = `text-[11px] px-2.5 py-0.5 rounded-xl ${ready ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`;
-      badge.title = ready ? 'Stored credentials look complete — not a live provider connection test.' : 'Save required credentials for the selected gateway.';
-    }
+    appState.paymentGatewayProviders = data.providers || {};
+    appState.paymentGatewayActive = { provider: gw.provider || 'razorpay', mode: gw.mode || 'test', enabled: gw.enabled === true };
+    renderGatewayValidation();
     const siteUrlLabel = document.getElementById('pg-site-url-label');
     if (siteUrlLabel && data.siteUrl) siteUrlLabel.textContent = data.siteUrl;
     appState.paymentGatewayLinks = data.links || null;
@@ -12160,6 +12196,56 @@ async function loadAdminPaymentGateway() {
     if (typeof window.onPaymentProviderChange === 'function') window.onPaymentProviderChange();
   } catch (e) {}
 }
+
+const PG_STATE_LABELS = {
+  validated: ['Validated', 'bg-emerald-100 text-emerald-700'],
+  legacy_unverified: ['Saved earlier — not yet validated', 'bg-amber-100 text-amber-700'],
+  awaiting_validation: ['Awaiting validation', 'bg-amber-100 text-amber-700'],
+  validation_failed: ['Validation failed', 'bg-rose-100 text-rose-700'],
+  awaiting_configuration: ['Awaiting configuration', 'bg-slate-200 text-slate-600']
+};
+
+function renderGatewayValidation() {
+  const provider = document.getElementById('pg-provider')?.value || 'razorpay';
+  const mode = document.getElementById('pg-mode')?.value || 'test';
+  const info = ((appState.paymentGatewayProviders || {})[provider] || {}).modes?.[mode] || {};
+  const v = info.validation || { state: 'awaiting_configuration' };
+  const [label, cls] = PG_STATE_LABELS[v.state] || PG_STATE_LABELS.awaiting_configuration;
+  const badge = document.getElementById('pg-ready-badge');
+  if (badge) {
+    badge.textContent = label;
+    badge.className = `text-[11px] px-2.5 py-0.5 rounded-xl ${cls}`;
+    badge.title = v.message || '';
+  }
+  const status = document.getElementById('pg-validation-status');
+  if (status) {
+    const when = v.checkedAt ? ` (${String(v.checkedAt).replace('T', ' ').slice(0, 16)} UTC)` : '';
+    status.textContent = v.message ? `${v.message}${when}` : (info.credentialsComplete ? 'Credentials saved. Validate them before enabling.' : 'Enter and save the required credentials.');
+  }
+  appState.paymentGatewayReady = !!info.credentialsComplete;
+}
+
+window.validatePaymentGateway = async function () {
+  const btn = document.getElementById('pg-validate-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Validating…'; }
+  try {
+    const res = await apiFetch('/api/admin/payment-gateway/validate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: document.getElementById('pg-provider')?.value || 'razorpay', mode: document.getElementById('pg-mode')?.value || 'test' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      showToast(data.ok ? 'Credentials validated with the provider.' : ((data.validation && data.validation.message) || 'Validation failed.'));
+    } else {
+      showLightbox({ title: 'Validation Error', message: data.error || 'Could not validate the credentials.', type: 'error' });
+    }
+    await loadAdminPaymentGateway();
+  } catch (e) {
+    showLightbox({ title: 'Validation Error', message: 'Network error — validation did not run.', type: 'error' });
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Validate credentials'; }
+  }
+};
 
 window.togglePaymentGatewayEnabled = async function (checked) {
   // Single-click toggle with re-entry guard so rapid clicks never race each other.
@@ -12185,7 +12271,10 @@ window.togglePaymentGatewayEnabled = async function (checked) {
     };
     const res = await apiFetch('/api/admin/payment-gateway', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) {
+    if (res.ok && data.success && data.activationBlocked) {
+      if (chk) { chk.checked = false; chk.dataset.confirmed = '0'; }
+      showLightbox({ title: 'Gateway not enabled', message: data.message || 'Validate the credentials before enabling the gateway.', type: 'error' });
+    } else if (res.ok && data.success) {
       showToast(checked ? 'Online payment gateway enabled for member portal.' : 'Online payment gateway disabled.');
     } else {
       if (chk) {
@@ -12330,7 +12419,7 @@ function renderAdminPaymentOrdersTable(errorMessage = '') {
       ${branchCell(o.branchId)}
       <td class="font-bold text-slate-900">${escHtml(formatMoney(amount))}${o.partialApprovalId ? '<div class="text-[10px] font-medium text-indigo-600">Approved partial</div>' : ''}</td>
       <td class="font-medium text-slate-700">${escHtml(providerLabel(o.provider))}</td>
-      <td class="font-mono text-[11px] text-slate-700 truncate">${escHtml(o.transactionRef || o.customerUpi || '—')}</td>
+      <td class="font-mono text-[11px] text-slate-700 truncate">${escHtml(o.transactionRef || o.customerUpi || '—')}${o.transferDate ? `<div class="text-[10px] font-sans text-slate-400">Transferred ${escHtml(o.transferDate)}</div>` : ''}</td>
       <td class="text-[10px] text-slate-500">${escHtml(String(o.createdAt || '').replace('T', ' ').slice(0, 16))}</td>
       <td>${getPaymentOrderStatusBadge(st, o.stage)}${st === 'failed' && o.failureReason ? `<div class="text-[10px] text-slate-400 mt-0.5">${escHtml(o.failureReason)}</div>` : ''}</td>
       <td class="text-right">${oxyfitRowActionsHtml(items)}</td>
@@ -13702,6 +13791,8 @@ function renderMemberPayModePanels() {
   if (refWrap && refInput) {
     refWrap.classList.toggle('hidden', mode !== 'bank_transfer');
     refInput.placeholder = 'Enter Bank Transfer UTR / Reference';
+    const dateInput = document.getElementById('mp-pay-transfer-date');
+    if (dateInput) dateInput.max = new Date().toISOString().slice(0, 10);
     if (refLabel) refLabel.innerHTML = 'Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span>';
   }
   const orderNote = document.getElementById('mp-upi-order-note');
@@ -14187,6 +14278,24 @@ window.openGatewayCheckout = function (data, amount) {
     document.head.appendChild(script);
   } else if (provider === 'billdesk') {
     loadBillDeskSdkAndOpen(data, runAfterLoad);
+  } else if (provider === 'paytm') {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = data.actionUrl;
+    form.target = '_blank';
+    [['mid', data.mid], ['orderId', data.providerOrderId], ['txnToken', data.txnToken]].forEach(([n, v]) => {
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = n; input.value = v || '';
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
+    if (mountEl) {
+      mountEl.classList.remove('hidden');
+      mountEl.innerHTML = '<div class="text-center text-slate-700 mt-4">The Paytm payment page opened in a new tab. Complete the payment there, then tap Verify.</div>';
+    }
+    runAfterLoad();
   } else {
     runAfterLoad();
   }
@@ -14335,6 +14444,21 @@ window.onPaymentProviderChange = function () {
   const mode = document.getElementById('pg-mode')?.value || 'test';
   const bdFields = document.getElementById('pg-billdesk-fields');
   if (bdFields) bdFields.classList.toggle('hidden', provider !== 'billdesk');
+  const usesMid = provider === 'billdesk' || provider === 'paytm';
+  document.getElementById('pg-mid-wrap')?.classList.toggle('hidden', !usesMid);
+  document.getElementById('pg-key-id-wrap')?.classList.toggle('hidden', usesMid);
+  document.getElementById('pg-paytm-fields')?.classList.toggle('hidden', provider !== 'paytm');
+  document.getElementById('pg-webhook-wrap')?.classList.toggle('hidden', usesMid);
+  const midLabel = document.getElementById('pg-merchant-id-label');
+  if (midLabel) midLabel.textContent = provider === 'paytm' ? 'Paytm MID' : 'BillDesk Merchant ID (mercid)';
+  const saved = ((appState.paymentGatewayProviders || {})[provider] || {}).modes?.[mode]?.values;
+  if (saved) {
+    const fill = (id, v) => { const el = document.getElementById(id); if (el && document.activeElement !== el) el.value = v || ''; };
+    if ('keyId' in saved) fill('pg-key-id', saved.keyId);
+    if ('merchantId' in saved) fill('pg-merchant-id', saved.merchantId);
+    if ('website' in saved) fill('pg-paytm-website', saved.website);
+    ['pg-key-secret', 'pg-webhook-secret', 'pg-client-id', 'pg-hmac-key'].forEach((id) => fill(id, ''));
+  }
 
   const keyIdLabel = document.getElementById('pg-key-id-label');
   const keySecretLabel = document.getElementById('pg-key-secret-label');
@@ -14364,9 +14488,12 @@ window.onPaymentProviderChange = function () {
     if (keyIdInput) keyIdInput.placeholder = 'TEST… or LIVE…';
     if (keySecretInput) keySecretInput.placeholder = 'your_secret';
   } else if (provider === 'billdesk') {
-    if (keyIdLabel) keyIdLabel.textContent = 'BillDesk Key ID';
-    if (keySecretLabel) keySecretLabel.textContent = 'Secret Key';
+    if (keySecretLabel) keySecretLabel.textContent = 'Secret Key (not used by BillDesk)';
+  } else if (provider === 'paytm') {
+    if (keySecretLabel) keySecretLabel.textContent = 'Merchant Key';
+    if (keySecretInput) keySecretInput.placeholder = '16-character merchant key (leave blank to keep saved)';
   }
+  renderGatewayValidation();
   renderGatewayLinks();
 };
 
@@ -14380,19 +14507,20 @@ function renderGatewayLinks() {
     razorpay: { label: 'Razorpay', dashboardHint: 'Dashboard → Webhooks: add the webhook URL below. Events: payment.captured, payment.failed, order.paid.', docs: 'https://razorpay.com/docs/webhooks/' },
     stripe: { label: 'Stripe', dashboardHint: 'Dashboard → Webhooks → Add endpoint. Event: checkout.session.completed. Signing secret = Webhook Secret above.', docs: 'https://dashboard.stripe.com/webhooks' },
     cashfree: { label: 'Cashfree', dashboardHint: 'Dashboard → Webhook configuration. Events: PAYMENT_SUCCESS_WEBHOOK, PAYMENT_FAILED_WEBHOOK.', docs: 'https://docs.cashfree.com/docs/webhooks' },
-    billdesk: { label: 'BillDesk', dashboardHint: 'Return URL handles browser POST/redirect; webhook URL receives the JWS transaction_response.', docs: 'https://docs.billdesk.com/' }
+    billdesk: { label: 'BillDesk', dashboardHint: 'Return URL handles browser POST/redirect; webhook URL receives the JWS transaction_response.', docs: 'https://docs.billdesk.io/' },
+    paytm: { label: 'Paytm Payments', dashboardHint: 'Dashboard → Developer Settings → Webhooks: set the Payment Notification URL to the webhook URL below. The return URL is sent as callbackUrl on every order.', docs: 'https://www.paytmpayments.com/docs/' }
   };
   const c = cards[selected] || cards.razorpay;
   const info = links[selected] || {};
   const webhookUrl = info.webhookUrl || '';
   const returnUrl = info.returnUrl || '';
-  const ready = !!(appState.paymentGatewayReady && (appState.paymentGatewayProvider || selected) === selected);
+  const ready = !!(((appState.paymentGatewayProviders || {})[selected] || {}).modes?.[mode]?.credentialsComplete);
   body.innerHTML = `
     <div class="border rounded-xl p-3.5 ring-2 ring-emerald-500 bg-emerald-50/70 space-y-2.5" data-provider="${escHtml(selected)}">
       <div class="flex items-center gap-2 flex-wrap">
         <div class="font-semibold text-slate-900 text-sm">${escHtml(c.label)} setup</div>
         <span class="text-[10px] px-2 py-0.5 rounded-full border ${mode === 'live' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">${mode === 'live' ? 'Live / Production' : 'Sandbox / Test'}</span>
-        <span class="text-[10px] px-2 py-0.5 rounded-full border ${ready ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}">${ready ? 'Credentials present' : 'Credentials incomplete'}</span>
+        <span class="text-[10px] px-2 py-0.5 rounded-full border ${ready ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}">${ready ? 'Credentials saved' : 'Credentials incomplete'}</span>
       </div>
       <p class="text-[11px] text-slate-600 leading-relaxed">${escHtml(c.dashboardHint)}</p>
       <div class="space-y-1.5">
@@ -14411,7 +14539,7 @@ function renderGatewayLinks() {
         <span class="material-symbols-outlined text-sm">open_in_new</span>
         <span>Provider documentation</span>
       </a>
-      <p class="text-[10px] text-slate-500">Status reflects stored credentials only — not a live connection test with the provider.</p>
+      <p class="text-[10px] text-slate-500">Use Validate credentials to confirm the keys with the provider. Webhook secrets can only be confirmed by a real webhook delivery.</p>
     </div>`;
 }
 
@@ -14457,6 +14585,7 @@ function setupSupportAndMemberPortalHandlers() {
         clientId: document.getElementById('pg-client-id')?.value.trim() || '',
         hmacKey: document.getElementById('pg-hmac-key')?.value.trim() || '',
         merchantId: document.getElementById('pg-merchant-id')?.value.trim() || '',
+        website: document.getElementById('pg-paytm-website')?.value.trim() || '',
         itemCode: document.getElementById('pg-item-code')?.value.trim() || 'DIRECT',
         uatPrefix: document.getElementById('pg-uat-prefix')?.value.trim() || '',
         merchantLogo: document.getElementById('pg-merchant-logo')?.value.trim() || '',
@@ -14467,8 +14596,9 @@ function setupSupportAndMemberPortalHandlers() {
       const res = await apiFetch('/api/admin/payment-gateway', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
-        if (chk) chk.dataset.confirmed = payload.enabled ? '1' : '0';
-        showToast('Payment gateway saved.');
+        if (chk) chk.dataset.confirmed = data.enabled ? '1' : '0';
+        if (data.activationBlocked) showLightbox({ title: 'Saved — gateway not enabled', message: data.message, type: 'error' });
+        else showToast('Payment gateway saved.');
         await loadAdminPaymentGateway();
       } else {
         showLightbox({ title: 'Gateway Error', message: data.error || 'Could not save gateway settings.', type: 'error' });
@@ -14638,6 +14768,9 @@ function setupSupportAndMemberPortalHandlers() {
       showLightbox({ title: 'Bank Transfer Disabled', message: 'Bank transfer payments are currently disabled for this institution.', type: 'error' }); return;
     }
     if (!txRef) { showToast('Enter the Transaction / UTR Reference received after your bank transfer.'); return; }
+    const transferDate = document.getElementById('mp-pay-transfer-date')?.value || '';
+    if (!transferDate) { showToast('Enter the date you made the bank transfer.'); return; }
+    if (transferDate > new Date().toISOString().slice(0, 10)) { showToast('Transfer date cannot be in the future.'); return; }
     const ok2 = await showCustomConfirm({
       title: 'Confirm Bank Transfer',
       message: `Submit bank transfer of ${formatMoney(amount)} with Ref #${txRef}${customerUpi ? ` (payer: ${customerUpi})` : ''}? It stays pending until the administration verifies it.`,
@@ -14658,7 +14791,7 @@ function setupSupportAndMemberPortalHandlers() {
       if (proof === undefined) return;
     }
     const res = await apiFetch('/api/member/payments/initiate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount, paymentMode: mode, transactionRef: txRef, customerUpi, proof })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount, paymentMode: mode, transactionRef: txRef, transferDate, customerUpi, proof })
     });
     const data = await res.json();
     if (res.ok && data.success) {

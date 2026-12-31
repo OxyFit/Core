@@ -233,6 +233,49 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         oxyfitEntPdfResponse((string)$slip['payslipNo'] . '.pdf', $pdf, true);
     }
 
+    if (preg_match('#^/enterprise/payroll/payslips/([A-Za-z0-9_-]+)/email$#', $path, $m) && $method === 'POST') {
+        require_once __DIR__ . '/../../includes/services/invoices.php';
+        $user = requireAuth();
+        $slip = oxyfitPayrollGetPayslip($db, $m[1], $instIdOf($user));
+        if (!$slip) jsonError('Payslip not found.', 404);
+        if (!oxyfitPayrollCanManage($user, 'payslip') && !oxyfitPayrollCanManage($user, 'download')) jsonError('403 Forbidden. Missing payslip permission.', 403);
+        $err = getBranchAccessError($user, (string)($slip['branchId'] ?? 'HQ'), $instIdOf($user));
+        if ($err !== null) jsonError($err, 403);
+        $u = $db->prepare("SELECT email, name FROM users WHERE id = ? AND institutionId = ? LIMIT 1");
+        $u->execute([$slip['userId'], $instIdOf($user)]);
+        $emp = $u->fetch(PDO::FETCH_ASSOC) ?: [];
+        $to = trim((string)($emp['email'] ?? ''));
+        if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) jsonError('The employee has no valid email address.', 400);
+        $res = oxyfitSendBrandedPdfEmail($db, $instIdOf($user), (string)($slip['branchId'] ?? 'HQ'), $to, (string)($emp['name'] ?? ''), 'Payslip ' . $slip['payslipNo'], '<p>Your payslip <strong>' . htmlspecialchars((string)$slip['payslipNo'], ENT_QUOTES, 'UTF-8') . '</strong> is attached.</p>', $slip['payslipNo'] . '.pdf', oxyfitPayrollPayslipPdf($slip));
+        if (empty($res['success'])) jsonError((string)($res['error'] ?? 'Email delivery is not configured.'), 502);
+        logAudit('payslips', 'payslip_emailed', 'payslip', (string)$slip['id'], "Payslip {$slip['payslipNo']} emailed to the employee.", [], $user, $instIdOf($user), (string)($slip['branchId'] ?? null));
+        jsonResponse(['success' => true, 'message' => 'Payslip emailed.']);
+    }
+
+    if ($path === '/enterprise/tax/gst-report' && $method === 'GET') {
+        require_once __DIR__ . '/../../includes/services/gst_report.php';
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'financials', 'view');
+        try {
+            $report = oxyfitGstReport($db, $user, $_GET);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        } catch (RuntimeException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+        }
+        if (($_GET['format'] ?? '') === 'csv') {
+            $cols = ['branchId', 'gstin', 'state', 'invoiceCount', 'taxableValue', 'cgst', 'sgst', 'igst', 'invoiceTotal', 'creditNoteCount', 'creditNoteValue', 'creditNoteTax', 'netTax', 'receiptCount', 'receiptTax'];
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="gst_report_' . $report['from'] . '_' . $report['to'] . '.csv"');
+            $fh = fopen('php://output', 'w');
+            fputcsv($fh, $cols);
+            foreach ($report['rows'] as $r) fputcsv($fh, array_map(static fn($c) => is_string($r[$c]) && preg_match('/^[=+\-@]/', $r[$c]) ? "'" . $r[$c] : $r[$c], $cols));
+            fclose($fh);
+            exit;
+        }
+        jsonResponse(['success' => true, 'report' => $report]);
+    }
+
     // =====================================================================
     // CUSTOMER INVOICES
     // =====================================================================
@@ -360,6 +403,27 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         }
         logAudit('customer_invoices', 'invoice_pdf_downloaded', 'customer_invoice', (string)$inv['id'], "Invoice {$inv['invoiceNo']} PDF downloaded.", [], $user, $instIdOf($user), (string)($inv['branchId'] ?? null));
         oxyfitEntPdfResponse((string)$inv['invoiceNo'] . '.pdf', oxyfitInvoicePdf($inv), true);
+    }
+    if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/credit-notes/([A-Za-z0-9_-]+)/pdf$#', $path, $m) && $method === 'GET') {
+        require_once __DIR__ . '/../../includes/services/documents.php';
+        $user = requireAuth();
+        if (!oxyfitInvoiceCan($user, 'download') && !oxyfitInvoiceCan($user, 'print')) jsonError("403 Forbidden. Missing invoice download permission.", 403);
+        $inv = oxyfitInvoiceGet($db, $m[1], $instIdOf($user));
+        if (!$inv) jsonError('Invoice not found.', 404);
+        if (!isRootUser($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+            $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
+            if ($err !== null) jsonError($err, 403);
+        }
+        $adj = null;
+        foreach ($inv['adjustments'] as $a) if ((string)$a['id'] === $m[2]) $adj = $a;
+        if (!$adj) jsonError('Credit note not found on this invoice.', 404);
+        try {
+            $pdf = oxyfitCreditNotePdf($db, $inv, $adj);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 409);
+        }
+        logAudit('customer_invoices', 'credit_note_pdf_downloaded', 'customer_invoice', (string)$inv['id'], "Credit note {$adj['adjustmentNo']} PDF downloaded.", [], $user, $instIdOf($user), (string)($inv['branchId'] ?? null));
+        oxyfitEntPdfResponse((string)$adj['adjustmentNo'] . '.pdf', $pdf, true);
     }
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/email$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();

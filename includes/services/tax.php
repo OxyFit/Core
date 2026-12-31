@@ -97,16 +97,26 @@ function oxyfitSupplierIdentity(PDO $db, string $instId, string $branchId = ''):
     $tradeName = trim((string)($inst['name'] ?? '')) ?: 'OxyFit';
     $legalName = trim((string)($inst['legalName'] ?? ''));
     if ($legalName === '') $legalName = $isOperator ? OXYFIT_OPERATOR_LEGAL_NAME : $tradeName;
+    $branchEntity = trim((string)($branch['legalEntityName'] ?? ''));
+    // A branch run by a different legal entity carries its own name and footer, never the operator's.
+    if ($branchEntity !== '' && strcasecmp($branchEntity, $legalName) !== 0) {
+        $legalName = $branchEntity;
+        $isOperator = false;
+    }
     $orgGstin = strtoupper(trim((string)($inst['taxId'] ?? '')));
     if ($orgGstin !== '' && oxyfitGstinStateCode($orgGstin) === '') $orgGstin = '';
     $gstin = strtoupper(trim((string)($branch['gstin'] ?? ''))) ?: $orgGstin;
     if ($gstin === '' && $isOperator) $gstin = OXYFIT_OPERATOR_GSTIN;
     $stateCode = $gstin !== '' ? oxyfitGstinStateCode($gstin) : (string)($branch['gstStateCode'] ?? '');
     $tagline = $isOperator ? 'Trading as Oxyfit' : (strcasecmp($legalName, $tradeName) !== 0 ? 'Trading as ' . $tradeName : '');
-    $address = array_values(array_filter(array_map('trim', [
-        (string)($branch['address'] ?? '') ?: (string)($inst['address'] ?? ''),
-        implode(', ', array_filter([trim((string)($branch['city'] ?? '') ?: (string)($inst['city'] ?? '')), oxyfitGstStateLabel($stateCode) ?: trim((string)($branch['state'] ?? '') ?: (string)($inst['state'] ?? ''))])),
-    ])));
+    $splitLines = static fn($v) => array_values(array_filter(array_map('trim', preg_split('/\r?\n/', (string)$v))));
+    $address = trim((string)($branch['invoiceAddress'] ?? '')) !== ''
+        ? $splitLines($branch['invoiceAddress'])
+        : array_values(array_filter(array_map('trim', [
+            (string)($branch['address'] ?? '') ?: (string)($inst['address'] ?? ''),
+            implode(', ', array_filter([trim((string)($branch['city'] ?? '') ?: (string)($inst['city'] ?? '')), oxyfitGstStateLabel($stateCode) ?: trim((string)($branch['state'] ?? '') ?: (string)($inst['state'] ?? ''))])),
+        ])));
+    $registered = trim((string)($branch['registeredAddress'] ?? '')) !== '' ? $splitLines($branch['registeredAddress']) : $address;
     $email = trim((string)($branch['email'] ?? '')) ?: trim((string)($inst['email'] ?? ''));
     $fromLines = $isOperator && trim((string)($inst['legalName'] ?? '')) === '' && empty($branch['gstin'])
         ? [OXYFIT_OPERATOR_LEGAL_NAME, 'Trading as Oxyfit', 'enquiry@oxyfit.org']
@@ -118,10 +128,11 @@ function oxyfitSupplierIdentity(PDO $db, string $instId, string $branchId = ''):
         'gstin' => $gstin,
         'stateCode' => $stateCode,
         'addressLines' => $address,
+        'registeredAddressLines' => $registered,
         'email' => $email,
         'fromLines' => $fromLines,
         // null keeps the Brand Kit footer (the operator's registered office and CIN).
-        'footerLines' => $isOperator ? null : array_values(array_filter([$legalName, implode(', ', $address), implode('  |  ', array_filter([$gstin !== '' ? 'GSTIN ' . $gstin : '', $email]))])),
+        'footerLines' => $isOperator ? null : array_values(array_filter([$legalName, 'Registered office: ' . implode(', ', $registered), implode('  |  ', array_filter([$gstin !== '' ? 'GSTIN ' . $gstin : '', $email]))])),
     ];
 }
 
@@ -146,14 +157,31 @@ function oxyfitGstSplit(float $taxAmount, string $supplierState, string $custome
 }
 
 /** Template header/FROM data for an issued invoice; the issue-time snapshot wins over current settings. */
+/** Supplier address details frozen onto an invoice when it is issued. */
+function oxyfitSupplierAddressSnapshot(array $identity): string {
+    return json_encode([
+        'addressLines' => $identity['addressLines'], 'registeredAddressLines' => $identity['registeredAddressLines'] ?? $identity['addressLines'],
+        'email' => $identity['email'], 'tagline' => $identity['tagline'], 'isOperator' => $identity['isOperator'],
+    ], JSON_UNESCAPED_UNICODE);
+}
+
 function oxyfitInvoiceSupplierBlock(PDO $db, array $invoice): array {
     $id = oxyfitSupplierIdentity($db, (string)($invoice['institutionId'] ?? OXYFIT_OPERATOR_INSTITUTION), (string)($invoice['branchId'] ?? ''));
+    $snap = !empty($invoice['supplierAddress']) ? json_decode((string)$invoice['supplierAddress'], true) : null;
+    if (is_array($snap) && isset($snap['addressLines'])) {
+        $id['addressLines'] = (array)$snap['addressLines'];
+        $id['registeredAddressLines'] = (array)($snap['registeredAddressLines'] ?? $snap['addressLines']);
+        $id['email'] = (string)($snap['email'] ?? '');
+        $id['tagline'] = (string)($snap['tagline'] ?? '');
+        $id['isOperator'] = !empty($snap['isOperator']);
+        $id['footerLines'] = $id['isOperator'] ? null : [];
+    }
     $name = trim((string)($invoice['supplierName'] ?? '')) ?: $id['legalName'];
     $gstin = array_key_exists('supplierGstin', $invoice) && !empty($invoice['supplierName']) ? (string)($invoice['supplierGstin'] ?? '') : $id['gstin'];
     $fromLines = ($name === OXYFIT_OPERATOR_LEGAL_NAME && $id['isOperator'] && $gstin === OXYFIT_OPERATOR_GSTIN)
         ? $id['fromLines']
         : array_values(array_filter(array_merge([$name, $id['tagline']], $id['addressLines'], [$gstin !== '' ? 'GSTIN ' . $gstin : '', $id['email']])));
-    $footer = $id['footerLines'] === null ? null : array_values(array_filter([$name, implode(', ', $id['addressLines']), implode('  |  ', array_filter([$gstin !== '' ? 'GSTIN ' . $gstin : '', $id['email']]))]));
+    $footer = $id['footerLines'] === null ? null : array_values(array_filter([$name, 'Registered office: ' . implode(', ', $id['registeredAddressLines'] ?? $id['addressLines']), implode('  |  ', array_filter([$gstin !== '' ? 'GSTIN ' . $gstin : '', $id['email']]))]));
     return ['supplierName' => $name, 'supplierTagline' => $id['tagline'], 'supplierGstin' => $gstin, 'fromLines' => $fromLines, 'footerLines' => $footer];
 }
 
@@ -184,11 +212,24 @@ function oxyfitValidateBranchGst(PDO $db, string $instId, array $body, array $ex
         $st->execute([$instId]);
         $orgGstin = strtoupper(trim((string)$st->fetchColumn()));
         if ($orgGstin === '' && $instId === OXYFIT_OPERATOR_INSTITUTION) $orgGstin = OXYFIT_OPERATOR_GSTIN;
-        if (oxyfitGstinStateCode($orgGstin) !== '' && substr($orgGstin, 2, 10) !== substr($gstin, 2, 10)) {
-            return ['ok' => false, 'error' => 'Branch GSTIN must be registered to the same PAN as the organisation GSTIN.'];
+        $entity = array_key_exists('legalEntityName', $body) ? trim((string)$body['legalEntityName']) : trim((string)($existing['legalEntityName'] ?? ''));
+        $ln = $db->prepare('SELECT COALESCE(NULLIF(legalName, \'\'), name) FROM institutions WHERE id = ?');
+        $ln->execute([$instId]);
+        $separateEntity = $entity !== '' && strcasecmp($entity, trim((string)$ln->fetchColumn())) !== 0;
+        if (!$separateEntity && oxyfitGstinStateCode($orgGstin) !== '' && substr($orgGstin, 2, 10) !== substr($gstin, 2, 10)) {
+            return ['ok' => false, 'error' => 'Branch GSTIN must be registered to the same PAN as the organisation GSTIN, unless the branch is run by a separate legal entity.'];
         }
     }
-    return ['ok' => true, 'gstin' => $gstin !== '' ? $gstin : null, 'gstStateCode' => $state !== '' ? $state : null];
+    $legal = [];
+    foreach (['legalEntityName' => 160, 'registeredAddress' => 500, 'invoiceAddress' => 500] as $k => $max) {
+        $v = array_key_exists($k, $body) ? trim((string)$body[$k]) : trim((string)($existing[$k] ?? ''));
+        if (mb_strlen($v) > $max) return ['ok' => false, 'error' => 'Branch ' . strtolower(preg_replace('/([A-Z])/', ' $1', $k)) . " must be {$max} characters or fewer."];
+        $legal[$k] = $v !== '' ? $v : null;
+    }
+    if ($legal['legalEntityName'] !== null && $legal['registeredAddress'] === null) {
+        return ['ok' => false, 'error' => 'Add the registered address for the branch legal entity.'];
+    }
+    return ['ok' => true, 'gstin' => $gstin !== '' ? $gstin : null, 'gstStateCode' => $state !== '' ? $state : null] + $legal;
 }
 
 function oxyfitValidateTaxInput(array $body): array {

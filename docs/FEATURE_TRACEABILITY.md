@@ -125,8 +125,27 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | Form purposes and field mapping (enquiry/CRM, membership registration, feedback, PT assessment, staff onboarding, custom workflow) | `oxyfitFormCleanSettings`, `oxyfitFormMappedValues`, `oxyfitFormApplyPurpose` | `tests/run_tests.php` |
 | My Forms page for signed-in users | `/forms/available`; `renderMyForms` in `assets/enterprise-modules.js` | `tests/run_tests.php`, UI audit |
 
+## 7c. Chunk 3: PT, financial documents, memberships, payments and GST
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| PT statuses incl. trainer arrived, member confirmed, missed, disputed, pending confirmation | `OXYFIT_PT_DISPLAY_STATUS`, `oxyfitPtDisplayStatus`, `trainer_arrive` action (`includes/services/pt_finance.php`) | `tests/test_enterprise.php` |
+| Non-responsive member cannot block the trainer; exceptions audited | escalation sets `releaseStatus = released_pending_review`; gate ignores it; `substitute` action; override reasons in `api/routes/platform_modules.php` | `tests/test_enterprise.php` |
+| Trainer leave | `oxyfitPtLeaveRequest`, `oxyfitPtLeaveDecide`; `/enterprise/pt/leave` routes; `renderPtLeave` | `tests/test_enterprise.php`, UI audit |
+| PT invoice session balance, cancellation | `oxyfitPtInvoiceSessionBalance`, `oxyfitPtCancelClientInvoice`; `/enterprise/pt/client-invoices/{id}/cancel` | `tests/test_enterprise.php` |
+| Receipts, credit notes, refund vouchers on the Brand Kit invoice layout; download, preview, email | `includes/services/documents.php`; `/financials/{id}/receipt-pdf`, `/financials/{id}/receipt-email`, `/enterprise/invoices/{id}/credit-notes/{adj}/pdf`, `/enterprise/refunds/{id}/pdf` | `tests/test_enterprise.php`, `tests/run_tests.php` |
+| Email payslips and trainer settlement statements | `/enterprise/payroll/payslips/{id}/email`, `/enterprise/pt/settlements/{id}/email` | manual (needs SMTP) |
+| Membership lifecycle and branch access | `includes/services/memberships.php`; `/memberships/*` routes; `renderMemberships` | `tests/test_memberships.php`, `tests/run_tests.php` |
+| Check-in methods, access rules, overrides, check-out, reports | `oxyfitAttendanceAccessDecision`, `oxyfitAttendanceReport`; `/attendance`, `/attendance/checkout`, `/attendance/report`, `/attendance/policy` | `tests/test_memberships.php`, `tests/run_tests.php` |
+| Gateway adapters, sandbox/live credentials, validation before activation, masking | `includes/services/payment_gateways.php`; `/admin/payment-gateway/validate` | `tests/test_refunds.php`, `tests/run_tests.php` (stubbed provider HTTP) |
+| Bank transfer: UTR, transfer date, proof, verify/reject | `oxyfitBankTransferDate` (`api/routes/support_member.php`) | `tests/run_tests.php` |
+| Branch legal entity, registered office, invoice address | `oxyfitValidateBranchGst`, `oxyfitSupplierIdentity` (`includes/services/tax.php`) | `tests/test_enterprise.php`, `tests/run_tests.php` |
+| Tax-inclusive pricing | `oxyfitInvoiceCreate` `priceMode` | `tests/test_enterprise.php` |
+| Historical invoices keep supplier details | `oxyfitSupplierAddressSnapshot`, `oxyfitInvoiceSupplierBlock` | `tests/test_enterprise.php` |
+| GST report | `includes/services/gst_report.php`; `/enterprise/tax/gst-report`; `renderGstReport` | `tests/test_enterprise.php`, `tests/run_tests.php` |
+
 ## 8. Deployment and test traceability
 
-- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/browser_smoke.mjs`.
+- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/test_memberships.php`, `tests/browser_smoke.mjs`.
 - Release artifacts: `scripts/package-release.sh`; combined archive `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS.zip`.
 - Full evidence and residual limits: `docs/TEST_RESULTS.md`, `docs/SECURITY_VAPT_REPORT.md`, `docs/KNOWN_LIMITATIONS.md`, `audit/enterprise/`.

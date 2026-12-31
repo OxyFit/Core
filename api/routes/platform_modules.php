@@ -2251,6 +2251,8 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $gate = oxyfitPtTrainerPendingGate($db, (string)$trainer['id'], $instId);
             if (!empty($gate['blocked'])) {
                 $override = !empty($body['overridePendingConfirmations']);
+                $overrideReason = oxyfitSafeText($body['overrideReason'] ?? '', 500);
+                if ($override && mb_strlen(trim($overrideReason)) < 5) jsonError('An override reason (at least 5 characters) is required to assign a trainer with pending confirmations.', 400);
                 if (!$override) {
                     jsonResponse([
                         'success' => false,
@@ -2260,7 +2262,7 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                         'canOverride' => true,
                     ], 409);
                 }
-                logAudit('pt', 'trainer_gate_override', 'user', (string)$trainer['id'], "Manager override: assigned new client to {$trainer['name']} with {$gate['pendingCount']} pending PT confirmation(s).", ['pendingCount' => $gate['pendingCount'], 'reason' => oxyfitSafeText($body['overrideReason'] ?? '', 500)], $user, $instId, (string)($trainer['branchId'] ?? null));
+                logAudit('pt', 'trainer_gate_override', 'user', (string)$trainer['id'], "Manager override: assigned new client to {$trainer['name']} with {$gate['pendingCount']} pending PT confirmation(s).", ['pendingCount' => $gate['pendingCount'], 'reason' => $overrideReason], $user, $instId, (string)($trainer['branchId'] ?? null));
             }
             $type = strtolower(trim((string)($body['assignmentType'] ?? 'individual')));
             if (!in_array($type, ['individual', 'group'], true)) $type = 'individual';
@@ -2335,6 +2337,11 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
                             'pendingCount' => $gate['pendingCount'],
                             'canOverride' => true,
                         ], 409);
+                    }
+                    if (!empty($gate['blocked'])) {
+                        $overrideReason = oxyfitSafeText($body['overrideReason'] ?? '', 500);
+                        if (mb_strlen(trim($overrideReason)) < 5) jsonError('An override reason (at least 5 characters) is required to assign a trainer with pending confirmations.', 400);
+                        logAudit('pt', 'trainer_gate_override', 'user', (string)$trainer['id'], "Manager override: reassigned client to {$trainer['name']} with {$gate['pendingCount']} pending PT confirmation(s).", ['pendingCount' => $gate['pendingCount'], 'reason' => $overrideReason, 'assignmentId' => $row['id']], $user, (string)$row['institutionId'], (string)($trainer['branchId'] ?? null));
                     }
                 }
                 if ($status === 'active') {
@@ -2850,9 +2857,10 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $instIdSession = (string)$assignment['institutionId'];
             $settings = oxyfitPtWorkflowSettings($db, $instIdSession);
             $deadline = date('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600);
-            $confirmationStatus = $status === 'completed' ? 'completed' : ($status === 'cancelled' ? 'cancelled' : 'awaiting_client_confirmation');
+            // A session recorded as already done still needs the member to acknowledge completion.
+            $confirmationStatus = $status === 'completed' ? 'awaiting_completion_confirmation' : ($status === 'cancelled' ? 'cancelled' : 'awaiting_client_confirmation');
             $db->prepare("INSERT INTO pt_sessions (id, institutionId, branchId, assignmentId, memberId, trainerId, sessionDate, startTime, endTime, status, notes, createdBy, createdAt, updatedAt, confirmationStatus, clientNotifiedAt, confirmationDeadline, reminderCount, releaseStatus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)")
-                ->execute([$id, $instIdSession, $assignment['branchId'], $assignmentId, $assignment['memberId'], $assignment['trainerId'], $date, $start !== '' ? $start : null, $end !== '' ? $end : null, $status, $notes, $user['id'] ?? '', $now, $now, $confirmationStatus, $now, $deadline, $confirmationStatus === 'completed' || $confirmationStatus === 'cancelled' ? 'released' : 'held']);
+                ->execute([$id, $instIdSession, $assignment['branchId'], $assignmentId, $assignment['memberId'], $assignment['trainerId'], $date, $start !== '' ? $start : null, $end !== '' ? $end : null, $status, $notes, $user['id'] ?? '', $now, $now, $confirmationStatus, $now, $deadline, $confirmationStatus === 'cancelled' ? 'released' : 'held']);
             oxyfitPtLogAudit($db, $instIdSession, $assignment['branchId'], 'session', $id, 'created', $user, ['assignmentId' => $assignmentId, 'date' => $date, 'confirmationStatus' => $confirmationStatus]);
             oxyfitPtAddHistory($db, $assignment, 'session_scheduled', "Session scheduled for {$date}" . ($start !== '' ? " at {$start}" : ''), $user);
             try {
@@ -2909,8 +2917,22 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             if ($end !== '' && !oxyfitPtTimeValid($end)) jsonError('End time must be HH:MM.', 400);
             $notes = array_key_exists('notes', $body) ? oxyfitSafeText($body['notes'], 2000) : (string)($row['notes'] ?? '');
             $trainerFeedback = array_key_exists('trainerFeedback', $body) ? oxyfitSafeText($body['trainerFeedback'], 2000) : (string)($row['trainerFeedback'] ?? '');
-            $db->prepare("UPDATE pt_sessions SET sessionDate = ?, startTime = ?, endTime = ?, status = ?, attendanceStatus = ?, notes = ?, trainerFeedback = ?, updatedAt = ? WHERE id = ?")
-                ->execute([$date, $start !== '' ? $start : null, $end !== '' ? $end : null, $status, $attendance !== '' ? $attendance : null, $notes, $trainerFeedback, date('c'), $row['id']]);
+            $state = (string)($row['confirmationStatus'] ?? '');
+            $newState = $state;
+            if ($status !== (string)$row['status']) {
+                if (in_array($state, OXYFIT_PT_TERMINAL_STATES, true)) jsonError("This session is already closed ({$state}); its status cannot be changed here.", 409);
+                // Completion still needs the member's acknowledgement; only the workflow can mark a session completed.
+                $newState = ['completed' => 'awaiting_completion_confirmation', 'cancelled' => 'cancelled', 'no_show' => 'client_absent', 'missed' => 'client_absent', 'scheduled' => ($state !== '' ? $state : 'awaiting_client_confirmation')][$status] ?? $state;
+            }
+            $db->prepare("UPDATE pt_sessions SET sessionDate = ?, startTime = ?, endTime = ?, status = ?, attendanceStatus = ?, notes = ?, trainerFeedback = ?, confirmationStatus = ?, releaseStatus = ?, updatedAt = ? WHERE id = ?")
+                ->execute([$date, $start !== '' ? $start : null, $end !== '' ? $end : null, $status, $attendance !== '' ? $attendance : null, $notes, $trainerFeedback, $newState !== '' ? $newState : null, in_array($newState, OXYFIT_PT_TERMINAL_STATES, true) ? 'released' : (string)($row['releaseStatus'] ?? 'held'), date('c'), $row['id']]);
+            if ($newState !== $state) {
+                $sessionState = oxyfitPtSessionState($db, $row['id'], (string)$row['institutionId']);
+                if ($sessionState) {
+                    oxyfitPtSessionEvent($db, $sessionState, 'legacy_status_update', $state, $newState, $user, "Status set to {$status}", ['legacyStatus' => $status]);
+                    if ($newState === 'awaiting_completion_confirmation') oxyfitPtNotifyClient($db, $sessionState, 'Please confirm your PT session completion', 'Your trainer recorded the session as completed. Please confirm completion or raise a dispute.');
+                }
+            }
             oxyfitPtLogAudit($db, $row['institutionId'], $row['branchId'], 'session', $row['id'], 'updated', $user, ['status' => $status, 'attendanceStatus' => $attendance]);
             oxyfitPtAddHistory($db, $assignment, 'session_updated', "Session on {$date} updated ({$status}" . ($attendance !== '' ? ", {$attendance}" : '') . ')', $user);
             jsonResponse(['success' => true, 'message' => 'Session updated.']);

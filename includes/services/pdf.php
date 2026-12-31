@@ -714,11 +714,11 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
 
     $drawTop(true);
     $y = 738.0;
-    $metaRow($y, 'Invoice number', (string)($data['invoiceNo'] ?? ''), 36, 145);
+    $metaRow($y, (string)($data['numberLabel'] ?? 'Invoice number'), (string)($data['invoiceNo'] ?? ''), 36, 145);
     $metaRow($y, 'Issue date', (string)($data['issueDate'] ?? ''), 320, 430);
     $y -= 24;
     $metaRow($y, 'Reference', (string)($data['reference'] ?? ''), 36, 145);
-    $metaRow($y, 'Due date', (string)($data['dueDate'] ?? ''), 320, 430);
+    $metaRow($y, (string)($data['dueDateLabel'] ?? 'Due date'), (string)($data['dueDate'] ?? ''), 320, 430);
     $y -= 24;
     $metaRow($y, 'Currency', (string)($data['currency'] ?? 'INR'), 36, 145);
     $metaRow($y, 'Supplier GSTIN', (string)($data['supplierGstin'] ?? '27AAMCC0247J1ZK'), 320, 430);
@@ -733,7 +733,7 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
     $toLines = array_values(array_filter(array_map('strval', (array)($data['toLines'] ?? []))));
     if (empty($toLines)) $toLines = ['-'];
     $c->text('FROM', 36, $y, 7.4, true, $c->accent);
-    $c->text('BILL TO', 310, $y, 7.4, true, $c->accent);
+    $c->text((string)($data['billToLabel'] ?? 'BILL TO'), 310, $y, 7.4, true, $c->accent);
     $c->line(36, $y - 6, 290, $y - 6, $c->lineColor, 0.5);
     $c->line(310, $y - 6, 559, $y - 6, $c->lineColor, 0.5);
     $yy = $y - 20;
@@ -786,7 +786,7 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
         $labels[] = '  ' . (string)$tl[0];
         $values[] = $fmt($tl[1]);
     }
-    $labels[] = 'TOTAL DUE';
+    $labels[] = (string)($data['totalLabel'] ?? 'TOTAL DUE');
     $values[] = $fmt($data['totalDue'] ?? 0);
     $ty = $totalsStart;
     foreach ($labels as $idx => $label) {

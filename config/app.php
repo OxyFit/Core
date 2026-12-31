@@ -179,16 +179,16 @@ if (php_sapi_name() !== 'cli' && !headers_sent()) {
     // and Google font/sign-in origins are allowed. Keep identical to the policy in .htaccess, which
     // replaces this header on Apache.
     $csp = "default-src 'self'; "
-        . "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://js.stripe.com https://sdk.cashfree.com https://uat.billdesk.com https://pay.billdesk.com; "
+        . "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://js.stripe.com https://sdk.cashfree.com https://uat.billdesk.com https://uat1.billdesk.com https://pay.billdesk.com; "
         . "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://checkout.razorpay.com https://uat.billdesk.com https://pay.billdesk.com; "
         . "font-src 'self' https://fonts.gstatic.com data:; "
         . "img-src 'self' data: blob: https:; "
         . "media-src 'self' data: blob:; "
         . "frame-ancestors 'self'; "
-        . "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://api.razorpay.com https://lumberjack.razorpay.com https://api.stripe.com https://api.cashfree.com https://api-sandbox.cashfree.com https://pguat.billdesk.io https://api.billdesk.com; "
-        . "frame-src 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://js.stripe.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://pguat.billdesk.io https://api.billdesk.com; "
+        . "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://api.razorpay.com https://lumberjack.razorpay.com https://api.stripe.com https://api.cashfree.com https://api-sandbox.cashfree.com https://uat1.billdesk.com https://securestage.paytmpayments.com https://secure.paytmpayments.com https://api.billdesk.com; "
+        . "frame-src 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://js.stripe.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://uat1.billdesk.com https://securestage.paytmpayments.com https://secure.paytmpayments.com https://api.billdesk.com; "
         . "object-src 'none'; base-uri 'self'; "
-        . "form-action 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://pguat.billdesk.io https://api.billdesk.com";
+        . "form-action 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://uat1.billdesk.com https://securestage.paytmpayments.com https://secure.paytmpayments.com https://api.billdesk.com";
     header('Content-Security-Policy: ' . $csp);
 }
 if (session_status() === PHP_SESSION_NONE) {

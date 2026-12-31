@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../includes/services/smtp.php';
 require_once __DIR__ . '/../../includes/services/queue.php';
 require_once __DIR__ . '/../../includes/services/ledger.php';
 require_once __DIR__ . '/../../includes/services/referrals.php';
+require_once __DIR__ . '/../../includes/services/memberships.php';
 
 /**
  * Parse a numeric non-negative amount from a request body.
@@ -1167,8 +1168,29 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $sStmt->execute([$studentId, $studentId, $instId]);
             $student = $sStmt->fetch();
             if (!$student) jsonError('Student not found.', 404);
-            $branchId = $student['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
+            $homeBranch = $student['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
+            $requestedBranch = trim((string)($body['branchId'] ?? ''));
+            $branchId = (!$isCorrection && $requestedBranch !== '') ? $requestedBranch : $homeBranch;
             assertBranchAccess($user, $branchId, $instId);
+            $accessMethod = strtolower(trim((string)($body['method'] ?? 'manual')));
+            if (!in_array($accessMethod, OXYFIT_ATTENDANCE_METHODS, true)) jsonError('Unsupported check-in method.', 400);
+            $overrideBy = null;
+            $overrideReason = null;
+            if (!$isCorrection && $status === 'present') {
+                $decision = oxyfitAttendanceAccessDecision($db, $student, $branchId, $date);
+                if (!$decision['allowed']) {
+                    $reasonIn = oxyfitSafeText($body['overrideReason'] ?? '', 300);
+                    $mayOverride = hasPermission($user, 'attendance', 'edit') || isTenantAdmin($user) || isRootUser($user);
+                    if ($reasonIn === '' || !$mayOverride) {
+                        oxyfitAttendanceLogAccess($db, $student, $branchId, $accessMethod, 'denied', $decision['reasonCode'], $user);
+                        jsonResponse(['success' => false, 'error' => $decision['message'], 'code' => 'access_denied', 'reasonCode' => $decision['reasonCode'], 'canOverride' => $mayOverride, 'membership' => $decision['membership']], 403);
+                    }
+                    $overrideBy = (string)($user['username'] ?? $user['id'] ?? '');
+                    $overrideReason = $reasonIn;
+                    oxyfitAttendanceLogAccess($db, $student, $branchId, $accessMethod, 'override', $decision['reasonCode'], $user, $reasonIn);
+                    logAudit('attendance', 'attendance_access_override', 'student', (string)$student['id'], "Check-in allowed by override for {$student['studentId']} ({$decision['reasonCode']}).", ['reasonCode' => $decision['reasonCode'], 'reason' => $reasonIn, 'branchId' => $branchId], $user, $instId, $branchId);
+                }
+            }
 
             $now = date('c');
             $timeStr = date('h:i A');
@@ -1224,9 +1246,9 @@ function handleStudentsAttendanceRoutes($path, $method) {
                 $attId = generateUuid('att');
                 $notes = trim((string)($body['notes'] ?? ''));
                 try {
-                    dbRunInTransaction(function (PDO $tx) use ($attId, $instId, $date, $student, $branchId, $timeStr, $status, $user, $now, $notes) {
-                        $tx->prepare("INSERT INTO attendance (id, institutionId, date, studentId, studentName, branchId, time, status, checkInBy, checkInAt, notes, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                           ->execute([$attId, $instId, $date, $student['studentId'], $student['name'], $branchId, $timeStr, $status, $user['username'], $now, $notes, $now, $now]);
+                    dbRunInTransaction(function (PDO $tx) use ($attId, $instId, $date, $student, $branchId, $timeStr, $status, $user, $now, $notes, $accessMethod, $overrideBy, $overrideReason) {
+                        $tx->prepare("INSERT INTO attendance (id, institutionId, date, studentId, studentName, branchId, time, status, checkInBy, checkInAt, notes, accessMethod, accessOverrideBy, accessOverrideReason, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                           ->execute([$attId, $instId, $date, $student['studentId'], $student['name'], $branchId, $timeStr, $status, $user['username'], $now, $notes, $accessMethod, $overrideBy, $overrideReason, $now, $now]);
                         if ($date === date('Y-m-d')) {
                             $tx->prepare("UPDATE students SET status = ?, matHours = matHours + ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
                                ->execute([$status, $status === 'present' ? 1 : 0, $now, $student['id'], $instId]);
@@ -1260,6 +1282,85 @@ function handleStudentsAttendanceRoutes($path, $method) {
             }
 
             jsonResponse(['success' => true, 'message' => "Attendance saved for {$student['name']} ({$status})."]);
+        }
+    }
+
+    if ($path === '/attendance/checkout' && $method === 'POST') {
+        $user = requirePermission('attendance', 'create');
+        $body = getJsonBody();
+        $instId = $user['institutionId'] ?? 'inst_default';
+        $student = oxyfitMembershipLoad($db, $instId, trim((string)($body['studentId'] ?? '')));
+        if (!$student) jsonError('Student not found.', 404);
+        $date = trim((string)($body['date'] ?? '')) ?: date('Y-m-d');
+        if (!oxyfitIsValidYmdDate($date)) jsonError('Date must be YYYY-MM-DD.', 400);
+        $chk = $db->prepare("SELECT * FROM attendance WHERE institutionId = ? AND studentId = ? AND date = ? LIMIT 1");
+        $chk->execute([$instId, $student['studentId'], $date]);
+        $row = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$row || ($row['status'] ?? '') !== 'present') jsonError('There is no check-in to close for this member on that date.', 404);
+        assertBranchAccess($user, $row['branchId'] ?? 'HQ', $instId);
+        if (!empty($row['checkOutAt'])) jsonError('This member has already checked out.', 409);
+        $now = date('c');
+        if (!empty($row['checkInAt']) && strtotime($now) < strtotime((string)$row['checkInAt'])) jsonError('Check-out cannot be before check-in.', 400);
+        $db->prepare("UPDATE attendance SET checkOutAt = ?, checkOutBy = ?, updatedAt = ? WHERE id = ? AND institutionId = ? AND checkOutAt IS NULL")->execute([$now, (string)($user['username'] ?? ''), $now, $row['id'], $instId]);
+        logAudit('attendance', 'attendance_checkout', 'attendance', $row['id'], "Checked out {$student['studentId']} on {$date}.", [], $user, $instId, $row['branchId'] ?? null);
+        jsonResponse(['success' => true, 'checkOutAt' => $now, 'message' => "{$student['name']} checked out."]);
+    }
+
+    if ($path === '/attendance/report' && $method === 'GET') {
+        $user = requirePermission('attendance', 'view');
+        try {
+            jsonResponse(['success' => true, 'report' => oxyfitAttendanceReport($db, $user, ['period' => $_GET['period'] ?? 'daily', 'from' => $_GET['from'] ?? '', 'to' => $_GET['to'] ?? '', 'branch' => $_GET['branch'] ?? 'all'])]);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        }
+    }
+
+    if ($path === '/attendance/policy') {
+        if ($method === 'GET') {
+            $user = requirePermission('attendance', 'view');
+            jsonResponse(['success' => true, 'policy' => oxyfitAttendancePolicy($db, (string)($user['institutionId'] ?? 'inst_default')), 'methods' => OXYFIT_ATTENDANCE_METHODS]);
+        }
+        if ($method === 'PUT' || $method === 'POST') {
+            $user = requireAuth();
+            if (!isTenantAdmin($user) && !isRootUser($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') jsonError('403 Forbidden. Only an organisation admin can change the check-in policy.', 403);
+            jsonResponse(['success' => true, 'policy' => oxyfitAttendancePolicySave($db, (string)($user['institutionId'] ?? 'inst_default'), getJsonBody(), $user)]);
+        }
+    }
+
+    if ($path === '/memberships/me' && $method === 'GET') {
+        $user = requireAuth();
+        $sid = (string)($user['linkedStudentId'] ?? '');
+        $student = $sid !== '' ? oxyfitMembershipLoad($db, (string)($user['institutionId'] ?? 'inst_default'), $sid) : null;
+        if (!$student) jsonError('No membership is linked to this account.', 404);
+        jsonResponse(['success' => true, 'membership' => oxyfitMembershipState($student), 'history' => oxyfitMembershipHistory($db, $student), 'accessBranches' => oxyfitMembershipAccessBranches($student)]);
+    }
+
+    if (preg_match('#^/memberships/([A-Za-z0-9_.-]+)(?:/(renew|change-plan|freeze|unfreeze|cancel|reactivate|branches))?$#', $path, $mm)) {
+        $action = $mm[2] ?? '';
+        if ($action === '' && $method !== 'GET') jsonError('Method not allowed.', 405);
+        if ($action !== '' && $method !== 'POST') jsonError('Method not allowed.', 405);
+        $user = requirePermission('students', $action === '' ? 'view' : 'edit');
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $student = oxyfitMembershipLoad($db, $instId, $mm[1]);
+        if (!$student) jsonError('Member not found.', 404);
+        assertBranchAccess($user, (string)($student['branchId'] ?? 'HQ'), $instId);
+        if ($action === '') {
+            jsonResponse(['success' => true, 'membership' => oxyfitMembershipState($student), 'history' => oxyfitMembershipHistory($db, $student), 'accessBranches' => oxyfitMembershipAccessBranches($student)]);
+        }
+        $body = getJsonBody();
+        try {
+            $result = match ($action) {
+                'renew' => oxyfitMembershipRenew($db, $student, $body, $user),
+                'change-plan' => oxyfitMembershipChangePlan($db, $student, $body, $user),
+                'freeze' => oxyfitMembershipFreeze($db, $student, $body, $user),
+                'unfreeze' => oxyfitMembershipUnfreeze($db, $student, $body, $user),
+                'cancel' => oxyfitMembershipCancel($db, $student, $body, $user),
+                'reactivate' => oxyfitMembershipReactivate($db, $student, $body, $user),
+                'branches' => ['accessBranches' => oxyfitMembershipSetBranches($db, $student, (array)($body['branchIds'] ?? []), $user)],
+            };
+            jsonResponse(['success' => true, 'result' => $result]);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 

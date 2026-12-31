@@ -93,6 +93,11 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['payment_reconciliation_runs'] = "CREATE TABLE IF NOT EXISTS payment_reconciliation_runs (id {$pk}, institutionId {$v()} NULL, triggerSource {$v(20)} NOT NULL DEFAULT 'manual', startedBy {$v()} NULL, checkedCount {$int} DEFAULT 0, matchedCount {$int} DEFAULT 0, fixedCount {$int} DEFAULT 0, mismatchCount {$int} DEFAULT 0, errorCount {$int} DEFAULT 0, startedAt {$v(40)} NULL, finishedAt {$v(40)} NULL){$suffix}";
     $tables['payment_reconciliation_items'] = "CREATE TABLE IF NOT EXISTS payment_reconciliation_items (id {$pk}, runId {$v()} NOT NULL, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', entityType {$v(20)} NOT NULL DEFAULT 'order', entityId {$v()} NOT NULL, provider {$v(30)} NULL, localStatus {$v(30)} NULL, providerStatus {$v(40)} NULL, outcome {$v(20)} NOT NULL, note TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
 
+    $tables['pt_trainer_leave'] = "CREATE TABLE IF NOT EXISTS pt_trainer_leave (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', trainerId {$v()} NOT NULL, startDate {$v(20)} NOT NULL, endDate {$v(20)} NOT NULL, reason TEXT NULL, status {$v(20)} NOT NULL DEFAULT 'pending', requestedBy {$v()} NULL, decidedBy {$v()} NULL, decidedAt {$v(40)} NULL, decisionNote TEXT NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['membership_events'] = "CREATE TABLE IF NOT EXISTS membership_events (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', studentId {$v()} NOT NULL, action {$v(30)} NOT NULL, fromPlan {$v(80)} NULL, toPlan {$v(80)} NULL, fromExpiresAt {$v(40)} NULL, toExpiresAt {$v(40)} NULL, freezeFrom {$v(20)} NULL, freezeUntil {$v(20)} NULL, amount {$dec} DEFAULT 0, reason TEXT NULL, sourceRef {$v(120)} NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['attendance_access_log'] = "CREATE TABLE IF NOT EXISTS attendance_access_log (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', studentId {$v()} NULL, method {$v(20)} NOT NULL DEFAULT 'manual', decision {$v(20)} NOT NULL, reasonCode {$v(40)} NULL, overrideBy {$v()} NULL, overrideReason TEXT NULL, attendanceId {$v()} NULL, actorId {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['payment_webhook_events'] = "CREATE TABLE IF NOT EXISTS payment_webhook_events (id {$pk}, provider {$v(30)} NOT NULL, eventKey {$v(190)} NOT NULL, eventType {$v(80)} NULL, orderId {$v()} NULL, outcome {$v(20)} NOT NULL DEFAULT 'processing', note {$v(300)} NULL, attempts {$int} DEFAULT 1, receivedAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+
     return $tables;
 }
 
@@ -104,6 +109,10 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $idx['idx_crm_followups_due'] = ['crm_followups', ['institutionId', 'ownerUserId', 'status', 'dueAt']];
     $idx['idx_crm_followups_enquiry'] = ['crm_followups', ['enquiryId', 'status']];
     $idx['idx_crm_automation_runs_key'] = ['crm_automation_runs', ['actionKey'], true];
+    $idx['idx_payment_webhook_events_key'] = ['payment_webhook_events', ['provider', 'eventKey'], true];
+    $idx['idx_pt_trainer_leave_trainer'] = ['pt_trainer_leave', ['institutionId', 'trainerId', 'startDate']];
+    $idx['idx_membership_events_member'] = ['membership_events', ['institutionId', 'studentId', 'createdAt']];
+    $idx['idx_attendance_access_log'] = ['attendance_access_log', ['institutionId', 'createdAt']];
     $idx['idx_crm_saved_views_user'] = ['crm_saved_views', ['institutionId', 'userId']];
     $idx['idx_crm_team_members_team'] = ['crm_team_members', ['teamId', 'userId'], true];
     $idx['idx_crm_conversions_enquiry'] = ['crm_conversions', ['institutionId', 'enquiryId', 'status']];
@@ -243,6 +252,32 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
         ['pt_sessions', 'managerVerifiedAt', 'VARCHAR(40) NULL'],
         ['pt_sessions', 'releaseStatus', "VARCHAR(40) DEFAULT 'held'"],
         ['pt_sessions', 'updatedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'trainerArrivedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'originalTrainerId', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'substitutedBy', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'substitutedAt', 'VARCHAR(40) NULL'],
+        ['pt_sessions', 'substitutionReason', 'TEXT NULL'],
+        ['pt_sessions', 'clientInvoiceId', 'VARCHAR(80) NULL'],
+        ['pt_client_invoices', 'cancelledAt', 'VARCHAR(40) NULL'],
+        ['pt_client_invoices', 'cancelledBy', 'VARCHAR(80) NULL'],
+        ['pt_client_invoices', 'cancelReason', 'TEXT NULL'],
+        ['students', 'membershipStatus', 'VARCHAR(20) NULL'],
+        ['students', 'membershipStartsAt', 'VARCHAR(40) NULL'],
+        ['students', 'freezeFrom', 'VARCHAR(20) NULL'],
+        ['students', 'freezeUntil', 'VARCHAR(20) NULL'],
+        ['students', 'accessBranchIdsJson', 'TEXT NULL'],
+        ['attendance', 'checkOutAt', 'VARCHAR(40) NULL'],
+        ['attendance', 'checkOutBy', 'VARCHAR(80) NULL'],
+        ['attendance', 'accessMethod', 'VARCHAR(20) NULL'],
+        ['attendance', 'accessOverrideBy', 'VARCHAR(80) NULL'],
+        ['attendance', 'accessOverrideReason', 'TEXT NULL'],
+        ['payment_orders', 'transferDate', 'VARCHAR(20) NULL'],
+        ['customer_invoices', 'priceMode', "VARCHAR(12) DEFAULT 'exclusive'"],
+        ['customer_invoices', 'supplierAddress', 'TEXT NULL'],
+        ['pt_client_invoices', 'supplierAddress', 'TEXT NULL'],
+        ['branches', 'legalEntityName', 'VARCHAR(180) NULL'],
+        ['branches', 'registeredAddress', 'TEXT NULL'],
+        ['branches', 'invoiceAddress', 'TEXT NULL'],
         ['custom_roles', 'description', 'TEXT NULL'],
         ['custom_roles', 'permissionsJson', 'LONGTEXT NULL'],
         ['custom_roles', 'branchScopeJson', 'LONGTEXT NULL'],

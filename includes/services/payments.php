@@ -1,5 +1,5 @@
 <?php
-// OxyFit - Comprehensive Payment Gateways Service (BillDesk, Razorpay, Stripe, Cashfree, UPI)
+// OxyFit - Payment Gateways Service (BillDesk, Razorpay, Stripe, Cashfree, Paytm, UPI)
 
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../functions.php';
@@ -42,74 +42,61 @@ function billdeskVerifyJws(string $token, string $hmacKey) {
     return $data;
 }
 
-function billdeskApiCall(string $endpointUrl, array $requestBody, array $gatewayConfig) {
-    $clientId = $gatewayConfig['clientId'] ?? '';
-    $hmacKey = $gatewayConfig['hmacKey'] ?? '';
+function billdeskApiBase(array $config): string {
+    return (($config['mode'] ?? 'test') === 'live') ? 'https://api.billdesk.com' : 'https://uat1.billdesk.com/u2';
+}
+
+/** Signed BillDesk request. Returns the HTTP status, decoded data and whether the response JWS verified. */
+function billdeskRequest(string $endpointUrl, array $requestBody, array $gatewayConfig): array {
+    $clientId = trim((string)($gatewayConfig['clientId'] ?? ''));
+    $hmacKey = (string)($gatewayConfig['hmacKey'] ?? '');
     if ($clientId === '' || $hmacKey === '') {
         throw new Exception('BillDesk client ID or HMAC key not configured.');
     }
-
-    $signedToken = billdeskSignJws($requestBody, $clientId, $hmacKey);
-    $traceId = 'OXY-' . uniqid();
-    $timestamp = gmdate('YmdHis');
-
     $headers = [
         'Content-Type: application/jose',
         'Accept: application/jose',
-        'BD-Traceid: ' . $traceId,
-        'BD-Timestamp: ' . $timestamp
+        'BD-Traceid: OXY' . strtoupper(bin2hex(random_bytes(8))),
+        'BD-Timestamp: ' . gmdate('YmdHis'),
     ];
-
-    $ch = curl_init($endpointUrl);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $signedToken,
-        CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => true
-    ]);
-    $rawResponse = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-
-    if ($rawResponse === false) {
-        throw new Exception('BillDesk API network error: ' . $curlError);
+    try {
+        $res = oxyfitPaymentHttp('POST', $endpointUrl, $headers, billdeskSignJws($requestBody, $clientId, $hmacKey));
+    } catch (RuntimeException $e) {
+        throw new Exception('BillDesk API network error: ' . $e->getMessage());
     }
-
-    $responseObj = [];
-    if (strpos($rawResponse, '.') !== false) {
+    $raw = trim($res['body']);
+    $data = null;
+    $signed = false;
+    if ($raw !== '' && substr_count($raw, '.') === 2 && strpos($raw, '{') === false) {
         try {
-            $responseObj = billdeskVerifyJws(trim($rawResponse), $hmacKey);
+            $data = billdeskVerifyJws($raw, $hmacKey);
+            $signed = true;
         } catch (Throwable $e) {
-            $dec = json_decode($rawResponse, true);
-            if (is_array($dec)) {
-                $responseObj = $dec;
-            } else {
-                throw new Exception('Failed to decode BillDesk response: ' . $e->getMessage());
-            }
-        }
-    } else {
-        $dec = json_decode($rawResponse, true);
-        if (is_array($dec)) {
-            $responseObj = $dec;
-        } else {
-            $responseObj = ['message' => $rawResponse];
+            $data = null;
         }
     }
-
-    if ($httpCode < 200 || $httpCode >= 300) {
-        $msg = $responseObj['message'] ?? $responseObj['error_description'] ?? 'BillDesk request failed with HTTP ' . $httpCode;
-        throw new Exception($msg);
+    if ($data === null) {
+        $dec = json_decode($raw, true);
+        $data = is_array($dec) ? $dec : ['message' => mb_substr($raw, 0, 200)];
     }
+    return ['status' => (int)$res['status'], 'data' => $data, 'signed' => $signed];
+}
 
-    return $responseObj;
+function billdeskApiCall(string $endpointUrl, array $requestBody, array $gatewayConfig) {
+    $res = billdeskRequest($endpointUrl, $requestBody, $gatewayConfig);
+    if ($res['status'] < 200 || $res['status'] >= 300) {
+        $d = $res['data'];
+        throw new Exception((string)($d['message'] ?? $d['error_description'] ?? ('BillDesk request failed with HTTP ' . $res['status'])));
+    }
+    if (!$res['signed']) {
+        throw new Exception('BillDesk response signature could not be verified.');
+    }
+    return $res['data'];
 }
 
 function billdeskCreateOrder(array $opts, array $config) {
     $isLive = ($config['mode'] ?? 'test') === 'live';
-    $baseUrl = $isLive ? 'https://api.billdesk.com' : 'https://pguat.billdesk.io';
-    $url = $baseUrl . '/payments/ve1_2/orders/create';
+    $url = billdeskApiBase($config) . '/payments/ve1_2/orders/create';
 
     $mercid = trim($config['merchantId'] ?? '');
     $rawOrderId = trim($opts['orderId'] ?? '');
@@ -137,21 +124,18 @@ function billdeskCreateOrder(array $opts, array $config) {
             'additional_info3' => $opts['localOrderId'] ?? $rawOrderId
         ],
         'itemcode' => trim($config['itemCode'] ?? 'DIRECT'),
-        'debit_day' => '6',
-        'mandate_required' => 'N',
-        'mandate' => null,
-        'customer' => [
-            'first_name' => $opts['customerName'] ?? 'Member',
-            'email' => $opts['customerEmail'] ?? 'member@oxyfit.app',
-            'mobile' => $opts['customerPhone'] ?? '9999999999'
-        ],
         'device' => [
             'init_channel' => 'internet',
             'ip' => getClientIp(),
             'user_agent' => getClientUserAgent()
-        ],
-        'invoice' => null
+        ]
     ];
+    $customer = array_filter([
+        'first_name' => trim((string)($opts['customerName'] ?? '')),
+        'email' => trim((string)($opts['customerEmail'] ?? '')),
+        'mobile' => trim((string)($opts['customerPhone'] ?? '')),
+    ], static fn($v) => $v !== '');
+    if ($customer) $req['customer'] = $customer;
 
     $res = billdeskApiCall($url, $req, $config);
     $bdOrderId = $res['bdorderid'] ?? ($res['orderid'] ?? '');
@@ -184,9 +168,7 @@ function billdeskCreateOrder(array $opts, array $config) {
 }
 
 function billdeskVerifyTransactionStatus(string $orderId, array $config) {
-    $isLive = ($config['mode'] ?? 'test') === 'live';
-    $baseUrl = $isLive ? 'https://api.billdesk.com' : 'https://pguat.billdesk.io';
-    $url = $baseUrl . '/payments/ve1_2/transactions/get';
+    $url = billdeskApiBase($config) . '/payments/ve1_2/transactions/get';
     $mercid = trim($config['merchantId'] ?? '');
 
     $req = [
@@ -227,51 +209,83 @@ function billdeskVerifyTransactionStatus(string $orderId, array $config) {
 // PAYMENT GATEWAY & ORDER MANAGEMENT HELPERS
 // ==========================================================================
 
-function getPaymentGatewaySettings(PDO $db) {
+/**
+ * Gateway settings for the active provider/mode, or for an explicit provider/mode (used to
+ * verify, refund or reconcile an order taken through a provider that is no longer active).
+ * Credentials come from the per-provider store; installations upgraded from the single
+ * credential set keep using it for the provider/mode it was saved for until re-saved.
+ */
+function getPaymentGatewaySettings(PDO $db, ?string $provider = null, ?string $mode = null) {
     $cfg = [];
     foreach ($db->query("SELECT `key`, `value` FROM config WHERE `key` LIKE 'paymentGateway%'")->fetchAll() as $r) {
         $cfg[$r['key']] = $r['value'];
     }
-    $enabled = ($cfg['paymentGatewayEnabled'] ?? 'false') === 'true';
-    $provider = $cfg['paymentGatewayProvider'] ?? 'razorpay';
-    $mode = $cfg['paymentGatewayMode'] ?? 'test';
-    $keyId = $cfg['paymentGatewayKeyId'] ?? '';
-    $secretEnc = $cfg['paymentGatewayKeySecret'] ?? '';
-    $keySecret = oxyfitDecryptSecret($secretEnc);
-    $clientIdEnc = $cfg['paymentGatewayClientId'] ?? '';
-    $hmacKeyEnc = $cfg['paymentGatewayHmacKey'] ?? '';
-    $merchantIdEnc = $cfg['paymentGatewayMerchantId'] ?? '';
-    $webhookSecretEnc = $cfg['paymentGatewayWebhookSecret'] ?? '';
+    $activeProvider = strtolower((string)($cfg['paymentGatewayProvider'] ?? 'razorpay'));
+    $activeMode = ($cfg['paymentGatewayMode'] ?? 'test') === 'live' ? 'live' : 'test';
+    $provider = strtolower($provider ?? $activeProvider);
+    $mode = ($mode ?? $activeMode) === 'live' ? 'live' : 'test';
+    $isActive = $provider === $activeProvider && $mode === $activeMode;
     $isLive = $mode === 'live';
+
+    $stored = null;
+    $rawStored = $cfg['paymentGatewayCreds:' . $provider . ':' . $mode] ?? '';
+    if ($rawStored !== '') {
+        $dec = json_decode((string)oxyfitDecryptSecret($rawStored), true);
+        $stored = is_array($dec) ? $dec : null;
+    }
+    $source = 'store';
+    if ($stored === null && $isActive && ($cfg['paymentGatewayCredsVersion'] ?? '') !== '2') {
+        $source = 'legacy';
+        $keyId = (string)($cfg['paymentGatewayKeyId'] ?? '');
+        $keySecret = oxyfitDecryptSecret($cfg['paymentGatewayKeySecret'] ?? '');
+        $dec = static fn(string $k, string $fallback) => ($cfg[$k] ?? '') === '' ? $fallback : oxyfitDecryptSecret($cfg[$k]);
+        $stored = [
+            'keyId' => $keyId,
+            'keySecret' => $keySecret,
+            'clientId' => $dec('paymentGatewayClientId', $keyId),
+            'hmacKey' => $dec('paymentGatewayHmacKey', $keySecret),
+            'merchantId' => $dec('paymentGatewayMerchantId', $keyId),
+            'webhookSecret' => $dec('paymentGatewayWebhookSecret', $keySecret),
+        ];
+    }
+    $stored = $stored ?? [];
+    $statusRaw = $cfg['paymentGatewayStatus:' . $provider . ':' . $mode] ?? '';
+    $validation = $statusRaw !== '' ? json_decode($statusRaw, true) : null;
+    if (!is_array($validation)) {
+        $validation = $source === 'legacy' && trim((string)($stored['keyId'] ?? '')) !== ''
+            ? ['state' => 'legacy_unverified', 'message' => 'Saved before credential validation existed; validate to confirm.', 'checkedAt' => null]
+            : ['state' => 'awaiting_configuration', 'message' => '', 'checkedAt' => null];
+    }
 
     $sdkBaseDefault = $isLive
         ? 'https://pay.billdesk.com/jssdk/v1/dist/'
         : 'https://uat.billdesk.com/jssdk/v1/dist/';
+    $ready = in_array($provider, OXYFIT_GATEWAY_PROVIDERS, true) && oxyfitGatewayRequiredPresent($provider, $stored);
+    $validated = in_array((string)($validation['state'] ?? ''), OXYFIT_GATEWAY_VALID_STATES, true);
+    $flag = ($cfg['paymentGatewayEnabled'] ?? 'false') === 'true';
 
     return [
-        'enabled' => $enabled && !empty($keyId),
+        'enabled' => $isActive && $flag && $ready && $validated,
+        'active' => $isActive,
         'provider' => $provider,
         'mode' => $mode,
-        'keyId' => $keyId,
-        'keySecret' => $keySecret,
-        'clientId' => $clientIdEnc === '' ? $keyId : oxyfitDecryptSecret($clientIdEnc),
-        'hmacKey' => $hmacKeyEnc === '' ? $keySecret : oxyfitDecryptSecret($hmacKeyEnc),
-        'merchantId' => $merchantIdEnc === '' ? $keyId : oxyfitDecryptSecret($merchantIdEnc),
+        'keyId' => (string)($stored['keyId'] ?? ''),
+        'keySecret' => (string)($stored['keySecret'] ?? ''),
+        'clientId' => (string)($stored['clientId'] ?? ''),
+        'hmacKey' => (string)($stored['hmacKey'] ?? ''),
+        'merchantId' => (string)($stored['merchantId'] ?? ''),
+        'webhookSecret' => (string)(($stored['webhookSecret'] ?? '') !== '' ? $stored['webhookSecret'] : ($provider === 'cashfree' ? ($stored['keySecret'] ?? '') : '')),
+        'website' => (string)($stored['website'] ?? ''),
         'itemCode' => $cfg['paymentGatewayItemCode'] ?? 'DIRECT',
-        'webhookSecret' => $webhookSecretEnc === '' ? $keySecret : oxyfitDecryptSecret($webhookSecretEnc),
         'uatPrefix' => $cfg['paymentGatewayUatPrefix'] ?? '',
         'merchantLogo' => $cfg['paymentGatewayMerchantLogo'] ?? '',
-        'sdkBase' => $cfg['paymentGatewaySdkBase'] ?? $sdkBaseDefault,
+        'sdkBase' => ($cfg['paymentGatewaySdkBase'] ?? '') !== '' ? $cfg['paymentGatewaySdkBase'] : $sdkBaseDefault,
         'childWindow' => ($cfg['paymentGatewayChildWindow'] ?? 'false') === 'true',
         'retryCount' => $cfg['paymentGatewayRetryCount'] ?? '3',
         'currency' => $cfg['paymentGatewayCurrency'] ?? 'INR',
-        'providerReady' => providerCredentialReady($provider, [
-            'keyId' => $keyId,
-            'keySecret' => $keySecret,
-            'clientId' => $cfg['paymentGatewayClientId'] ?? '',
-            'hmacKey' => $cfg['paymentGatewayHmacKey'] ?? '',
-            'merchantId' => $cfg['paymentGatewayMerchantId'] ?? ''
-        ])
+        'providerReady' => $ready,
+        'validation' => $validation,
+        'credentialsSource' => $source,
     ];
 }
 
@@ -293,6 +307,10 @@ function paymentProviderPublicInfo(string $siteUrl) {
         'billdesk' => [
             'webhookUrl' => $siteUrl . '/api/public/payment-webhook/billdesk',
             'returnUrl' => $siteUrl . '/api/public/payment-return/billdesk'
+        ],
+        'paytm' => [
+            'webhookUrl' => $siteUrl . '/api/public/payment-webhook/paytm',
+            'returnUrl' => $siteUrl . '/api/public/payment-return/paytm'
         ]
     ];
 }
@@ -302,26 +320,11 @@ function paymentProviderPublicInfo(string $siteUrl) {
 // ==========================================================================
 
 function providerCredentialReady(string $provider, array $creds): bool {
-    $keyId = trim((string)($creds['keyId'] ?? ''));
-    if ($keyId === '') {
-        return false;
-    }
-    switch ($provider) {
-        case 'razorpay':
-            return $keyId !== '' && trim((string)($creds['keySecret'] ?? '')) !== '';
-        case 'stripe':
-            return $keyId !== '';
-        case 'cashfree':
-            return $keyId !== '' && trim((string)($creds['keySecret'] ?? '')) !== '';
-        case 'billdesk':
-            return $keyId !== '' && trim((string)($creds['clientId'] ?? '')) !== '' && trim((string)($creds['hmacKey'] ?? '')) !== '' && trim((string)($creds['merchantId'] ?? '')) !== '';
-        default:
-            return $keyId !== '';
-    }
+    return in_array($provider, OXYFIT_GATEWAY_PROVIDERS, true) && oxyfitGatewayRequiredPresent($provider, $creds);
 }
 
 /** Gateways whose hosted checkout offers Indian net banking. */
-const OXYFIT_NETBANKING_GATEWAYS = ['razorpay', 'cashfree', 'billdesk'];
+const OXYFIT_NETBANKING_GATEWAYS = ['razorpay', 'cashfree', 'billdesk', 'paytm'];
 
 function oxyfitGatewaySupportsNetBanking(array $settings): bool {
     return !empty($settings['enabled']) && !empty($settings['providerReady'])
@@ -435,7 +438,7 @@ function razorpayVerifyWebhookSignature(string $rawBody, string $signature, stri
 function razorpayVerifyPayment(string $paymentId, array $config): array {
     $res = razorpayApiCall('/payments/' . $paymentId, [], $config, 'GET');
     $status = strtolower($res['status'] ?? '');
-    $mapped = in_array($status, ['captured', 'authorized'], true) ? 'succeeded' : (in_array($status, ['failed'], true) ? 'failed' : 'pending');
+    $mapped = $status === 'captured' ? 'succeeded' : ($status === 'failed' ? 'failed' : 'pending');
     return [
         'status' => $mapped,
         'transactionId' => $res['id'] ?? $paymentId,
@@ -452,6 +455,10 @@ function razorpayVerifyOrderPayments(string $orderId, array $config): array {
     $items = $res['items'] ?? [];
     $latest = null;
     foreach ($items as $it) {
+        if (strtolower((string)($it['status'] ?? '')) === 'captured') {
+            $latest = $it;
+            break;
+        }
         if ($latest === null || ($it['created_at'] ?? 0) > ($latest['created_at'] ?? 0)) {
             $latest = $it;
         }
@@ -460,7 +467,7 @@ function razorpayVerifyOrderPayments(string $orderId, array $config): array {
         return ['status' => 'pending', 'transactionId' => '', 'amount' => 0, 'raw' => $res];
     }
     $status = strtolower($latest['status'] ?? '');
-    $mapped = in_array($status, ['captured', 'authorized'], true) ? 'succeeded' : (in_array($status, ['failed'], true) ? 'failed' : 'pending');
+    $mapped = $status === 'captured' ? 'succeeded' : ($status === 'failed' ? 'failed' : 'pending');
     return [
         'status' => $mapped,
         'transactionId' => $latest['id'] ?? '',
@@ -503,25 +510,20 @@ function stripeCreateCheckoutSession(array $opts, array $config): array {
             $post[] = 'metadata[' . rawurlencode($mk) . ']=' . rawurlencode((string)$mv);
         }
     }
-    $url = 'https://api.stripe.com/v1/checkout/sessions';
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => implode('&', $post),
-        CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
-            'Content-Type: application/x-www-form-urlencoded'
-        ],
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => true
-    ]);
-    $raw = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-    if ($raw === false) {
-        throw new Exception('Stripe API network error: ' . $curlError);
+    $headers = [
+        'Authorization: Bearer ' . $secretKey,
+        'Content-Type: application/x-www-form-urlencoded'
+    ];
+    if (($opts['orderId'] ?? '') !== '') {
+        $headers[] = 'Idempotency-Key: oxyfit-checkout-' . $opts['orderId'];
     }
+    try {
+        $res = oxyfitPaymentHttp('POST', 'https://api.stripe.com/v1/checkout/sessions', $headers, implode('&', $post));
+    } catch (RuntimeException $e) {
+        throw new Exception('Stripe API network error: ' . $e->getMessage());
+    }
+    $raw = $res['body'];
+    $httpCode = $res['status'];
     $dec = json_decode($raw, true);
     if ($httpCode < 200 || $httpCode >= 300) {
         $msg = is_array($dec) ? ($dec['error']['message'] ?? 'Stripe request failed') : 'Stripe request failed';
@@ -585,7 +587,8 @@ function stripeRetrieveSession(string $sessionId, array $config): array {
         throw new Exception(is_string($msg) ? $msg : 'Stripe request failed with HTTP ' . $httpCode);
     }
     $paymentStatus = strtolower($dec['payment_status'] ?? '');
-    $mapped = $paymentStatus === 'paid' ? 'succeeded' : (($paymentStatus === 'unpaid' || $paymentStatus === 'no_payment') ? 'failed' : 'pending');
+    $sessionStatus = strtolower($dec['status'] ?? '');
+    $mapped = $paymentStatus === 'paid' ? 'succeeded' : ($sessionStatus === 'expired' ? 'failed' : 'pending');
     return [
         'status' => $mapped,
         'transactionId' => $dec['payment_intent'] ?? '',
@@ -977,3 +980,4 @@ function oxyfitFailPaymentOrder(PDO $db, array $order, string $reason = '', stri
     return ['orderId' => $order['id'], 'status' => $finalStatus];
 }
 
+require_once __DIR__ . '/payment_gateways.php';

@@ -4,7 +4,7 @@
 
 **Status key:** **Done** = completed and tested · **Credentials** = awaiting external credentials · **Partial** = partially implemented · **Not done** = not implemented · **Blocked** = blocked
 
-**Overall verdict:** not production-ready yet. The automated evidence is strong (1,476 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 714 page views), but live payment gateways, MySQL staging rehearsal, physical-device UAT and several items below remain open.
+**Overall verdict:** not production-ready yet. The automated evidence is strong (1,610 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 783 page views), but live payment gateways (no live or sandbox transaction has been made; all gateway tests use stubbed provider responses), MySQL staging rehearsal, physical-device UAT and several items below remain open.
 
 ---
 
@@ -12,11 +12,12 @@
 
 | Suite | Result |
 |---|---|
-| `tests/run_tests.php` (HTTP integration) | 324 passed, 0 failed |
+| `tests/run_tests.php` (HTTP integration) | 346 passed, 0 failed |
 | `tests/test_core_platform.php` (this pass) | 134 passed, 0 failed |
-| `tests/test_refunds.php` | 76 passed, 0 failed |
+| `tests/test_refunds.php` | 99 passed, 0 failed |
+| `tests/test_memberships.php` | 32 passed, 0 failed |
 | `tests/test_gst.php` | 38 passed, 0 failed |
-| `tests/test_enterprise.php` | 270 passed, 0 failed |
+| `tests/test_enterprise.php` | 327 passed, 0 failed |
 | `tests/test_enterprise_vapt.php` | 107 passed, 0 failed |
 | `tests/test_deployment_engine.php` | 232 passed, 0 failed |
 | `tests/test_hardening_regressions.php` | 128 passed, 0 failed |
@@ -26,7 +27,7 @@
 | `tests/test_migration_rbac.php` | 26 passed, 0 failed |
 | `tests/test_security_policy.php` | 16 passed, 0 failed |
 | `tests/browser_smoke.mjs` (headless Chrome) | 35 passed, 0 failed |
-| `tests/ui_audit.mjs` (headless Chrome, 7 roles × desktop/tablet/phone) | 714 page views, 0 issues |
+| `tests/ui_audit.mjs` (headless Chrome, 7 roles × desktop/tablet/phone) | 783 page views, 0 issues |
 
 `php -l` passed on every tracked and new PHP file; `node --check` passed on `app.js`, `assets/enterprise.js`, `assets/enterprise-modules.js` and `tests/browser_smoke.mjs`.
 
@@ -85,19 +86,19 @@ The builder's save/publish/close flow was fixed, and Archive was added. A per-fo
 
 Analytics, board and coupon views refresh over AJAX with no page reloads, and the existing 1-minute cron continues to process scheduled jobs. Not every legacy screen was converted to background refresh.
 
-## 12. PT and BMI enhancements — Not done
+## 12. PT enhancements — Partial
 
-The existing PT workflow and finance and the BMI modules are unchanged and still pass their suites. No new PT/BMI features were added in this pass.
+- Done and tested: the standard session statuses (including trainer arrived, member confirmed, missed, disputed and pending confirmation), trainer arrival, manager substitution with a reason, release of the trainer gate while an escalated session waits for review, trainer leave with approval, booking blocked during approved leave, invoice session balance (purchased, used, booked, remaining), invoice cancellation with a reason, and audited assignment overrides.
+- Not done: nutrition plans, progress photos, structured trainer certifications, and a combined trainer pay statement (commission is on settlement statements, salary on payroll). BMI modules are unchanged.
 
 ## 13. Branch isolation — Done
 
 New endpoints use `getScopedBranchIds` and `assertBranchAccess`. Coupon details outside the caller's branch scope return 404. Demo data is created on the tenant's real branch code. Evidence: core and VAPT suites.
 
-## 14. Payment gateways (Stripe, Cashfree, BillDesk, Razorpay) — Credentials
+## 14. Payment gateways (Stripe, Cashfree, BillDesk, Razorpay, Paytm) — Credentials
 
-- Already in place: order creation, test/live mode, signed webhook verification, server-side status verification, idempotent completion, and membership activation only after verified payment.
-- No credentials were supplied, so no gateway was exercised end to end.
-- Gateway refunds and automated reconciliation are **not implemented** (refunds are recorded manually).
+- In place: one adapter interface for all five providers; order creation; separate encrypted sandbox and live credentials with secrets masked in responses; activation only after a provider validation call succeeds; signed webhook verification; server-side status verification; idempotent completion; gateway refunds and reconciliation; membership activation only after verified payment.
+- Tested only against stubbed provider responses. No credentials were supplied and no live or sandbox transaction was performed.
 
 ## 15. Manual bank transfer with UTR and proof — Done
 
@@ -106,6 +107,7 @@ New endpoints use `getScopedBranchIds` and `assertBranchAccess`. Coupon details 
 - Direct URL access is blocked in `.htaccess` and `router.php` (verified by the browser smoke test).
 - Staff open proofs through a permission-, tenant- and branch-checked, audited endpoint.
 - Orders stay pending until verified.
+- The member must give the transfer date (not in the future, within the last year); staff see it in the verification queue.
 
 Evidence: core suite and browser smoke.
 
@@ -118,6 +120,8 @@ Net banking is offered only when the organisation toggle is on and Razorpay, Cas
 - Branches carry an optional GSTIN and GST state. The GSTIN is checksum-validated, must match the chosen state and must share the organisation's PAN. Only Administrators can change it.
 - Customer and PT invoices snapshot the supplier name, GSTIN, state, place of supply and the CGST/SGST or IGST split. A tenant without a GSTIN cannot charge GST.
 - Invoice and payslip PDFs keep the Brand Kit layout and labels. CONZEX identity and footer appear only for the operator tenant; other tenants get their own.
+- A branch run by a separate legal entity can have its own legal name, registered office, invoice address and a GSTIN under a different PAN. Issued invoices keep the supplier address that applied at issue.
+- Customer invoices can be priced inclusive of tax. A GST report per branch registration (taxable value, CGST, SGST, IGST, credit-note tax, fee-receipt tax) is available with CSV export.
 - Not implemented: e-invoicing (IRN/QR), e-way bills, GSTR returns, reverse charge and cess.
 
 Evidence: `tests/test_gst.php` (38), branch GSTIN HTTP checks in `tests/run_tests.php`, browser smoke GST invoice step.

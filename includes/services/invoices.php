@@ -140,6 +140,8 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
     $items = is_array($body['items'] ?? null) ? $body['items'] : [];
     if (empty($items)) throw new InvalidArgumentException('At least one invoice line item is required.');
     if (count($items) > 200) throw new InvalidArgumentException('Invoice cannot contain more than 200 line items.');
+    $priceMode = strtolower(trim((string)($body['priceMode'] ?? 'exclusive')));
+    if (!in_array($priceMode, ['exclusive', 'inclusive'], true)) throw new InvalidArgumentException('Price mode must be exclusive or inclusive of tax.');
     $subtotal = 0.0; $discountAmountTotal = 0.0; $taxTotal = 0.0;
     $clean = [];
     $order = 1;
@@ -161,9 +163,16 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
         if ($base < 0) throw new InvalidArgumentException("Line {$order}: discount cannot exceed line amount.");
         $taxRate = (float)($it['taxRate'] ?? ($body['taxRate'] ?? 0));
         if (!is_finite($taxRate) || $taxRate < 0 || $taxRate > 100) throw new InvalidArgumentException("Line {$order}: tax rate must be 0-100.");
-        $taxAmt = round($base * $taxRate / 100, 2);
-        $lineTotal = round($base + $taxAmt, 2);
-        $subtotal += round($qty * $rate, 2);
+        if ($priceMode === 'inclusive') {
+            // Rates already include tax: back the tax out of the discounted amount.
+            $taxAmt = round($base * $taxRate / (100 + $taxRate), 2);
+            $lineTotal = $base;
+            $subtotal += round($base - $taxAmt + $discAmt, 2);
+        } else {
+            $taxAmt = round($base * $taxRate / 100, 2);
+            $lineTotal = round($base + $taxAmt, 2);
+            $subtotal += round($qty * $rate, 2);
+        }
         $discountAmountTotal += $discAmt;
         $taxTotal += $taxAmt;
         $clean[] = [
@@ -214,7 +223,7 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
         $prefix = trim((string)($body['prefix'] ?? 'INV')) ?: 'INV';
         $invoiceNo = oxyfitInvoiceNextNo($db, $instId, $legalEntityId, $prefix);
         $id = generateUuid('cinv');
-        $db->prepare("INSERT INTO customer_invoices (id, institutionId, branchId, legalEntityId, invoiceNo, customerId, customerName, billingAddress, customerEmail, customerPhone, customerGstin, invoiceDate, dueDate, currency, subtotal, discountAmount, taxRate, taxAmount, roundOff, total, paidAmount, balance, status, paymentStatus, notes, terms, templateCode, issuedBy, issuedAt, createdBy, createdAt, updatedAt, supplierName, supplierGstin, supplierStateCode, placeOfSupply, taxType, cgstAmount, sgstAmount, igstAmount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'issued', 'unpaid', ?, ?, 'oxyfit_invoice', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        $db->prepare("INSERT INTO customer_invoices (id, institutionId, branchId, legalEntityId, invoiceNo, customerId, customerName, billingAddress, customerEmail, customerPhone, customerGstin, invoiceDate, dueDate, currency, subtotal, discountAmount, taxRate, taxAmount, roundOff, total, paidAmount, balance, status, paymentStatus, notes, terms, templateCode, issuedBy, issuedAt, createdBy, createdAt, updatedAt, supplierName, supplierGstin, supplierStateCode, placeOfSupply, taxType, cgstAmount, sgstAmount, igstAmount, priceMode, supplierAddress) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'issued', 'unpaid', ?, ?, 'oxyfit_invoice', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([
                 $id, $instId, $branchId, $legalEntityId, $invoiceNo, $customerId ?: null, $customerName,
                 trim((string)($body['billingAddress'] ?? '')) ?: null,
@@ -228,6 +237,7 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
                 (string)($user['id'] ?? ''), $now, (string)($user['id'] ?? ''), $now, $now,
                 $supplier['legalName'], $supplier['gstin'] ?: null, $supplier['stateCode'] ?: null, $gst['placeOfSupply'] ?: null,
                 $gst['taxType'], $gst['cgstAmount'], $gst['sgstAmount'], $gst['igstAmount'],
+                $priceMode, oxyfitSupplierAddressSnapshot($supplier),
             ]);
         foreach ($clean as $ci) {
             $db->prepare("INSERT INTO customer_invoice_items (id, institutionId, invoiceId, itemType, description, hsnSac, quantity, unit, rate, discountPct, discountAmount, taxRate, taxAmount, lineTotal, sortOrder, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -405,6 +415,11 @@ function oxyfitInvoicePdf(array $invoice): string {
         $qty = (float)($it['quantity'] ?? 0);
         $rate = (float)($it['rate'] ?? 0);
         $amount = round($qty * $rate, 2);
+        if (($invoice['priceMode'] ?? 'exclusive') === 'inclusive') {
+            // Show the taxable value so the lines add up to the subtotal; tax is listed below.
+            $amount = round((float)$it['lineTotal'] - (float)$it['taxAmount'] + (float)$it['discountAmount'], 2);
+            $rate = $qty > 0 ? round($amount / $qty, 2) : $amount;
+        }
         $computedSubtotal += $amount;
         $items[] = [
             'description' => (string)($it['description'] ?? '') . (!empty($it['hsnSac']) ? ' (HSN/SAC ' . $it['hsnSac'] . ')' : ''),
@@ -435,6 +450,7 @@ function oxyfitInvoicePdf(array $invoice): string {
     ]));
     $paymentDetails = [];
     if ($discount > 0) $paymentDetails[] = 'Discount: ' . $fmt($discount);
+    if (($invoice['priceMode'] ?? 'exclusive') === 'inclusive') $paymentDetails[] = 'Prices were quoted inclusive of tax; line amounts above show the taxable value.';
     if (!empty($invoice['notes'])) $paymentDetails[] = trim((string)$invoice['notes']);
     if (!empty($invoice['terms'])) $paymentDetails[] = trim((string)$invoice['terms']);
     $paymentDetails[] = 'Payment status: ' . strtoupper((string)($invoice['paymentStatus'] ?? 'unpaid')) . ' | Paid: ' . $fmt($invoice['paidAmount'] ?? 0) . ' | Balance: ' . $fmt($invoice['balance'] ?? ($total - (float)($invoice['paidAmount'] ?? 0)));

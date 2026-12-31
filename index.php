@@ -2201,7 +2201,7 @@ if ($isDemoHost) {
                   </div>
                 </div>
                 <div id="mp-pay-customer-upi-wrap" class="hidden"><label class="text-slate-700 block mb-1">Your UPI ID (optional, for records)</label><input type="text" id="mp-pay-customer-upi" placeholder="yourname@okhdfc" class="w-full font-mono" /></div>
-                <div id="mp-pay-ref-wrap" class="hidden"><label id="mp-pay-ref-label" class="text-slate-700 block mb-1">Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span></label><input type="text" id="mp-pay-ref" placeholder="Enter Bank Transfer UTR / Reference" class="w-full font-mono" autocomplete="off" /><label for="mp-pay-proof" class="text-slate-700 block mt-2 mb-1">Payment proof <span class="font-normal text-slate-400">(optional — screenshot or PDF receipt, max 5 MB)</span></label><input type="file" id="mp-pay-proof" accept="image/jpeg,image/png,image/webp,application/pdf" class="w-full text-xs" /></div>
+                <div id="mp-pay-ref-wrap" class="hidden"><label id="mp-pay-ref-label" class="text-slate-700 block mb-1">Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span></label><input type="text" id="mp-pay-ref" placeholder="Enter Bank Transfer UTR / Reference" class="w-full font-mono" autocomplete="off" /><label for="mp-pay-transfer-date" class="text-slate-700 block mt-2 mb-1">Transfer date *</label><input type="date" id="mp-pay-transfer-date" class="w-full" /><label for="mp-pay-proof" class="text-slate-700 block mt-2 mb-1">Payment proof <span class="font-normal text-slate-400">(optional — screenshot or PDF receipt, max 5 MB)</span></label><input type="file" id="mp-pay-proof" accept="image/jpeg,image/png,image/webp,application/pdf" class="w-full text-xs" /></div>
                 <div id="mp-pay-no-methods" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">No online payment methods are currently enabled for this institution. Please contact the administration.</div>
                 <div class="flex gap-2">
                   <button type="submit" id="mp-btn-pay-bank" class="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl">Continue</button>
@@ -3357,6 +3357,7 @@ if ($isDemoHost) {
                     <option value="stripe">Stripe</option>
                     <option value="cashfree">Cashfree</option>
                     <option value="billdesk">BillDesk</option>
+                    <option value="paytm">Paytm Payments</option>
                   </select>
                 </div>
                 <div>
@@ -3377,15 +3378,21 @@ if ($isDemoHost) {
                   <span class="font-semibold text-slate-800 flex items-center gap-1.5"><span class="material-symbols-outlined text-base text-emerald-600">key</span><span>Provider Credentials</span></span>
                   <span id="pg-ready-badge" class="text-[11px] px-2.5 py-0.5 rounded-xl bg-slate-200 text-slate-600">Checking…</span>
                 </div>
+                <p class="text-[11px] text-slate-500">Sandbox and live credentials are stored separately for each provider. A gateway can only be enabled after its credentials pass validation with the provider.</p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" id="pg-validate-btn" onclick="validatePaymentGateway()" class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-800 font-semibold hover:bg-emerald-50">Validate credentials</button>
+                  <span id="pg-validation-status" class="text-[11px] text-slate-600"></span>
+                </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div><label class="text-slate-700 block mb-1"><span id="pg-key-id-label">Key ID</span></label><input type="text" id="pg-key-id" placeholder="rzp_live_..." class="w-full font-mono" autocomplete="off" /></div>
+                  <div id="pg-key-id-wrap"><label class="text-slate-700 block mb-1"><span id="pg-key-id-label">Key ID</span></label><input type="text" id="pg-key-id" placeholder="rzp_live_..." class="w-full font-mono" autocomplete="off" /></div>
                   <div><label class="text-slate-700 block mb-1"><span id="pg-key-secret-label">Secret Key</span></label><input type="password" id="pg-key-secret" placeholder="Enter gateway secret (leave blank to keep saved)" class="w-full font-mono" autocomplete="new-password" /></div>
-                  <div><label class="text-slate-700 block mb-1">Webhook Secret <span class="font-normal text-slate-400">(optional — falls back to secret key)</span></label><input type="password" id="pg-webhook-secret" placeholder="Leave blank to keep saved" class="w-full font-mono" autocomplete="new-password" /></div>
+                  <div id="pg-webhook-wrap"><label class="text-slate-700 block mb-1">Webhook Secret <span class="font-normal text-slate-400">(needed to verify webhooks)</span></label><input type="password" id="pg-webhook-secret" placeholder="Leave blank to keep saved" class="w-full font-mono" autocomplete="new-password" /></div>
+                  <div id="pg-mid-wrap" class="hidden"><label class="text-slate-700 block mb-1"><span id="pg-merchant-id-label">Merchant ID</span></label><input type="text" id="pg-merchant-id" placeholder="e.g. OXYFIT001" class="w-full font-mono" autocomplete="off" /></div>
+                  <div id="pg-paytm-fields" class="hidden"><label class="text-slate-700 block mb-1">Website name</label><input type="text" id="pg-paytm-website" placeholder="WEBSTAGING (test) or DEFAULT (live)" class="w-full font-mono" autocomplete="off" /></div>
                 </div>
                 <div id="pg-billdesk-fields" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-200">
                   <div><label class="text-slate-700 block mb-1">BillDesk Client ID</label><input type="text" id="pg-client-id" placeholder="BillDesk clientid (JWS header)" class="w-full font-mono" autocomplete="off" /></div>
                   <div><label class="text-slate-700 block mb-1">BillDesk HMAC Key</label><input type="password" id="pg-hmac-key" placeholder="Leave blank to keep saved" class="w-full font-mono" autocomplete="new-password" /></div>
-                  <div><label class="text-slate-700 block mb-1">BillDesk Merchant ID (mercid)</label><input type="text" id="pg-merchant-id" placeholder="e.g. OXYFIT001" class="w-full font-mono" autocomplete="off" /></div>
                   <div><label class="text-slate-700 block mb-1">Item Code</label><input type="text" id="pg-item-code" placeholder="DIRECT" class="w-full font-mono" autocomplete="off" /></div>
                   <div><label class="text-slate-700 block mb-1">UAT Merchant Prefix <span class="font-normal text-slate-400">(test only, optional)</span></label><input type="text" id="pg-uat-prefix" placeholder="e.g. OXY" class="w-full font-mono" autocomplete="off" /></div>
                   <div><label class="text-slate-700 block mb-1">Merchant Logo URL</label><input type="text" id="pg-merchant-logo" placeholder="https://.../logo.png" class="w-full font-mono" autocomplete="off" /></div>
@@ -5323,6 +5330,7 @@ if ($isDemoHost) {
             <select id="pay-fee-type" class="w-full font-bold">
               <option value="tuition">Tuition Fee</option>
               <option value="admission">Admission Fee</option>
+              <option value="membership_renewal">Membership Renewal (extends expiry)</option>
               <option value="exam">Examination Fee</option>
               <option value="other">Other Income</option>
             </select>

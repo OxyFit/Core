@@ -1477,169 +1477,57 @@ function handlePublicRoutes($path, $method) {
     // ======================================================================
     if (preg_match('#^/public/payment-webhook/([a-z]+)$#', $path, $m) && $method === 'POST') {
         $provider = $m[1];
-        if (!in_array($provider, ['razorpay', 'stripe', 'cashfree', 'billdesk'], true)) {
+        if (!oxyfitIsGatewayProvider($provider)) {
             jsonError('Unknown payment provider webhook.', 404);
         }
         $rawBody = (string)file_get_contents('php://input');
-        $settings = getPaymentGatewaySettings($db);
-        $action = 'none';
-        $providerOrderId = '';
-        $localOrderId = '';
-        $verified = [];
-        $event = '';
-        $reason = '';
-        $refundEvent = null;
-
-        try {
-            if ($provider === 'razorpay') {
-                $sig = (string)($_SERVER['HTTP_X_RAZORPAY_SIGNATURE'] ?? '');
-                if (!razorpayVerifyWebhookSignature($rawBody, $sig, (string)$settings['webhookSecret'])) {
-                    jsonError('Invalid Razorpay webhook signature.', 400);
-                }
-                $dec = json_decode($rawBody, true);
-                if (!is_array($dec)) jsonError('Invalid webhook payload.', 400);
-                $event = (string)($dec['event'] ?? '');
-                $payEntity = $dec['payload']['payment']['entity'] ?? null;
-                $orderEntity = $dec['payload']['order']['entity'] ?? null;
-                if (is_array($payEntity)) {
-                    $providerOrderId = (string)($payEntity['order_id'] ?? '');
-                }
-                if ($providerOrderId === '' && is_array($orderEntity)) {
-                    $providerOrderId = (string)($orderEntity['id'] ?? '');
-                    $localOrderId = (string)($orderEntity['receipt'] ?? '');
-                }
-                $txnId = is_array($payEntity) ? (string)($payEntity['id'] ?? '') : '';
-                $refundEntity = $dec['payload']['refund']['entity'] ?? null;
-                if (strpos($event, 'refund.') === 0 && is_array($refundEntity)) {
-                    $refundEvent = [(string)($refundEntity['id'] ?? ''), (string)($refundEntity['receipt'] ?? ($refundEntity['notes']['oxyfit_refund_id'] ?? '')), (string)($refundEntity['status'] ?? ''), $refundEntity];
-                } elseif (in_array($event, ['payment.captured', 'order.paid'], true)) {
-                    $action = 'complete';
-                    $amountMinor = is_array($payEntity) ? (int)($payEntity['amount'] ?? 0) : 0;
-                    if ($amountMinor <= 0 && is_array($orderEntity)) {
-                        $amountMinor = (int)($orderEntity['amount_paid'] ?? ($orderEntity['amount'] ?? 0));
-                    }
-                    $verifiedAmountCurrency = is_array($payEntity)
-                        ? (string)($payEntity['currency'] ?? '')
-                        : (is_array($orderEntity) ? (string)($orderEntity['currency'] ?? '') : '');
-                    $verified = [
-                        'transactionId' => $txnId !== '' ? $txnId : $providerOrderId,
-                        'amountMinor' => $amountMinor,
-                        'currency' => $verifiedAmountCurrency,
-                        'raw' => $dec
-                    ];
-                } elseif (in_array($event, ['payment.failed', 'order.payment.failed'], true)) {
-                    $action = 'fail';
-                    $reason = (string)($payEntity['error_description'] ?? $payEntity['error_code'] ?? 'Razorpay reported a failed payment.');
-                }
-            } elseif ($provider === 'stripe') {
-                $sigHeader = (string)($_SERVER['HTTP_STRIPE_SIGNATURE'] ?? '');
-                stripeVerifyWebhookSignature($rawBody, $sigHeader, (string)$settings['webhookSecret']);
-                $dec = json_decode($rawBody, true);
-                if (!is_array($dec)) jsonError('Invalid webhook payload.', 400);
-                $event = (string)($dec['type'] ?? '');
-                $obj = $dec['data']['object'] ?? [];
-                if (!is_array($obj)) $obj = [];
-                $providerOrderId = (string)($obj['id'] ?? '');
-                $localOrderId = (string)($obj['metadata']['order_id'] ?? ($obj['client_reference_id'] ?? ''));
-                $payStatus = strtolower((string)($obj['payment_status'] ?? ''));
-                if (in_array($event, ['refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'], true) && ($obj['object'] ?? '') === 'refund') {
-                    $refundEvent = [(string)($obj['id'] ?? ''), (string)($obj['metadata']['oxyfit_refund_id'] ?? ''), (string)($obj['status'] ?? ''), $obj];
-                } elseif (in_array($event, ['checkout.session.completed', 'checkout.session.async_payment_succeeded'], true) && $payStatus === 'paid') {
-                    $action = 'complete';
-                    $verified = [
-                        'transactionId' => (string)($obj['payment_intent'] ?? $providerOrderId),
-                        'amountMinor' => (int)($obj['amount_total'] ?? 0),
-                        'currency' => (string)($obj['currency'] ?? 'inr'),
-                        'raw' => $dec
-                    ];
-                } elseif (in_array($event, ['checkout.session.expired', 'checkout.session.async_payment_failed'], true)) {
-                    $action = 'fail';
-                    $reason = 'Stripe reported an expired or failed checkout session.';
-                }
-            } elseif ($provider === 'cashfree') {
-                $sig = (string)($_SERVER['HTTP_X_WEBHOOK_SIGNATURE'] ?? '');
-                $ts = (string)($_SERVER['HTTP_X_WEBHOOK_TIMESTAMP'] ?? '');
-                if (!cashfreeVerifyWebhookSignature($rawBody, $sig, $ts, (string)$settings['webhookSecret'])) {
-                    jsonError('Invalid Cashfree webhook signature.', 400);
-                }
-                $dec = json_decode($rawBody, true);
-                if (!is_array($dec)) jsonError('Invalid webhook payload.', 400);
-                $event = (string)($dec['type'] ?? '');
-                $data = $dec['data'] ?? [];
-                $orderObj = is_array($data['order'] ?? null) ? $data['order'] : [];
-                $payObj = is_array($data['payment'] ?? null) ? $data['payment'] : [];
-                $providerOrderId = (string)($orderObj['order_id'] ?? ($dec['data']['order_id'] ?? ''));
-                $localOrderId = (string)($orderObj['order_tags']['orderId'] ?? '');
-                $refundObj = is_array($data['refund'] ?? null) ? $data['refund'] : null;
-                if ($event === 'REFUND_STATUS_WEBHOOK' && $refundObj !== null) {
-                    $refundEvent = [(string)($refundObj['cf_refund_id'] ?? ''), (string)($refundObj['refund_id'] ?? ''), (string)($refundObj['refund_status'] ?? ''), $refundObj];
-                } elseif (in_array($event, ['PAYMENT_SUCCESS_WEBHOOK'], true)) {
-                    $action = 'complete';
-                    $verified = [
-                        'transactionId' => (string)($payObj['cf_payment_id'] ?? ($payObj['payment_id'] ?? $providerOrderId)),
-                        'amount' => (float)($payObj['payment_amount'] ?? ($orderObj['order_amount'] ?? 0)),
-                        'currency' => (string)($orderObj['order_currency'] ?? 'INR'),
-                        'raw' => $dec
-                    ];
-                } elseif (in_array($event, ['PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'], true)) {
-                    $action = 'fail';
-                    $reason = (string)($payObj['payment_message'] ?? 'Cashfree reported a failed payment.');
-                }
-            } elseif ($provider === 'billdesk') {
-                $token = trim($rawBody);
-                $decJson = json_decode($rawBody, true);
-                if (is_array($decJson)) {
-                    $token = trim((string)($decJson['transaction_response'] ?? ($decJson['txn_response'] ?? ($decJson['response'] ?? ($decJson['payload'] ?? $rawBody)))));
-                } elseif (strpos($rawBody, '=') !== false && strpos($rawBody, '.') === false) {
-                    $parsed = [];
-                    parse_str($rawBody, $parsed);
-                    $token = trim((string)($parsed['transaction_response'] ?? ($parsed['txn_response'] ?? ($parsed['response'] ?? $rawBody))));
-                }
-                if (stripos($token, 'JWS|') === 0) {
-                    $token = substr($token, 4);
-                }
-                $payload = billdeskVerifyJws($token, (string)$settings['hmacKey']);
-                $event = (string)($payload['auth_status'] ?? ($payload['transaction_status'] ?? ''));
-                $providerOrderId = (string)($payload['orderid'] ?? ($payload['order_id'] ?? ''));
-                $localOrderId = (string)($payload['additional_info3'] ?? '');
-                $txnId = (string)($payload['transactionid'] ?? ($payload['transaction_id'] ?? ''));
-                if ($event === '0300') {
-                    $action = 'complete';
-                    $verified = ['transactionId' => $txnId !== '' ? $txnId : $providerOrderId, 'raw' => $payload];
-                    if (isset($payload['amount']) && is_numeric($payload['amount']) && (float)$payload['amount'] > 0) {
-                        $verified['amount'] = (float)$payload['amount'];
-                    }
-                } elseif ($event === '0002') {
-                    $action = 'pending';
-                } else {
-                    $action = 'fail';
-                    $reason = (string)($payload['transaction_error_desc'] ?? 'BillDesk reported an unsuccessful transaction.');
-                }
+        $headers = oxyfitGatewayRequestHeaders();
+        $adapter = oxyfitGatewayAdapter($provider);
+        $activeMode = (string)(getPaymentGatewaySettings($db)['mode'] ?? 'test');
+        $parsed = null;
+        foreach (array_unique([$activeMode, 'test', 'live']) as $tryMode) {
+            $cfg = getPaymentGatewaySettings($db, $provider, $tryMode);
+            if (!$cfg['providerReady']) continue;
+            try {
+                $parsed = $adapter->parseWebhook($rawBody, $headers, $_POST, $cfg);
+                break;
+            } catch (Throwable $e) {
+                $parsed = null;
             }
-        } catch (Throwable $e) {
-            error_log('[PaymentWebhook] verification failed: ' . $e->getMessage());
+        }
+        if ($parsed === null) {
+            error_log('[PaymentWebhook] ' . $provider . ' signature or payload verification failed.');
             jsonError('Invalid webhook payload or signature.', 400);
         }
 
-        if ($refundEvent !== null) {
+        $claim = oxyfitGatewayWebhookClaim($db, $provider, (string)$parsed['eventKey'], (string)$parsed['event'], $rawBody);
+        if ($claim['duplicate']) {
+            jsonResponse(['success' => true, 'duplicate' => true]);
+        }
+
+        if ($parsed['refund'] !== null) {
             require_once __DIR__ . '/../../includes/services/refunds.php';
-            $matched = oxyfitRefundApplyWebhook($db, $provider, $refundEvent[0], $refundEvent[1], $refundEvent[2], $refundEvent[3]);
+            [$prId, $localRefundId, $prStatus, $prRaw] = $parsed['refund'];
+            $matched = oxyfitRefundApplyWebhook($db, $provider, (string)$prId, (string)$localRefundId, (string)$prStatus, (array)$prRaw);
+            oxyfitGatewayWebhookFinish($db, $claim['id'], $matched ? 'processed' : 'ignored', '', 'refund');
             jsonResponse(['success' => true, 'refund' => $matched ? 'applied' : 'ignored']);
         }
 
-        $order = oxyfitPublicFindGatewayOrder($db, $provider, $providerOrderId, $localOrderId);
+        $order = oxyfitPublicFindGatewayOrder($db, $provider, (string)$parsed['providerOrderId'], (string)$parsed['localOrderId']);
         if (!$order) {
-            // Acknowledge unknown orders with 200 so gateways do not retry indefinitely.
+            oxyfitGatewayWebhookFinish($db, $claim['id'], 'ignored', '', 'No matching payment order.');
             jsonResponse(['success' => true, 'ignored' => true, 'message' => 'No matching payment order found.']);
         }
 
-        if ($action === 'complete') {
+        if ($parsed['action'] === 'complete') {
             try {
-                $res = oxyfitPublicRecordGatewayTxn($db, $order, $verified, 'webhook', $event);
+                $res = oxyfitPublicRecordGatewayTxn($db, $order, (array)$parsed['verified'], 'webhook', (string)$parsed['event']);
             } catch (Throwable $e) {
                 error_log('[PaymentWebhook] completion failed: ' . $e->getMessage());
+                oxyfitGatewayWebhookFinish($db, $claim['id'], 'error', (string)$order['id'], 'Recording failed; provider retry allowed.');
                 jsonError('Unable to record verified payment.', 500);
             }
+            oxyfitGatewayWebhookFinish($db, $claim['id'], 'processed', (string)$order['id'], 'paid');
             jsonResponse([
                 'success' => true,
                 'orderId' => $order['id'],
@@ -1647,11 +1535,13 @@ function handlePublicRoutes($path, $method) {
                 'alreadyRecorded' => !empty($res['alreadyRecorded'])
             ]);
         }
-        if ($action === 'fail') {
-            oxyfitFailPaymentOrder($db, $order, $reason !== '' ? $reason : 'Gateway reported payment failure.');
+        if ($parsed['action'] === 'fail') {
+            oxyfitFailPaymentOrder($db, $order, $parsed['reason'] !== '' ? (string)$parsed['reason'] : 'Gateway reported payment failure.');
+            oxyfitGatewayWebhookFinish($db, $claim['id'], 'processed', (string)$order['id'], 'failed');
             jsonResponse(['success' => true, 'orderId' => $order['id'], 'status' => 'failed']);
         }
-        jsonResponse(['success' => true, 'orderId' => $order['id'], 'status' => $order['status'], 'ignored' => $action === 'none']);
+        oxyfitGatewayWebhookFinish($db, $claim['id'], 'ignored', (string)$order['id'], (string)$parsed['action']);
+        jsonResponse(['success' => true, 'orderId' => $order['id'], 'status' => $order['status'], 'ignored' => $parsed['action'] === 'none']);
     }
 
     // ======================================================================
@@ -1659,10 +1549,45 @@ function handlePublicRoutes($path, $method) {
     // ======================================================================
     if (preg_match('#^/public/payment-return/([a-z]+)$#', $path, $m) && ($method === 'GET' || $method === 'POST')) {
         $provider = $m[1];
-        if (!in_array($provider, ['razorpay', 'stripe', 'cashfree', 'billdesk'], true)) {
+        if (!oxyfitIsGatewayProvider($provider)) {
             jsonError('Unknown payment provider return endpoint.', 404);
         }
-        $settings = getPaymentGatewaySettings($db);
+        $settings = getPaymentGatewaySettings($db, $provider);
+        $orderSettings = static fn(array $order) => getPaymentGatewaySettings($db, $provider, (string)($order['providerMode'] ?? 'test'));
+
+        if ($provider === 'paytm') {
+            $fields = $_POST ?: $_GET;
+            $order = oxyfitPublicFindGatewayOrder($db, 'paytm', (string)($fields['ORDERID'] ?? ''), (string)($fields['ORDERID'] ?? ''));
+            if (!$order) {
+                oxyfitPublicReturnRespond(false, 'Payment order not found.', '', 404, 'failed');
+            }
+            if (($order['status'] ?? '') === 'paid') {
+                oxyfitPublicReturnRespond(true, 'Payment already verified and recorded.', (string)$order['id']);
+            }
+            $settings = $orderSettings($order);
+            if (!oxyfitPaytmVerify($fields, (string)$settings['keySecret'], (string)($fields['CHECKSUMHASH'] ?? ''))) {
+                oxyfitPublicReturnRespond(false, 'Invalid Paytm response checksum.', (string)$order['id'], 400, 'failed');
+            }
+            try {
+                $verified = oxyfitGatewayAdapter('paytm')->fetchStatus($order, $settings);
+            } catch (Throwable $e) {
+                oxyfitPublicReturnRespond(false, 'Unable to confirm the Paytm payment right now. It will be updated automatically once Paytm confirms.', (string)$order['id'], 200, 'pending');
+            }
+            if (($verified['status'] ?? '') === 'succeeded') {
+                try {
+                    oxyfitPublicRecordGatewayTxn($db, $order, $verified, 'return', 'paytm_return');
+                } catch (Throwable $e) {
+                    error_log('[PaymentReturn] receipt recording failed: ' . $e->getMessage());
+                    oxyfitPublicReturnRespond(false, 'Payment received but receipt recording is still pending. Please contact support if this persists.', (string)$order['id'], 500, 'pending');
+                }
+                oxyfitPublicReturnRespond(true, 'Your Paytm payment has been verified and recorded.', (string)$order['id']);
+            }
+            if (($verified['status'] ?? '') === 'failed') {
+                oxyfitFailPaymentOrder($db, $order, 'Paytm reported the payment as failed.');
+                oxyfitPublicReturnRespond(false, 'Payment was not completed.', (string)$order['id'], 200, 'failed');
+            }
+            oxyfitPublicReturnRespond(false, 'Payment is pending confirmation from Paytm.', (string)$order['id'], 200, 'pending');
+        }
 
         if ($provider === 'razorpay') {
             $paymentId = (string)($_GET['razorpay_payment_id'] ?? '');
@@ -1678,6 +1603,7 @@ function handlePublicRoutes($path, $method) {
             if (($order['status'] ?? '') === 'paid') {
                 oxyfitPublicReturnRespond(true, 'Payment already verified and recorded.', (string)$order['id']);
             }
+            $settings = $orderSettings($order);
             $secret = (string)$settings['keySecret'];
             if ($secret === '' || $rzpSig === '') {
                 oxyfitPublicReturnRespond(false, 'Unable to verify Razorpay payment signature.', (string)$order['id'], 400, 'failed');
@@ -1734,6 +1660,7 @@ function handlePublicRoutes($path, $method) {
             if (($order['status'] ?? '') === 'paid') {
                 oxyfitPublicReturnRespond(true, 'Payment already verified and recorded.', (string)$order['id']);
             }
+            $settings = $orderSettings($order);
             try {
                 $verified = stripeRetrieveSession($sessionId, $settings);
             } catch (Throwable $e) {
@@ -1767,6 +1694,7 @@ function handlePublicRoutes($path, $method) {
             if (($order['status'] ?? '') === 'paid') {
                 oxyfitPublicReturnRespond(true, 'Payment already verified and recorded.', (string)$order['id']);
             }
+            $settings = $orderSettings($order);
             try {
                 $verified = cashfreeGetOrder($cfOrderId, $settings);
             } catch (Throwable $e) {

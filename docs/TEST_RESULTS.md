@@ -7,9 +7,9 @@
 
 | Suite | Command | Result |
 |---|---|---|
-| Enterprise functional | `php tests/test_enterprise.php` | **270 passed, 0 failed** |
+| Enterprise functional (adds PT arrival/substitution/leave/session balance/invoice cancellation, receipts, credit notes, refund vouchers, branch legal entities, tax-inclusive pricing, invoice snapshots, GST report) | `php tests/test_enterprise.php` | **327 passed, 0 failed** |
 | Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **107 passed, 0 failed** |
-| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes and form builder checks) | `php tests/run_tests.php` | **324 passed, 0 failed** |
+| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes) | `php tests/run_tests.php` | **346 passed, 0 failed** |
 | Migration/RBAC compatibility | `php tests/test_migration_rbac.php` | **26 passed, 0 failed** |
 | Security policy | `php tests/test_security_policy.php` | **16 passed, 0 failed** |
 | Hardening regressions | `php tests/test_hardening_regressions.php` | **128 passed, 0 failed** |
@@ -18,16 +18,17 @@
 | Setup safe recovery & repair | `php tests/test_setup_recovery.php` | **59 passed, 0 failed** |
 | Deployment API | `php tests/test_deployment_api.php` | **37 passed, 0 failed** |
 | Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **134 passed, 0 failed** |
-| Refunds and gateway reconciliation (provider HTTP stubbed; no live gateway) | `php tests/test_refunds.php` | **76 passed, 0 failed** |
+| Refunds, gateway adapters and reconciliation (provider HTTP stubbed; no live or sandbox gateway) | `php tests/test_refunds.php` | **99 passed, 0 failed** |
+| Memberships and check-in (renewal, plan change, freeze, access decisions, reports) | `php tests/test_memberships.php` | **32 passed, 0 failed** |
 | Branch-wise GST (GSTIN checksum, per-tenant supplier identity, CGST/SGST/IGST split, invoice/PT snapshots, PDFs, payslip employer) | `php tests/test_gst.php` | **38 passed, 0 failed** |
 | Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups) | `node tests/browser_smoke.mjs` | **35 passed, 0 failed** |
-| UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **714 page views, 0 issues** |
+| UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **783 page views, 0 issues** |
 
-All suites exited with code `0`. **Total: 1476 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 714 page views.**
+All suites exited with code `0`. **Total: 1610 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 783 page views.** No live or sandbox payment transaction was performed.
 
 ## 2. Coverage added by enterprise suites
 
-### `tests/test_enterprise.php` (270)
+### `tests/test_enterprise.php` (327)
 - Custom role create/update/duplicate/status, assignment/history, base-role ceiling clamping, legacy compatibility.
 - Geolocation consent, radius boundary, replay, stale timestamp, poor accuracy, invalid/missing payload, overrides scope/expiry, non-sales unaffected, validation logging.
 - CRM ownership bootstrap, handover modes/permanent/temporary/pending approval, auto-return/unavailable owner, actual closer preservation, follow-up realignment, circular guard, automation idempotency/disabled rules, WhatsApp gating, attachments, reports.

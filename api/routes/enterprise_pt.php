@@ -128,6 +128,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $stmt->execute($params);
         $sessions = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         foreach ($sessions as &$s) {
+            $s['displayStatus'] = oxyfitPtDisplayStatus($s);
             $s['status'] = (string)($s['confirmationStatus'] ?: ($s['status'] ?? 'scheduled'));
             $s['confirmationStatus'] = $s['status'];
         }
@@ -403,6 +404,49 @@ function handleEnterprisePtRoutes($path, $method) {
             jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
+    if (preg_match('#^/enterprise/pt/client-invoices/([A-Za-z0-9_-]+)/cancel$#', $path, $m) && $method === 'POST') {
+        $user = requireAuth();
+        oxyfitEntPtRequireFin($user, 'pt_finance', 'approve');
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $inv = oxyfitPtGetClientInvoice($db, $m[1], $instId);
+        if (!$inv) jsonError('PT invoice not found.', 404);
+        oxyfitEntPtBranchCheck($db, $user, (string)($inv['branchId'] ?? 'HQ'), $instId);
+        try {
+            jsonResponse(['success' => true, 'invoice' => oxyfitPtCancelClientInvoice($db, $m[1], getJsonBody(), $user)]);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        }
+    }
+
+    // ---------------- Trainer leave ----------------
+    if ($path === '/enterprise/pt/leave') {
+        $user = requireAuth();
+        if (normalizeRoleKey($user['role'] ?? '') === 'member') jsonError('403 Forbidden.', 403);
+        try {
+            if ($method === 'GET') {
+                jsonResponse(['success' => true, 'leave' => oxyfitPtLeaveList($db, $user, ['trainerId' => $_GET['trainerId'] ?? '', 'status' => $_GET['status'] ?? ''])]);
+            }
+            if ($method === 'POST') {
+                jsonResponse(['success' => true, 'leave' => oxyfitPtLeaveRequest($db, getJsonBody(), $user)], 201);
+            }
+        } catch (RuntimeException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        }
+    }
+    if (preg_match('#^/enterprise/pt/leave/([A-Za-z0-9_-]+)/(approve|reject|cancel)$#', $path, $m) && $method === 'POST') {
+        $user = requireAuth();
+        if (normalizeRoleKey($user['role'] ?? '') === 'member') jsonError('403 Forbidden.', 403);
+        try {
+            jsonResponse(['success' => true, 'leave' => oxyfitPtLeaveDecide($db, $m[1], $m[2], getJsonBody(), $user)]);
+        } catch (RuntimeException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        }
+    }
+
     if (preg_match('#^/enterprise/pt/client-invoices/([A-Za-z0-9_-]+)/(refund|adjust)$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
         oxyfitEntPtRequireFin($user, 'pt_finance', 'approve');
@@ -586,6 +630,24 @@ function handleEnterprisePtRoutes($path, $method) {
         oxyfitEntPtBranchCheck($db, $user, (string)($s['branchId'] ?? 'HQ'), $instId);
         logAudit('pt_settlements', 'settlement_pdf_downloaded', 'pt_trainer_settlement', (string)$s['id'], "Trainer settlement statement {$s['settlementNo']} PDF downloaded.", [], $user, $instId, (string)($s['branchId'] ?? null));
         oxyfitEntPdfResponse((string)$s['settlementNo'] . '.pdf', oxyfitPtSettlementPdf($s), true);
+    }
+    if (preg_match('#^/enterprise/pt/settlements/([A-Za-z0-9_-]+)/email$#', $path, $m) && $method === 'POST') {
+        require_once __DIR__ . '/../../includes/services/invoices.php';
+        $user = requireAuth();
+        oxyfitEntPtRequireFin($user, 'pt_settlements', 'print');
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $s = oxyfitPtGetSettlement($db, $m[1], $instId);
+        if (!$s) jsonError('Settlement not found.', 404);
+        oxyfitEntPtBranchCheck($db, $user, (string)($s['branchId'] ?? 'HQ'), $instId);
+        $u = $db->prepare("SELECT email, name FROM users WHERE id = ? AND institutionId = ? LIMIT 1");
+        $u->execute([$s['trainerId'], $instId]);
+        $tr = $u->fetch(PDO::FETCH_ASSOC) ?: [];
+        $to = trim((string)($tr['email'] ?? ''));
+        if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) jsonError('The trainer has no valid email address.', 400);
+        $res = oxyfitSendBrandedPdfEmail($db, $instId, (string)($s['branchId'] ?? 'HQ'), $to, (string)($tr['name'] ?? ''), 'Trainer settlement statement ' . $s['settlementNo'], '<p>Your settlement statement <strong>' . htmlspecialchars((string)$s['settlementNo'], ENT_QUOTES, 'UTF-8') . '</strong> is attached. This is a payout statement, not a tax invoice.</p>', $s['settlementNo'] . '.pdf', oxyfitPtSettlementPdf($s));
+        if (empty($res['success'])) jsonError((string)($res['error'] ?? 'Email delivery is not configured.'), 502);
+        logAudit('pt_settlements', 'settlement_emailed', 'pt_trainer_settlement', (string)$s['id'], "Settlement {$s['settlementNo']} emailed to the trainer.", [], $user, $instId, (string)($s['branchId'] ?? null));
+        jsonResponse(['success' => true, 'message' => 'Statement emailed.']);
     }
     if ($path === '/enterprise/pt/finance/summary' && $method === 'GET') {
         $user = requireAuth();
