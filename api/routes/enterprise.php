@@ -29,7 +29,9 @@ function handleEnterpriseRoutes($path, $method) {
             'restricted' => true,
         ], $e->meta), 403);
     } catch (InvalidArgumentException $e) {
-        jsonError($e->getMessage(), 400);
+        jsonError(oxyfitPublicErrorMessage($e), 400);
+    } catch (PDOException $e) {
+        jsonError(oxyfitPublicErrorMessage($e), 500);
     } catch (RuntimeException $e) {
         $msg = $e->getMessage();
         if (strpos($msg, '403 Forbidden') === 0) {

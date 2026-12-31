@@ -100,7 +100,7 @@ function handleCrmRoutes($path, $method) {
         } catch (EnquiryDuplicateException $e) {
             jsonResponse(['success' => false, 'error' => $e->getMessage(), 'duplicate' => true, 'duplicates' => $e->duplicates], 409);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (Throwable $e) {
             error_log('[CRM create] ' . $e->getMessage());
             jsonError('Could not register the enquiry. Please try again.', 500);
@@ -122,7 +122,7 @@ function handleCrmRoutes($path, $method) {
             logAudit('enquiries', 'updated', 'enquiry', $enq['id'], "Enquiry {$enq['enquiryId']} updated.", $body, $user);
             jsonResponse(['success' => true, 'enquiry' => $enq, 'activities' => listEnquiryActivities($db, $enq['id'])]);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 
@@ -147,7 +147,7 @@ function handleCrmRoutes($path, $method) {
         try {
             $enq = updateEnquiry($db, $existing['id'], $patch, $user);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
         jsonResponse(['success' => true, 'enquiry' => $enq, 'activities' => listEnquiryActivities($db, $enq['id'])]);
     }
@@ -165,7 +165,7 @@ function handleCrmRoutes($path, $method) {
             logAudit('enquiries', 'converted', 'enquiry', $existing['id'], "Enquiry converted to admission.", $result, $user);
             jsonResponse(['success' => true] + $result);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 

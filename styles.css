@@ -1990,6 +1990,7 @@ body:has(#app-wrapper:not(.hidden)) {
 .oxy-page-header.oxy-sec-header {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 0.35rem;
   min-width: 0;
   padding-bottom: 0.75rem;

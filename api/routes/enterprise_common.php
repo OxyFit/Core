@@ -15,6 +15,41 @@ function oxyfitEntCan(array $user, string $module, string $action = 'view', ?str
     return false;
 }
 
+/**
+ * Workspace sections the user may open, evaluated with the same checks as each section's
+ * primary GET route. Keep in sync with those routes; the client hides sections mapped to false.
+ */
+function oxyfitEntSectionAccess(array $user): array {
+    $role = normalizeRoleKey($user['role'] ?? '');
+    $isMember = $role === 'member';
+    $privileged = isRootUser($user) || isTenantAdmin($user);
+    $crm = !$isMember && oxyfitEntCan($user, 'enquiries', 'view');
+    $ptFinance = !$isMember && oxyfitPtFinCan($user, 'pt_finance', 'view');
+    $ptSettle = !$isMember && oxyfitPtFinCan($user, 'pt_settlements', 'view');
+    $payrollManage = !$isMember && oxyfitPayrollCanManage($user, 'view');
+    $map = [
+        'crm-leads' => $crm,
+        'crm-followups' => $crm,
+        'crm-setup' => $crm,
+        'crm-handovers' => !$isMember && oxyfitEntCan($user, 'crm_handover', 'view', 'enquiries'),
+        'crm-teams' => !$isMember && oxyfitEntCan($user, 'crm_teams', 'view', 'enquiries'),
+        'crm-automation' => !$isMember && oxyfitEntCan($user, 'crm_automation', 'view', 'enquiries'),
+        'crm-reports' => !$isMember && oxyfitEntCan($user, 'crm_reports', 'view', 'enquiries'),
+        'pt-disputes' => !$isMember && ($privileged || in_array($role, ['global_manager', 'branch_manager'], true) || hasPermission($user, 'pt', 'approve')),
+        'pt-finance' => $ptFinance,
+        'pt-packages' => $ptFinance,
+        'pt-invoices' => $isMember || $ptFinance,
+        'pt-rates' => $ptSettle,
+        'pt-settlements' => $ptSettle,
+        'payroll-manage' => $payrollManage,
+        'payroll-profiles' => $payrollManage,
+        'invoices' => !$isMember && oxyfitInvoiceCan($user, 'view'),
+        'custom-roles' => !$isMember && hasPermission($user, 'rbac', 'view'),
+    ];
+    if (function_exists('oxyfitAuditCanAccess')) $map['audit'] = !$isMember && oxyfitAuditCanAccess($user, 'view');
+    return $map;
+}
+
 function oxyfitEntRequire(array $user, string $module, string $action = 'view', ?string $fallbackModule = null): void {
     if (!oxyfitEntCan($user, $module, $action, $fallbackModule)) {
         logAudit('rbac', 'permission_denied', $module, '', "Denied '{$action}' on '{$module}' for {$user['username']} ({$user['role']}).", [], $user);

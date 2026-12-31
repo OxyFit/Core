@@ -953,25 +953,25 @@ function oxyfitCrmBuildReports(PDO $db, array $user, array $filters = []): array
 
 function oxyfitCrmFollowupList(PDO $db, array $user, array $filters = []): array {
     $instId = (string)($user['institutionId'] ?? 'inst_default');
-    $where = ['institutionId = ?'];
+    $where = ['f.institutionId = ?'];
     $params = [$instId];
     if (!isRootUser($user)) {
         $scoped = getScopedBranchIds($user, $db);
         if (is_array($scoped)) {
             if (empty($scoped)) $where[] = '1=0';
-            else { $in = implode(',', array_fill(0, count($scoped), '?')); $where[] = "branchId IN ($in)"; foreach ($scoped as $b) $params[] = $b; }
+            else { $in = implode(',', array_fill(0, count($scoped), '?')); $where[] = "f.branchId IN ($in)"; foreach ($scoped as $b) $params[] = $b; }
         }
     }
     $role = normalizeRoleKey($user['role'] ?? '');
     if (!empty($filters['mine']) || in_array($role, ['staff', 'front_desk'], true)) {
-        $where[] = '(assignedTo = ? OR ownerUserId = ?)';
+        $where[] = '(f.assignedTo = ? OR f.ownerUserId = ?)';
         $params[] = (string)$user['id'];
         $params[] = (string)$user['id'];
     }
-    if (!empty($filters['status'])) { $where[] = 'status = ?'; $params[] = $filters['status']; }
-    if (!empty($filters['from'])) { $where[] = 'dueAt >= ?'; $params[] = (string)$filters['from']; }
-    if (!empty($filters['to'])) { $where[] = 'dueAt <= ?'; $params[] = (string)$filters['to']; }
-    $stmt = $db->prepare("SELECT f.*, e.name AS leadName, e.enquiryId AS leadCode, e.status AS leadStatus FROM crm_followups f LEFT JOIN enquiries e ON e.id = f.enquiryId WHERE f." . implode(' AND f.', $where) . " ORDER BY f.dueAt ASC LIMIT 500");
+    if (!empty($filters['status'])) { $where[] = 'f.status = ?'; $params[] = $filters['status']; }
+    if (!empty($filters['from'])) { $where[] = 'f.dueAt >= ?'; $params[] = (string)$filters['from']; }
+    if (!empty($filters['to'])) { $where[] = 'f.dueAt <= ?'; $params[] = (string)$filters['to']; }
+    $stmt = $db->prepare("SELECT f.*, e.name AS leadName, e.enquiryId AS leadCode, e.status AS leadStatus FROM crm_followups f LEFT JOIN enquiries e ON e.id = f.enquiryId WHERE " . implode(' AND ', $where) . " ORDER BY f.dueAt ASC LIMIT 500");
     $stmt->execute($params);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     $now = time();

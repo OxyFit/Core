@@ -1484,9 +1484,12 @@ $rootPass = $reservedDefaults['root']['default_password'];
 $adminName = $reservedDefaults['admin']['name'];
 $adminEmail = $reservedDefaults['admin']['email'];
 $adminPass = $reservedDefaults['admin']['default_password'];
-$orgName = trim($_POST['org_name'] ?? '');
-$orgCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($_POST['org_code'] ?? '')));
-$businessCategory = trim((string)($_POST['business_category'] ?? 'gym_fitness'));
+// Organisation/tenant and module selection sections are not part of first-run setup.
+// Fresh installs always start with the standard OxyFit default organisation and
+// category defaults; these can still be refined later in Administration settings.
+$orgName = 'OxyFit';
+$orgCode = '';
+$businessCategory = 'gym_fitness';
 $cronInterval = $_POST['cron_interval'] ?? '5';
 $dbMode = strtolower(trim($_POST['db_mode'] ?? ''));
 $overwriteDb = ($dbMode === 'fresh') || !empty($_POST['overwrite_db']);
@@ -1495,7 +1498,6 @@ $appSubtitle = trim((string)($_POST['app_subtitle'] ?? ''));
 $appTimezone = trim((string)($_POST['app_timezone'] ?? ''));
 $appBaseUrl = trim((string)($_POST['app_url'] ?? ''));
 $isDemoSetup = filter_var($_POST['is_demo'] ?? false, FILTER_VALIDATE_BOOLEAN);
-$postedModules = isset($_POST['enabled_modules']) && is_array($_POST['enabled_modules']) ? $_POST['enabled_modules'] : null;
 $demoImport = filter_var($_POST['demo_import'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
 // Domain validation helper for the required Application Base URL.
@@ -1531,8 +1533,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'SQLite database file must be a .sqlite file inside the application root directory.';
     } elseif ($dbDriver === 'mysql' && (empty($dbHost) || empty($dbName) || empty($dbUser))) {
         $error = 'Step 1 requires DB Host, DB Name, and DB Username.';
-    } elseif ($orgName === '') {
-        $error = 'Organisation Name is required.';
     } elseif ($appTitle !== '' && strlen($appTitle) > 120) {
         $error = 'Application title must be 120 characters or fewer.';
     } elseif ($appTimezone !== '' && !in_array($appTimezone, timezone_identifiers_list(), true)) {
@@ -1822,19 +1822,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         saveEcosystemIdConfig($pdo, ['orgPrefix' => $prefix]);
                     }
                 }
-                // Module Selection step overrides the category defaults for admissions/exams.
-                $selectedModules = getDefaultModulesForCategory($businessCategory);
-                if ($postedModules !== null) {
-                    $cleanSel = [];
-                    foreach ($postedModules as $mSel) {
-                        $mSel = strtolower(trim((string)$mSel));
-                        if (in_array($mSel, ['admissions', 'exams'], true)) $cleanSel[] = $mSel;
-                    }
-                    $selectedModules = array_values(array_diff($defaultMods = getDefaultModulesForCategory($businessCategory), ['admissions', 'exams']));
-                    if (in_array('admissions', $cleanSel, true)) $selectedModules[] = 'admissions';
-                    if (in_array('exams', $cleanSel, true)) $selectedModules[] = 'exams';
-                }
-                $selectedModules = array_values(array_unique($selectedModules));
+                // Module selection is no longer part of setup; use the category defaults.
+                $selectedModules = array_values(array_unique(getDefaultModulesForCategory($businessCategory)));
                 applyBusinessCategoryToInstitution($pdo, 'inst_default', $businessCategory, ['modules' => $selectedModules]);
                 $admissionsOn = in_array('admissions', $selectedModules, true);
                 $examsOn = in_array('exams', $selectedModules, true);
@@ -2077,14 +2066,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   require_once __DIR__ . '/includes/business_categories.php';
   $setupCats = getBusinessCategoryCatalog();
   $selectedCat = normalizeBusinessCategoryId($businessCategory ?: 'gym_fitness');
-  $wizardDefaultModules = getDefaultModulesForCategory($selectedCat);
-  $wizardAdmissions = in_array('admissions', $wizardDefaultModules, true);
-  $wizardExams = in_array('exams', $wizardDefaultModules, true);
-  if ($postedModules !== null) {
-      $postedClean = array_map(fn($m) => strtolower(trim((string)$m)), $postedModules);
-      $wizardAdmissions = in_array('admissions', $postedClean, true);
-      $wizardExams = in_array('exams', $postedClean, true);
-  }
   $selectedTz = ($appTimezone !== '' && in_array($appTimezone, timezone_identifiers_list(), true))
       ? $appTimezone
       : 'Asia/Kolkata';
@@ -2483,8 +2464,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Installation Summary</div>
               <div>Application: <strong><?= htmlspecialchars($installSummary['application']['title'] ?? 'OxyFit') ?></strong></div>
               <div>Application Base URL: <strong class="font-mono"><?= htmlspecialchars($installSummary['application']['url'] ?? '') ?></strong><?= $isDemoSetup ? ' <span class="text-amber-700">(demo)</span>' : '' ?></div>
-              <div>Organisation: <strong><?= htmlspecialchars($orgName !== '' ? $orgName : 'Default Organisation') ?></strong></div>
-              <div>Modules: <strong><?= !empty($installSummary['modules']['admissions']) ? 'Admissions' : '' ?><?= !empty($installSummary['modules']['admissions']) && !empty($installSummary['modules']['exams']) ? ' • ' : '' ?><?= !empty($installSummary['modules']['exams']) ? 'Belt Exams' : '' ?><?= empty($installSummary['modules']['admissions']) && empty($installSummary['modules']['exams']) ? 'Core only' : '' ?></strong></div>
               <div>Database: <strong class="uppercase"><?= htmlspecialchars($installSummary['database']['driver']) ?></strong> — <strong class="font-mono"><?= htmlspecialchars($installSummary['database']['host']) ?> / <?= htmlspecialchars($installSummary['database']['name']) ?></strong></div>
               <div>Tables Verified: <strong><?= (int)$installSummary['database']['tablesVerified'] ?></strong> · Mode: <strong><?= htmlspecialchars($installSummary['database']['mode']) ?></strong></div>
               <div>Demo dataset: <strong><?= !empty($installSummary['demoData']['imported']) ? 'Imported (' . (int)$installSummary['demoData']['total'] . ' records)' : (!empty($installSummary['demoData']['requested']) ? htmlspecialchars($installSummary['demoData']['message']) : 'Skipped (optional)') ?></strong></div>
@@ -3068,75 +3047,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
           </div></section>
 
-          <!-- STEP 4: ORGANISATION / TENANT SETUP -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
-            <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">apartment</span>
-                <span>Organisation / Tenant Setup</span>
-              </h2>
-              <p class="text-xs text-slate-500">Configure the default organisation (tenant) identity and business category. Each hosted domain resolves to its tenant.</p>
-            </div>
-            <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200 space-y-3">
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Organisation Name <span class="text-red-600">*</span></label>
-                  <input type="text" name="org_name" id="org_name" value="<?= htmlspecialchars($orgName ?: '') ?>" placeholder="e.g. Peak Fitness Studio" class="w-full" />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Organisation Code / ID <span class="text-slate-400 font-medium">(optional)</span></label>
-                  <input type="text" name="org_code" id="org_code" value="<?= htmlspecialchars($orgCode ?: '') ?>" placeholder="e.g. PEAKFIT" class="w-full font-mono uppercase" />
-                  <p class="text-[11px] text-slate-500 mt-1">Used as a prefix for member, invoice and staff IDs.</p>
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Business Category <span class="text-red-600">*</span></label>
-                <select name="business_category" id="business_category" onchange="syncModuleDefaultsFromCategory()" class="w-full">
-                  <?php foreach ($setupCats as $cid => $cdef): ?>
-                    <option value="<?= htmlspecialchars($cid) ?>"<?= $cid === $selectedCat ? ' selected' : '' ?>><?= htmlspecialchars($cdef['name']) ?> — <?= htmlspecialchars($cdef['description']) ?></option>
-                  <?php endforeach; ?>
-                </select>
-                <p class="text-[11px] text-slate-500 mt-1">Sets default modules, terminology and fee presets. You can refine these later in Administration settings.</p>
-              </div>
-            </div>
-            <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
-              The default organisation receives the <code>inst_default</code> identifier. Additional customer tenants and custom domains can be added after installation and resolved securely by hostname.
-            </div>
-          </div></section>
-
-          <!-- STEP 5: MODULE SELECTION -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
-            <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">toggle_on</span>
-                <span>Module Selection</span>
-              </h2>
-              <p class="text-xs text-slate-500">Choose which optional modules start enabled. Module availability is separate from user permissions and can be changed later without deleting data.</p>
-            </div>
-            <input type="hidden" name="enabled_modules[]" value="" />
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <label class="flex items-start gap-3 p-4 rounded-[12px] bg-slate-50 border border-slate-200 cursor-pointer">
-                <input type="checkbox" name="enabled_modules[]" value="admissions" id="module_admissions" class="mt-0.5 text-red-600" <?= $wizardAdmissions ? 'checked' : '' ?> />
-                <div>
-                  <strong class="block text-slate-900">New Admissions</strong>
-                  <span class="text-slate-500 text-[11px]">Public admission form, admission workflow and approval queue. Existing admission records are preserved if disabled later.</span>
-                </div>
-              </label>
-              <label class="flex items-start gap-3 p-4 rounded-[12px] bg-slate-50 border border-slate-200 cursor-pointer">
-                <input type="checkbox" name="enabled_modules[]" value="exams" id="module_exams" class="mt-0.5 text-red-600" <?= $wizardExams ? 'checked' : '' ?> />
-                <div>
-                  <strong class="block text-slate-900">Belt Exams</strong>
-                  <span class="text-slate-500 text-[11px]">Belt examination applications and workflow. Most relevant for martial arts categories; can be enabled or disabled later.</span>
-                </div>
-              </label>
-            </div>
-            <div class="flex items-center gap-2 p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
-              <span class="material-symbols-outlined text-sm">info</span>
-              <span>Core modules (members, attendance, fees, staff, reports and settings) are always included. You can adjust module defaults after installation in Branding &amp; Config.</span>
-            </div>
-          </div></section>
-
-          <!-- STEP 6: OPTIONAL DEMO DATA IMPORT -->
+          <!-- STEP 4: OPTIONAL DEMO DATA IMPORT -->
           <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3158,7 +3069,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
           </div></section>
 
-          <!-- STEP 7: REVIEW & APPLY -->
+          <!-- STEP 5: REVIEW & APPLY -->
           <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3169,11 +3080,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
             <div class="bg-slate-50 p-4 rounded-[12px] border border-slate-200 space-y-2.5 text-xs">
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Application:</span><strong id="summary-app" class="text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Organisation:</span><strong id="summary-org" class="text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Built-in accounts:</span><strong id="summary-accounts" class="font-mono text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database Target:</span><strong id="summary-db" class="font-mono text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database Mode:</span><strong id="summary-db-mode" class="text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Modules Enabled:</span><strong id="summary-modules" class="text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Demo Data Import:</span><strong id="summary-demo" class="text-slate-900 text-right">-</strong></div>
               <div class="flex justify-between gap-4"><span class="text-slate-500">Branding:</span><strong id="summary-branding" class="text-slate-900 text-right">Skipped (configure later)</strong></div>
             </div>
@@ -3229,18 +3138,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       const dbName = drv === 'sqlite' ? (setupVal('sqlite_file') || 'oxyfit_manager.sqlite') : (setupVal('db_name') || '-');
       setText('summary-db', `${drv.toUpperCase()} (${host} / ${dbName})`);
       setText('summary-db-mode', 'Verified fresh installation on an empty database (existing data protected; no tables are dropped)');
-      const appTitle = setupVal('app_title') || setupVal('org_name') || 'OxyFit';
+      const appTitle = setupVal('app_title') || 'OxyFit';
       const tz = setupVal('app_timezone') || 'Default';
       const appUrlSummary = setupVal('app_url') ? (setupVal('app_url') + (document.getElementById('is_demo')?.checked ? ' (demo)' : '')) : '';
       setText('summary-app', `${appTitle} • ${tz}${appUrlSummary ? ' • ' + appUrlSummary : ''}`);
-      const orgCat = document.getElementById('business_category');
-      const catLabel = orgCat && orgCat.selectedOptions && orgCat.selectedOptions[0] ? orgCat.selectedOptions[0].textContent.split(' — ')[0] : '';
-      setText('summary-org', `${setupVal('org_name') || '—'} (${setupVal('org_code') || 'no code'}) • ${catLabel || 'Category'}`);
       setText('summary-accounts', '@root (ROOT) • @admin (Administrator) — auto-created');
-      const mods = [];
-      if (document.getElementById('module_admissions')?.checked) mods.push('Admissions');
-      if (document.getElementById('module_exams')?.checked) mods.push('Belt Exams');
-      setText('summary-modules', mods.length ? mods.join(', ') : 'Core only');
       setText('summary-demo', document.getElementById('demo_import')?.checked ? 'Yes — 5 records per category (marked demo batch)' : 'No — skipped (optional)');
       const brandBits = [];
       if (setupVal('brand_logo_data') || setupVal('brand_logo_url')) brandBits.push('Full logo');
@@ -3360,14 +3262,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       return true;
     }
 
-    function validateOrganisation(showAlert = true) {
-      const name = setupVal('org_name');
-      const code = setupVal('org_code');
-      if (!name) { if (showAlert) { alert('Please enter your Organisation Name.'); document.getElementById('org_name')?.focus(); } return false; }
-      if (code && !/^[A-Za-z0-9]{2,12}$/.test(code)) { if (showAlert) alert('Organisation Code should be 2–12 letters or numbers.'); return false; }
-      return true;
-    }
-
     function handleSetupBrandUpload(input, slot) {
       const file = input.files && input.files[0];
       if (!file) return;
@@ -3395,17 +3289,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       };
       reader.onerror = () => alert('Could not read the selected image.');
       reader.readAsDataURL(file);
-    }
-
-    function syncModuleDefaultsFromCategory() {
-      // Only update module pre-selection when the user has not manually changed it yet.
-      const cat = document.getElementById('business_category')?.value || 'gym_fitness';
-      const examCats = ['martial_arts', 'self_defense', 'boxing_mma'];
-      const adm = document.getElementById('module_admissions');
-      const exams = document.getElementById('module_exams');
-      if (adm && !adm.dataset.touched) adm.checked = true;
-      if (exams && !exams.dataset.touched) exams.checked = examCats.includes(cat);
-      populateReviewSummary();
     }
 
     function toggleDbDriverFields() {
@@ -3652,7 +3535,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (ok) alert('Database connection verified for an empty database. Click Install & Finish to continue.');
         return;
       }
-      if (!validateAppConfig(true) || !validateOrganisation(true)) {
+      if (!validateAppConfig(true)) {
         ev.preventDefault();
         return;
       }
@@ -3705,7 +3588,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       document.querySelectorAll('input[name="db_driver"]').forEach(el => {
         el.addEventListener('change', () => { toggleDbDriverFields(); populateReviewSummary(); });
       });
-      ['app_title', 'app_subtitle', 'app_url', 'org_name', 'org_code', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
+      ['app_title', 'app_subtitle', 'app_url', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('input', () => { if (id === 'app_url') updateSetupUrlDetection(); populateReviewSummary(); });
@@ -3725,13 +3608,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         updateSetupUrlDetection();
         populateReviewSummary();
       });
-      ['app_timezone', 'business_category'].forEach(id => {
+      ['app_timezone'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('change', populateReviewSummary);
-      });
-      ['module_admissions', 'module_exams'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.addEventListener('change', () => { el.dataset.touched = '1'; populateReviewSummary(); });
       });
       document.getElementById('demo_import')?.addEventListener('change', populateReviewSummary);
       toggleDbDriverFields();

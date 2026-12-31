@@ -54,6 +54,11 @@ function handleEnterpriseAdminRoutes($path, $method) {
     $db = getDB();
     if (!$db) return;
 
+    if ($path === '/enterprise/access' && $method === 'GET') {
+        $user = requireAuth();
+        jsonResponse(['success' => true, 'access' => oxyfitEntSectionAccess($user)]);
+    }
+
     // =====================================================================
     // GEOLOCATION
     // =====================================================================

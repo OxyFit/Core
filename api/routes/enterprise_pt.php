@@ -158,7 +158,7 @@ function handleEnterprisePtRoutes($path, $method) {
             logAudit('pt', 'session_scheduled', 'pt_session', (string)$session['id'], "PT session scheduled for {$session['sessionDate']}; awaiting client confirmation.", ['assignmentId' => $assignmentId], $user, $instId, (string)($assignment['branchId'] ?? 'HQ'));
             jsonResponse(['success' => true, 'session' => $session, 'message' => 'Session scheduled and client notified for confirmation.'], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 
@@ -196,9 +196,9 @@ function handleEnterprisePtRoutes($path, $method) {
             jsonResponse(['success' => true, 'session' => $updated, 'status' => $newStatus]);
         } catch (RuntimeException $e) {
             $isForbidden = strpos($e->getMessage(), '403 Forbidden') === 0;
-            jsonError($e->getMessage(), $isForbidden ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), $isForbidden ? 403 : 400);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 
@@ -247,9 +247,9 @@ function handleEnterprisePtRoutes($path, $method) {
             logAudit('pt', 'dispute_resolved', 'pt_session_dispute', $m[1], "Dispute resolved with outcome {$outcome}: {$resolution}", ['sessionId' => $d['sessionId'], 'outcome' => $outcome], $user, $instId);
             jsonResponse(['success' => true, 'session' => $session]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
 
@@ -359,7 +359,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $inv = oxyfitPtCreateClientInvoice($db, $body, $user);
             jsonResponse(['success' => true, 'invoice' => $inv], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if ($path === '/enterprise/pt/client-invoices/export' && $method === 'GET') {
@@ -400,7 +400,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $updated = oxyfitPtRecordPayment($db, $m[1], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if (preg_match('#^/enterprise/pt/client-invoices/([A-Za-z0-9_-]+)/(refund|adjust)$#', $path, $m) && $method === 'POST') {
@@ -416,7 +416,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $updated = oxyfitPtRefundOrAdjust($db, $m[1], $body, $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if (preg_match('#^/enterprise/pt/client-invoices/([A-Za-z0-9_-]+)/pdf$#', $path, $m) && $method === 'GET') {
@@ -448,7 +448,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $res = oxyfitPtClientInvoiceEmail($db, $inv, $user);
             jsonResponse(['success' => true, 'message' => 'PT invoice emailed.', 'result' => $res]);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 
@@ -548,7 +548,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $s = oxyfitPtGenerateSettlement($db, $body, $user);
             jsonResponse(['success' => true, 'settlement' => $s], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if (preg_match('#^/enterprise/pt/settlements/([A-Za-z0-9_-]+)$#', $path, $m) && $method === 'GET') {
@@ -572,9 +572,9 @@ function handleEnterprisePtRoutes($path, $method) {
             $updated = oxyfitPtSettlementTransition($db, $m[1], $act, getJsonBody(), $user);
             jsonResponse(['success' => true, 'settlement' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if (preg_match('#^/enterprise/pt/settlements/([A-Za-z0-9_-]+)/pdf$#', $path, $m) && $method === 'GET') {

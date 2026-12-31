@@ -69,9 +69,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
                 $profile = oxyfitPayrollUpsertProfile($db, $body, $user);
                 jsonResponse(['success' => true, 'profile' => $profile], $method === 'POST' ? 201 : 200);
             } catch (InvalidArgumentException $e) {
-                jsonError($e->getMessage(), 400);
+                jsonError(oxyfitPublicErrorMessage($e), 400);
             } catch (RuntimeException $e) {
-                jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+                jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
             }
         }
     }
@@ -105,9 +105,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
                 $period = oxyfitPayrollCreatePeriod($db, getJsonBody(), $user);
                 jsonResponse(['success' => true, 'period' => $period], 201);
             } catch (InvalidArgumentException $e) {
-                jsonError($e->getMessage(), 400);
+                jsonError(oxyfitPublicErrorMessage($e), 400);
             } catch (RuntimeException $e) {
-                jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+                jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
             }
         }
     }
@@ -137,9 +137,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             else $res = oxyfitPayrollLockPeriod($db, $m[1], $user);
             jsonResponse(['success' => true, 'result' => $res, 'period' => oxyfitPayrollGetPeriod($db, $m[1], $instIdOf($user))]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if (preg_match('#^/enterprise/payroll/periods/([A-Za-z0-9_-]+)/payslips$#', $path, $m) && $method === 'POST') {
@@ -149,9 +149,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $res = oxyfitPayrollGenerateAllPayslips($db, $m[1], $user);
             jsonResponse(['success' => true, 'result' => $res]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if ($path === '/enterprise/payroll/adjustments' && $method === 'POST') {
@@ -161,7 +161,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $res = oxyfitPayrollAddAdjustment($db, getJsonBody(), $user);
             jsonResponse(['success' => true, 'adjustment' => $res], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if (preg_match('#^/enterprise/payroll/items/([A-Za-z0-9_-]+)/payslip$#', $path, $m) && $method === 'POST') {
@@ -171,9 +171,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $slip = oxyfitPayrollGeneratePayslip($db, $m[1], $user);
             jsonResponse(['success' => true, 'payslip' => $slip], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if ($path === '/enterprise/payroll/payslips' && $method === 'GET') {
@@ -192,7 +192,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $slips = oxyfitPayrollListPayslips($db, $user, $filters);
             jsonResponse(['success' => true, 'payslips' => $slips]);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if ($path === '/enterprise/payroll/payslips/export' && $method === 'GET') {
@@ -257,9 +257,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $inv = oxyfitInvoiceCreate($db, getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $inv], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if ($path === '/enterprise/invoices/export' && $method === 'GET') {
@@ -300,7 +300,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $updated = oxyfitInvoiceRecordPayment($db, $m[1], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/payments/([A-Za-z0-9_-]+)/void$#', $path, $m) && $method === 'POST') {
@@ -310,9 +310,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $updated = oxyfitInvoiceVoidPayment($db, $m[1], $m[2], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/adjustments$#', $path, $m) && $method === 'POST') {
@@ -322,7 +322,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $updated = oxyfitInvoiceRecordAdjustment($db, $m[1], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated], 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/adjustments/([A-Za-z0-9_-]+)/(approve|reject)$#', $path, $m) && $method === 'POST') {
@@ -332,9 +332,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $updated = oxyfitInvoiceApproveAdjustment($db, $m[2], $m[3], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/cancel$#', $path, $m) && $method === 'POST') {
@@ -344,9 +344,9 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $updated = oxyfitInvoiceCancel($db, $m[1], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (RuntimeException $e) {
-            jsonError($e->getMessage(), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
+            jsonError(oxyfitPublicErrorMessage($e), strpos($e->getMessage(), '403 Forbidden') === 0 ? 403 : 400);
         }
     }
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/pdf$#', $path, $m) && $method === 'GET') {
@@ -376,7 +376,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $res = oxyfitInvoiceEmail($db, $inv, $user);
             jsonResponse(['success' => true, 'message' => 'Invoice emailed.', 'result' => $res]);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 }

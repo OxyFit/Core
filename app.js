@@ -2972,8 +2972,33 @@ const PAGE_HEADERS = {
   bmi: { icon: 'monitor_weight', color: 'text-emerald-600', title: 'Monthly BMI Analytics', sub: 'Record measurements and track BMI and weight trends' },
 };
 
+const MEMBER_PAGE_HEADERS = {
+  profile: { icon: 'person', color: 'text-red-600', title: 'My Profile', sub: 'Membership details, status and your digital ID' },
+  fees: { icon: 'payments', color: 'text-emerald-600', title: 'Fees & Payment', sub: 'Pay dues, upload payment proof and review your receipts' },
+  support: { icon: 'support_agent', color: 'text-indigo-600', title: 'Support Cases', sub: 'Raise a support case and track its progress' },
+  attendance: { icon: 'calendar_month', color: 'text-blue-600', title: 'Attendance & Schedule', sub: 'Your recent check-ins and training timetable' },
+  training: { icon: 'fitness_center', color: 'text-red-600', title: 'My Training', sub: 'Your trainer, plan, sessions and progress' },
+  bmi: { icon: 'monitor_weight', color: 'text-emerald-600', title: 'My BMI & Progress', sub: 'Record measurements and follow your BMI and weight trend' },
+};
+
+function applyMemberPageHeaders() {
+  Object.entries(MEMBER_PAGE_HEADERS).forEach(([sec, meta]) => {
+    const panel = document.getElementById(`member-sec-${sec}`);
+    if (!panel || panel.querySelector(':scope > .oxy-page-header')) return;
+    const header = document.createElement('div');
+    header.className = 'oxy-page-header';
+    header.innerHTML = `<div class="min-w-0">
+        <h2 class="oxy-page-title text-base font-semibold text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined ${meta.color}">${meta.icon}</span><span>${escHtml(meta.title)}</span></h2>
+        <p class="oxy-page-sub text-xs text-slate-500">${escHtml(meta.sub)}</p>
+      </div>
+      <div class="oxy-page-header-actions"></div>`;
+    panel.prepend(header);
+  });
+}
+
 function applyStandardPageHeaders() {
   standardizeAdminSections();
+  applyMemberPageHeaders();
   const role = appState.userRole;
   const bothAttendance = isTabAllowedForRole('attendance', role) && isTabAllowedForRole('staff-attendance', role);
   Object.entries(PAGE_HEADERS).forEach(([tab, meta]) => {

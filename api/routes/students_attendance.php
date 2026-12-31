@@ -780,7 +780,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
             });
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
-            if ($code === 409 || $code === 404) jsonError($e->getMessage(), $code);
+            if ($code === 409 || $code === 404) jsonError(oxyfitPublicErrorMessage($e), $code);
             error_log('Admission rejection failed: ' . $e->getMessage());
             jsonError('Could not reject this admission application. Please try again.', 500);
         }
@@ -872,7 +872,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
             });
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
-            if ($code === 409 || $code === 404 || $code === 422) jsonError($e->getMessage(), $code);
+            if ($code === 409 || $code === 404 || $code === 422) jsonError(oxyfitPublicErrorMessage($e), $code);
             error_log('Belt exam approval failed: ' . $e->getMessage());
             jsonError('Could not approve this belt exam application. Please try again.', 500);
         }
@@ -930,7 +930,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
             });
         } catch (Throwable $e) {
             $code = (int)$e->getCode();
-            if ($code === 409 || $code === 404) jsonError($e->getMessage(), $code);
+            if ($code === 409 || $code === 404) jsonError(oxyfitPublicErrorMessage($e), $code);
             error_log('Belt exam rejection failed: ' . $e->getMessage());
             jsonError('Could not reject this belt exam application. Please try again.', 500);
         }
@@ -1216,7 +1216,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
                     });
                 } catch (Throwable $e) {
                     $code = (int)$e->getCode();
-                    if ($code === 409 || $code === 404) jsonError($e->getMessage(), $code);
+                    if ($code === 409 || $code === 404) jsonError(oxyfitPublicErrorMessage($e), $code);
                     throw $e;
                 }
                 logAudit('attendance', 'attendance_corrected', 'attendance', $existing['id'], "Updated attendance for {$student['studentId']} on {$date} ({$existing['status']} -> {$status}).", [], $user, $instId, $existing['branchId'] ?? $branchId);
@@ -1341,7 +1341,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
                 throw $e;
             } catch (Throwable $e) {
                 $code = (int)$e->getCode();
-                if ($code === 409 || $code === 404) jsonError($e->getMessage(), $code);
+                if ($code === 409 || $code === 404) jsonError(oxyfitPublicErrorMessage($e), $code);
                 throw $e;
             }
 

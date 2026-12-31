@@ -1349,7 +1349,7 @@ function handleSupportAndMemberRoutes($path, $method) {
             try {
                 $proofMeta = oxyfitStorePaymentProof($body['proof'] ?? null, $instId);
             } catch (InvalidArgumentException $e) {
-                jsonError($e->getMessage(), 422);
+                jsonError(oxyfitPublicErrorMessage($e), 422);
             }
             try {
                 // Members cannot self-confirm: create a pending order for admin/manager verification.

@@ -957,8 +957,8 @@ if ($isDemoHost) {
           </button>
         </div>
 
-        <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
-          <div class="flex items-center gap-2.5 w-full md:w-auto flex-wrap">
+        <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div class="flex items-center gap-2.5 w-full xl:w-auto min-w-0 flex-wrap">
             <div class="flex items-center gap-1.5">
               <label class="text-xs font-bold text-slate-600">Date:</label>
               <input type="date" id="attendance-date" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800" />
@@ -976,7 +976,7 @@ if ($isDemoHost) {
             </select>
           </div>
 
-          <div class="flex items-center gap-2 text-xs font-bold shrink-0 flex-wrap">
+          <div class="flex items-center gap-2 text-xs font-bold xl:shrink-0 flex-wrap">
             <span class="text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">Present: <strong id="count-present">0</strong></span>
             <span class="text-amber-700 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-200">Excused: <strong id="count-excused">0</strong></span>
             <span class="text-red-700 bg-red-50 px-3 py-1.5 rounded-xl border border-red-200">Absent: <strong id="count-absent">0</strong></span>
@@ -3926,7 +3926,7 @@ if ($isDemoHost) {
                   <option value="all">All Organisations</option>
                 </select>
               </div>
-              <div id="syslog-retention-controls" class="lg:col-span-2 flex items-center gap-2 hidden">
+              <div id="syslog-retention-controls" class="lg:col-span-2 flex flex-wrap items-center gap-2 hidden">
                 <input type="number" id="syslog-retention-days" min="7" max="3650" value="90" class="w-24 font-mono" aria-label="Retention days" title="Retention Days" />
                 <button type="button" data-oxy-save="1" onclick="saveLogRetentionPolicy(false)" class="oxy-btn oxy-btn-primary shrink-0">Save Retention (Days)</button>
                 <button type="button" onclick="saveLogRetentionPolicy(true)" class="px-3 py-2 bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 font-semibold rounded-lg text-xs shrink-0">Prune Expired</button>
@@ -3954,9 +3954,9 @@ if ($isDemoHost) {
           <!-- Area 6c: ROOT DEPLOYMENT & UPGRADES -->
           <div id="admin-sec-deployment" class="admin-tab-area root-only-nav oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
             <div class="oxy-section-stack">
-              <div class="oxy-section-head flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                <div>
-                  <h3 class="flex items-center gap-2"><span class="material-symbols-outlined text-red-600">rocket_launch</span><span>Deployment &amp; Upgrades</span></h3>
+              <div class="oxy-section-head oxy-page-header oxy-sec-header flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                <div class="min-w-0">
+                  <h3 class="oxy-page-title flex items-center gap-2"><span class="material-symbols-outlined text-red-600">rocket_launch</span><span>Deployment &amp; Upgrades</span></h3>
                   <p class="oxy-section-desc">Safely install release packages and upgrade existing installations. Existing databases, customer records, uploads, credentials and integrations are protected and never reset. Packages are validated in a separate staging area, backed up, migrated without destructive SQL, and rolled back automatically if health checks fail.</p>
                 </div>
                 <button type="button" onclick="loadDeploymentSection()" class="oxy-btn-refresh shrink-0"><span class="material-symbols-outlined">refresh</span><span>Refresh</span></button>
@@ -4102,9 +4102,9 @@ if ($isDemoHost) {
           <!-- Area 7a: ROOT DEMO DATA MANAGEMENT -->
           <div id="admin-sec-demo-data" class="admin-tab-area root-only-nav oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
             <div class="oxy-section-stack">
-              <div class="oxy-section-head flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                <div>
-                  <h3 class="flex items-center gap-2"><span class="material-symbols-outlined text-violet-600">dataset</span><span>Demo Data Management</span></h3>
+              <div class="oxy-section-head oxy-page-header oxy-sec-header flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                <div class="min-w-0">
+                  <h3 class="oxy-page-title flex items-center gap-2"><span class="material-symbols-outlined text-violet-600">dataset</span><span>Demo Data Management</span></h3>
                   <p class="oxy-section-desc">ROOT control of the clearly marked demo dataset (five records per applicable category). Demo records are isolated by batch markers and cleanup never touches genuine records.</p>
                 </div>
                 <button type="button" onclick="loadDemoDataStatus()" class="oxy-btn-refresh shrink-0"><span class="material-symbols-outlined">refresh</span><span>Refresh</span></button>
@@ -4224,7 +4224,7 @@ if ($isDemoHost) {
           <!-- Area 8: ROOT DANGER ZONE (3-STEP DEEP CLEAN WIPE WIZARD) -->
           <div id="admin-sec-pricing" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
             <div class="border-b border-slate-100 pb-3">
-              <h3 class="text-base font-semibold text-slate-900">Platform Subscription Pricing</h3>
+              <h3 class="text-base font-semibold text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600">request_quote</span><span>Platform Subscription Pricing</span></h3>
               <p class="text-xs text-slate-500">Controls the public pricing shown on www.oxyfit.org. One branch is always included in the base subscription; additional branches are paid add-ons. Checkout remains disabled until rates are configured and enabled. Existing tenant billing is unaffected.</p>
             </div>
             <form id="platform-pricing-form" class="space-y-4 text-xs" novalidate>
@@ -4291,7 +4291,7 @@ if ($isDemoHost) {
 
           <div id="admin-sec-subscription" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
             <div class="border-b border-slate-100 pb-3">
-              <h3 class="text-base font-semibold text-slate-900">Organisation Subscription</h3>
+              <h3 class="text-base font-semibold text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600">autorenew</span><span>Organisation Subscription</span></h3>
               <p class="text-xs text-slate-500">Create and manage your organisation's OxyFit subscription using centrally configured plans. Prices are calculated by the server and stored as an immutable snapshot; only authorised status changes and billing adjustments are recorded in history.</p>
             </div>
             <div id="tenant-subscription-status" class="rounded-xl border border-slate-200 bg-slate-50 text-slate-700 px-3.5 py-2.5 text-[11px]">Loading subscription data…</div>

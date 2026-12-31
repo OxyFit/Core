@@ -4,7 +4,7 @@
 
 **Status key:** **Done** = completed and tested · **Credentials** = awaiting external credentials · **Partial** = partially implemented · **Not done** = not implemented · **Blocked** = blocked
 
-**Overall verdict:** not production-ready yet. The automated evidence is strong (1,404 PHP checks and 35 browser checks, 0 failures), but live payment gateways, MySQL staging rehearsal, physical-device UAT and several items below remain open.
+**Overall verdict:** not production-ready yet. The automated evidence is strong (1,415 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 696 page views), but live payment gateways, MySQL staging rehearsal, physical-device UAT and several items below remain open.
 
 ---
 
@@ -13,11 +13,11 @@
 | Suite | Result |
 |---|---|
 | `tests/run_tests.php` (HTTP integration) | 301 passed, 0 failed |
-| `tests/test_core_platform.php` (this pass) | 130 passed, 0 failed |
+| `tests/test_core_platform.php` (this pass) | 133 passed, 0 failed |
 | `tests/test_refunds.php` | 76 passed, 0 failed |
 | `tests/test_gst.php` | 38 passed, 0 failed |
 | `tests/test_enterprise.php` | 237 passed, 0 failed |
-| `tests/test_enterprise_vapt.php` | 95 passed, 0 failed |
+| `tests/test_enterprise_vapt.php` | 103 passed, 0 failed |
 | `tests/test_deployment_engine.php` | 232 passed, 0 failed |
 | `tests/test_hardening_regressions.php` | 128 passed, 0 failed |
 | `tests/test_setup_recovery.php` | 59 passed, 0 failed |
@@ -26,6 +26,7 @@
 | `tests/test_migration_rbac.php` | 26 passed, 0 failed |
 | `tests/test_security_policy.php` | 16 passed, 0 failed |
 | `tests/browser_smoke.mjs` (headless Chrome) | 35 passed, 0 failed |
+| `tests/ui_audit.mjs` (headless Chrome, 7 roles × desktop/tablet/phone) | 696 page views, 0 issues |
 
 `php -l` passed on every tracked and new PHP file; `node --check` passed on `app.js`, `assets/enterprise.js`, `assets/enterprise-modules.js` and `tests/browser_smoke.mjs`.
 
@@ -38,19 +39,22 @@
 
 ## 3. ROOT confidentiality — Done
 
-ROOT is excluded from CRM owner, assignee, handover and salesperson lists on the server (`oxyfitIsCrmAssignableUser`) and in the classic UI (`isCrmAssignableUserJs`). Handover to ROOT is rejected with "not authorised". No credentials are exposed and no bypass was added. Evidence: VAPT suite 95/95, core suite.
+ROOT is excluded from CRM owner, assignee, handover and salesperson lists on the server (`oxyfitIsCrmAssignableUser`) and in the classic UI (`isCrmAssignableUserJs`). Handover to ROOT is rejected with "not authorised". No credentials are exposed and no bypass was added. Evidence: VAPT suite 103/103, core suite.
 
 ## 4. Tenant roles enforced on the backend — Done
 
 New routes (analytics, board, stages, lead-code format, coupons, Danger Zone, payment proofs) all check permissions server-side. Analytics nulls finance and CRM figures the caller lacks permission for. Evidence: core and VAPT suites.
 
-## 5. Single global sidebar, settings page pattern, app shell scrolling, responsiveness — Partial
+## 5. Single global sidebar, settings page pattern, app shell scrolling, responsiveness — Done (automated); physical-device UAT pending
 
 - The Enterprise Workspace no longer has its own in-page sidebar. Its modules are rendered into the global sidebar as groups with icons and titles, placed in the sidebar for the signed-in role. Each module page shows a single left-aligned header.
 - Every sidebar group (static and workspace) collapses and expands by clicking or pressing Enter/Space on its label. The state is remembered per browser, and the group holding the current page always stays open. The tablet icon-only rail still shows every icon.
-- Evidence: browser smoke checks for no nested nav, visible workspace links in the administrator sidebar, single active item, collapse/expand and persistence after reload. Operational and member sidebars were not exercised in the browser.
+- The sidebar lists only workspace sections the server will open for the user. `GET /api/enterprise/access` returns a per-section map computed with the same checks as each section's route (`oxyfitPtFinCan`, `oxyfitPayrollCanManage`, `oxyfitInvoiceCan`, `oxyfitEntCan`, `rbac:view`, audit access). The client hides a section unless both its own rule and the server allow it. Previously branch managers saw PT Finance and Payroll periods, front desk saw PT Finance and Customer Invoices, and global managers saw Custom Roles, all of which then failed with 403.
+- Every page in every role has a left-aligned header with icon, title and subtitle; actions sit on the right. Added for the six member portal sections, Deployment & Upgrades and Demo Data Management, and for the access-denied and error states of workspace modules.
+- Layout fixes: the Attendance filter card wraps below 1280px instead of overflowing on tablet; the log retention controls wrap on phone and tablet so "Prune Expired" stays on screen; settings section titles are no longer centred.
+- Evidence: `tests/ui_audit.mjs` signs in as root, admin, global manager, branch manager, staff, front desk and member on a throwaway database and opens every visible sidebar destination at desktop, tablet and phone sizes (696 page views, 0 issues); browser smoke checks for no nested nav, single active item, collapse/expand and persistence after reload.
 
-New screens use the shared card/table/toolbar pattern with 10px radii, horizontally scrolling dense tables and a wrapping toolbar on small screens. A full app-shell scroll review across every legacy page and physical-device testing were not done.
+Physical-device testing and browsers other than Chrome were not done. The audit measures layout geometry; it does not judge visual design.
 
 ## 6. Admin dashboard analytics — Done
 
@@ -182,6 +186,8 @@ The public IP display was removed. The live clock is plain bottom-right text `UT
 - The Danger Zone backup failed row verification under WAL because a statement was still open. Fixed with a fresh-connection `VACUUM INTO` retry and by closing the cursor.
 - Payment proof files were reachable by direct URL until deny rules were added.
 - Kanban filter toolbar and coupon table layouts were broken at desktop width.
+- Follow-ups & Calendar failed for Front Desk, Staff and the "Mine" filter with an SQL syntax error (unprefixed column clauses in `oxyfitCrmFollowupList`).
+- Database errors reached the browser verbatim (for example `SQLSTATE[HY000] … syntax error`) because `PDOException` is a `RuntimeException` and route handlers echoed exception messages. `oxyfitPublicErrorMessage` now logs database errors server-side and returns a generic message at all 67 route sites; the core suite fails if a route returns a raw exception message again.
 
 ## Required before production
 

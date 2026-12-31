@@ -8,7 +8,7 @@
 | Suite | Command | Result |
 |---|---|---|
 | Enterprise functional | `php tests/test_enterprise.php` | **237 passed, 0 failed** |
-| Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **95 passed, 0 failed** |
+| Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **103 passed, 0 failed** |
 | Core regression (includes refund HTTP permission, tenant isolation, forged-webhook and branch GSTIN checks) | `php tests/run_tests.php` | **301 passed, 0 failed** |
 | Migration/RBAC compatibility | `php tests/test_migration_rbac.php` | **26 passed, 0 failed** |
 | Security policy | `php tests/test_security_policy.php` | **16 passed, 0 failed** |
@@ -17,12 +17,13 @@
 | Deployment engine | `php tests/test_deployment_engine.php` | **232 passed, 0 failed** |
 | Setup safe recovery & repair | `php tests/test_setup_recovery.php` | **59 passed, 0 failed** |
 | Deployment API | `php tests/test_deployment_api.php` | **37 passed, 0 failed** |
-| Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **130 passed, 0 failed** |
+| Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **133 passed, 0 failed** |
 | Refunds and gateway reconciliation (provider HTTP stubbed; no live gateway) | `php tests/test_refunds.php` | **76 passed, 0 failed** |
 | Branch-wise GST (GSTIN checksum, per-tenant supplier identity, CGST/SGST/IGST split, invoice/PT snapshots, PDFs, payslip employer) | `php tests/test_gst.php` | **38 passed, 0 failed** |
 | Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups) | `node tests/browser_smoke.mjs` | **35 passed, 0 failed** |
+| UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **696 page views, 0 issues** |
 
-All suites exited with code `0`. **Total: 1404 PHP assertions/checks plus 35 browser checks passed, 0 failed.**
+All suites exited with code `0`. **Total: 1415 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 696 page views.**
 
 ## 2. Coverage added by enterprise suites
 
@@ -36,7 +37,8 @@ All suites exited with code `0`. **Total: 1404 PHP assertions/checks plus 35 bro
 - Customer invoice numbering/legal entity uniqueness, payment/partial/overpayment, credit notes, cancellation guards, PDF/SMTP-unconfigured behavior.
 - Audit redaction/log injection/status inference; branded PDF sanity.
 
-### `tests/test_enterprise_vapt.php` (95)
+### `tests/test_enterprise_vapt.php` (103)
+- Follow-up lists load for Front Desk and Staff (own follow-ups only) and with the "Mine" filter; workspace section access map equals the route checks for each role.
 - RBAC boundaries/hard denials for Member/Staff/Front Desk/Branch Manager/Global Manager/Admin.
 - Custom-role escalation/ceiling/deactivation/self-change/cross-tenant/ROOT protections.
 - Geo tenant scope, revoked consent, 2 km cap, override scope, malformed/negative accuracy/null-island/future payloads, validation metadata.

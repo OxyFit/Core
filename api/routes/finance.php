@@ -96,7 +96,7 @@ function handleFinanceRoutes($path, $method) {
 
                 jsonResponse(['success' => true, 'invoice' => $res, 'message' => "Payment recorded: Invoice #{$res['invoiceId']}"]);
             } catch (Exception $e) {
-                jsonError($e->getMessage(), 400);
+                jsonError(oxyfitPublicErrorMessage($e), 400);
             }
         }
     }
@@ -510,7 +510,7 @@ function handleFinanceRoutes($path, $method) {
                     'status' => $approvalStatus === 'approved' ? ($body['status'] ?? 'paid') : 'pending_approval'
                 ], $user);
             } catch (Exception $e) {
-                jsonError($e->getMessage(), 400);
+                jsonError(oxyfitPublicErrorMessage($e), 400);
             }
 
             $params = [];
@@ -609,7 +609,7 @@ function handleFinanceRoutes($path, $method) {
             if ($code === 404) {
                 jsonError('Expense not found.', 404);
             }
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
         logAudit('expenses', "expense_{$decision}", 'expense', $id, "Marked expense {$exp['expenseId']} as {$decision}.", [], $user, $instId, $exp['branchId']);
         jsonResponse(['success' => true, 'message' => "Expense marked as {$decision}."]);

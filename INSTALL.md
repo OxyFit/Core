@@ -22,9 +22,10 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
    - Environment check (PHP/extensions, writable directories) with the permission fixer
    - Database connection test (MySQL or SQLite) — first-time installation is allowed only against an empty database
    - **Application Configuration** — title/subtitle, timezone, **Application Base URL** (auto-detected from the current domain and prefilled; a production FQDN is required — if the detected/entered host is not a valid production FQDN, tick **Is this a demo?** to install only at exactly `https://demo.oxyfit.app`) and optional branding (logo / icon / login background)
-   - **Organisation name** and **Business category** (Gym, Yoga, Martial Arts, Cricket, etc.)
-   - Optional modules (New Admissions, Belt Exams) and optional demo data import
+   - Optional demo data import
    - Review summary and **Install & Finish**
+
+Organisation / Tenant Setup and Module Selection are not part of setup. Fresh installs start with the standard OxyFit default organisation and category-default modules, which can be adjusted after sign-in from Administration settings.
 6. No account-setup step is required: the two built-in accounts are auto-created with permanent identities (`root` / full name `ROOT`, and `admin` / full name `Administrator`) and platform default passwords, verified before the final screen. Save the one-time credentials backup and database credentials from the final screen, then open the portal and sign in. Usernames are case-insensitive, so `ROOT`/`ADMIN` work as aliases.
 
 On every request after install, schema migrations run **incrementally and non-destructively** (`CREATE TABLE IF NOT EXISTS` + safe column adds). Existing customer data is preserved.

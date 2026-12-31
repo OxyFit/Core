@@ -16,11 +16,11 @@ function oxyfitCouponGuard(callable $fn) {
     try {
         return $fn();
     } catch (OutOfBoundsException $e) {
-        jsonError($e->getMessage(), 404);
+        jsonError(oxyfitPublicErrorMessage($e), 404);
     } catch (DomainException $e) {
-        jsonError($e->getMessage(), 403);
+        jsonError(oxyfitPublicErrorMessage($e), 403);
     } catch (InvalidArgumentException $e) {
-        jsonError($e->getMessage(), 422);
+        jsonError(oxyfitPublicErrorMessage($e), 422);
     }
 }
 
@@ -118,7 +118,7 @@ function handleEnterpriseGrowthRoutes($path, $method) {
         try {
             $range = oxyfitAnalyticsRange((string)($_GET['range'] ?? 'this_month'), (string)($_GET['from'] ?? ''), (string)($_GET['to'] ?? ''));
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 422);
+            jsonError(oxyfitPublicErrorMessage($e), 422);
         }
         $data = oxyfitAnalyticsBuild($db, $user, $range, trim((string)($_GET['branch'] ?? 'all')) ?: 'all');
         $data['permissions'] = [

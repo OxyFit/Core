@@ -339,7 +339,7 @@
 
   function analyticsShell(title) {
     return '<section class="oxy-an" data-an-host>' +
-      '<div class="oxy-an-head"><div><h2 class="oxy-page-title">' + H.esc(title) + '</h2><p class="oxy-page-subtitle">Live figures from your organisation records, scoped to your role and branch access.</p></div><div data-an-filter-host></div></div>' +
+      '<div class="oxy-an-head"><div><h2 class="oxy-page-title"><span class="material-symbols-outlined text-red-600" aria-hidden="true">insights</span><span>' + H.esc(title) + '</span></h2><p class="oxy-page-subtitle">Live figures from your organisation records, scoped to your role and branch access.</p></div><div data-an-filter-host></div></div>' +
       '<div data-an-body></div></section>';
   }
 

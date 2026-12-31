@@ -2862,7 +2862,7 @@ function handleCoreRoutes($path, $method) {
                 'payslip' => $salary,
             ]);
         } catch (Exception $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 
@@ -2948,7 +2948,7 @@ function handleCoreRoutes($path, $method) {
             $res = oxyfitCustomRoleSave($db, $body, $user, $instId, $isUpdate ? 'update' : 'create');
             jsonResponse(['success' => true, 'customRole' => $res, 'message' => $isUpdate ? 'Custom role updated.' : 'Custom role created.'], $isUpdate ? 200 : 201);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (Throwable $e) {
             error_log('[CustomRole] ' . $e->getMessage());
             jsonError('Could not save the custom role.', 500);
@@ -2968,7 +2968,7 @@ function handleCoreRoutes($path, $method) {
             $res = oxyfitCustomRoleAssignUser($db, $body, $user, $instId);
             jsonResponse(['success' => true, 'assignment' => $res, 'message' => 'User role updated.']);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         } catch (Throwable $e) {
             error_log('[CustomRoleAssign] ' . $e->getMessage());
             jsonError('Could not update the user role.', 500);
@@ -3338,7 +3338,7 @@ function handleCoreRoutes($path, $method) {
                 "Referral for " . ($pre['referredStudentName'] ?? $pre['referrerName'] ?? $pre['id']) . " {$label}.", [], $user, $pre['institutionId'] ?? $instId, $pre['branchId'] ?? null);
             jsonResponse(['success' => true, 'referral' => $updated, 'message' => 'Referral ' . $label . '.']);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
 

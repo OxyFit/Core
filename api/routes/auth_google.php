@@ -654,7 +654,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
         try {
             $authUrl = oidcBuildAuthorizeUrl($provider, $discovery, $pkce);
         } catch (Throwable $e) {
-            jsonError($e->getMessage(), 500);
+            jsonError(oxyfitPublicErrorMessage($e), 500);
         }
         logAudit('auth', 'oidc_start', 'oidc', $provider['issuer'], 'OIDC authorization started.', ['status' => 'success'], null);
         jsonResponse(['success' => true, 'authUrl' => $authUrl, 'provider' => $provider['providerLabel']]);

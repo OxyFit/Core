@@ -14,6 +14,15 @@ function jsonResponse($data, $statusCode = 200) {
     exit;
 }
 
+/** Message safe to return to clients: database errors are logged and replaced with a generic message. */
+function oxyfitPublicErrorMessage(Throwable $e): string {
+    if ($e instanceof PDOException) {
+        error_log('[DB Exception] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+        return 'A database error occurred. Please try again or contact support.';
+    }
+    return $e->getMessage();
+}
+
 function jsonError($message, $statusCode = 400, $extra = []) {
     jsonResponse(array_merge(['success' => false, 'error' => $message], $extra), $statusCode);
 }

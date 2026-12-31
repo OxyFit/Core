@@ -240,11 +240,38 @@
     return false;
   }
 
+  function accessKey() {
+    var u = currentUser();
+    return String(u.id || '') + '|' + rawRole();
+  }
+
+  // Server-evaluated section access; false entries hide sections the backend would refuse.
+  function serverAccess(key) {
+    var a = ENT.access;
+    if (!a || a.key !== accessKey() || !a.map || !Object.prototype.hasOwnProperty.call(a.map, key)) return null;
+    return !!a.map[key];
+  }
+
+  function loadServerAccess() {
+    var key = accessKey();
+    if (!currentUser().id) return Promise.resolve();
+    if (ENT.access && ENT.access.key === key && (ENT.access.map || ENT.access.pending)) return ENT.access.pending || Promise.resolve();
+    var pending = entApi('/enterprise/access').then(function (res) {
+      if (accessKey() !== key) return;
+      ENT.access = { key: key, map: (res && res.access) || {} };
+      if (document.getElementById('oxy-ent-sidebar')) renderNav();
+    }).catch(function () {
+      if (ENT.access && ENT.access.key === key) ENT.access = null;
+    });
+    ENT.access = { key: key, map: null, pending: pending };
+    return pending;
+  }
+
   function sectionAllowed(sec) {
     if (typeof sec.allowed === 'function') {
-      try { return !!sec.allowed(); } catch (e) { return false; }
+      try { if (!sec.allowed()) return false; } catch (e) { return false; }
     }
-    return true;
+    return serverAccess(sec.key) !== false;
   }
 
   /* =====================================================================
@@ -801,9 +828,11 @@
       body + '</section>';
   }
 
-  function pageHeader(title, subtitle, actionsHtml) {
+  function pageHeader(title, subtitle, actionsHtml, icon) {
+    var sec = sectionByKey(ENT.currentSection);
+    icon = icon || (sec && sec.icon) || 'workspaces';
     return '<div class="oxy-page-header">' +
-      '<div class="min-w-0"><h1 class="oxy-page-title">' + esc(title) + '</h1>' +
+      '<div class="min-w-0"><h1 class="oxy-page-title"><span class="material-symbols-outlined text-red-600" aria-hidden="true">' + esc(icon) + '</span><span>' + esc(title) + '</span></h1>' +
       (subtitle ? '<p class="oxy-page-subtitle">' + esc(subtitle) + '</p>' : '') + '</div>' +
       (actionsHtml ? '<div class="oxy-row-actions">' + actionsHtml + '</div>' : '') +
     '</div>';
@@ -1009,6 +1038,7 @@
 
   function renderNav() {
     var box;
+    loadServerAccess();
     var visible = visibleSections();
     var currentOk = visible.some(function (s) { return s.key === ENT.currentSection; });
     if (!currentOk) ENT.currentSection = 'dashboard';
@@ -1096,14 +1126,19 @@
       });
   }
 
+  function sectionStateHeader(sec, key) {
+    return pageHeader((sec && sec.label) || prettyLabel(key), '', '', (sec && sec.icon) || 'lock');
+  }
+
   async function loadSection(key) {
     ensureEnterpriseView();
+    try { await loadServerAccess(); } catch (e) {}
     var sec = sectionByKey(key);
     if (!sec || !sectionAllowed(sec)) {
       ENT.currentSection = key;
       renderNav();
       var content = document.getElementById('oxy-ent-content');
-      if (content) content.innerHTML = deniedHtml('You do not have permission to access this module.');
+      if (content) content.innerHTML = sectionStateHeader(sec, key) + deniedHtml('You do not have permission to access this module.');
       return;
     }
     ENT.currentSection = key;
@@ -1123,8 +1158,8 @@
       }
     } catch (err) {
       if (seq !== ENT.renderSeq) return;
-      if (err && err.status === 403) content.innerHTML = deniedHtml(err.message || 'You do not have permission to view this module.');
-      else content.innerHTML = errorHtml((err && err.message) || 'Unexpected error while loading data.');
+      if (err && err.status === 403) content.innerHTML = sectionStateHeader(sec, key) + deniedHtml(err.message || 'You do not have permission to view this module.');
+      else content.innerHTML = sectionStateHeader(sec, key) + errorHtml((err && err.message) || 'Unexpected error while loading data.', true);
     }
   }
 
@@ -5462,6 +5497,8 @@
   }
   function canSeePayrollManager() {
     if (isMemberJs()) return false;
+    var server = serverAccess('payroll-manage');
+    if (server !== null) return server;
     return isRootUserJs() || isAdminUserJs() || normRole() === 'global_manager' || payrollCan('view');
   }
 

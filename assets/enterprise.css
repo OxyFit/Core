@@ -135,6 +135,9 @@
   text-align: left;
 }
 .oxy-page-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   font-size: 1.25rem;
   line-height: 1.75rem;
   font-weight: 700;
@@ -420,7 +423,7 @@
 .oxy-kb-toolbar select { flex: 0 1 11rem; width: auto; min-width: 9rem; }
 @media (max-width: 640px) { .oxy-kb-toolbar select, .oxy-kb-toolbar input[type="search"] { flex: 1 1 100%; } .oxy-kb-totals { margin-left: 0; } }
 .oxy-kb-totals { margin-left: auto; font-size: 0.72rem; color: var(--oxy-muted); }
-.oxy-kb { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 280px); gap: 0.75rem; overflow-x: auto; padding-bottom: 0.5rem; align-items: start; min-height: 20rem; }
+.oxy-kb { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 280px); gap: 0.75rem; overflow-x: auto; padding-bottom: 0.5rem; align-items: start; min-height: 20rem; }
 .oxy-kb-col { background: #F8FAFC; border: 1px solid var(--oxy-line); border-radius: 10px; display: flex; flex-direction: column; max-height: calc(100dvh - 15rem); min-height: 12rem; }
 .oxy-kb-col-head { padding: 0.65rem 0.75rem 0.5rem; border-top: 3px solid var(--oxy-muted); border-radius: 10px 10px 0 0; background: var(--oxy-surface); border-bottom: 1px solid var(--oxy-line); }
 .oxy-kb-col-title { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; font-weight: 700; color: var(--oxy-ink); }

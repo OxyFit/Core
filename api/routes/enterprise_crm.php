@@ -40,7 +40,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
             try {
                 $cfg = oxyfitLeadCodeSaveConfig($db, $body, $user);
             } catch (InvalidArgumentException $e) {
-                jsonError($e->getMessage(), 400);
+                jsonError(oxyfitPublicErrorMessage($e), 400);
             }
             jsonResponse(['success' => true, 'config' => $cfg, 'preview' => oxyfitLeadCodeRender($cfg, 1, 'HQ'), 'message' => 'Lead code format saved. Already-issued codes are unchanged.']);
         }
@@ -74,7 +74,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
                 'ownerId' => $_GET['ownerId'] ?? '', 'priority' => $_GET['priority'] ?? '', 'source' => $_GET['source'] ?? '', 'q' => $_GET['q'] ?? '',
             ]);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 404);
+            jsonError(oxyfitPublicErrorMessage($e), 404);
         }
         jsonResponse(['success' => true, 'board' => $board]);
     }
@@ -89,13 +89,13 @@ function handleEnterpriseCrmRoutes($path, $method) {
         try {
             $result = oxyfitCrmMoveStage($db, $user, $enquiryId, $toStage, $body);
         } catch (OutOfBoundsException $e) {
-            jsonError($e->getMessage(), 404);
+            jsonError(oxyfitPublicErrorMessage($e), 404);
         } catch (DomainException $e) {
-            jsonError($e->getMessage(), 403);
+            jsonError(oxyfitPublicErrorMessage($e), 403);
         } catch (LengthException $e) {
-            jsonError($e->getMessage(), 409, ['code' => 'stage_conflict']);
+            jsonError(oxyfitPublicErrorMessage($e), 409, ['code' => 'stage_conflict']);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 422);
+            jsonError(oxyfitPublicErrorMessage($e), 422);
         }
         jsonResponse(['success' => true] + $result);
     }
@@ -113,7 +113,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
             }
             $stage = oxyfitCrmSaveStage($db, $instId, $body, $user);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
         jsonResponse(['success' => true, 'stage' => $stage], $method === 'POST' && empty($body['id']) ? 201 : 200);
     }
@@ -125,7 +125,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
         try {
             oxyfitCrmDeactivateStage($db, (string)($user['institutionId'] ?? 'inst_default'), $m[1], trim((string)($_GET['moveTo'] ?? '')), $user);
         } catch (InvalidArgumentException $e) {
-            jsonError($e->getMessage(), 400);
+            jsonError(oxyfitPublicErrorMessage($e), 400);
         }
         jsonResponse(['success' => true, 'message' => 'Stage removed.']);
     }
