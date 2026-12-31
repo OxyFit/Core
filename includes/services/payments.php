@@ -320,9 +320,53 @@ function providerCredentialReady(string $provider, array $creds): bool {
     }
 }
 
+/** Gateways whose hosted checkout offers Indian net banking. */
+const OXYFIT_NETBANKING_GATEWAYS = ['razorpay', 'cashfree', 'billdesk'];
+
+function oxyfitGatewaySupportsNetBanking(array $settings): bool {
+    return !empty($settings['enabled']) && !empty($settings['providerReady'])
+        && in_array(strtolower((string)($settings['provider'] ?? '')), OXYFIT_NETBANKING_GATEWAYS, true);
+}
+
+/** Net banking is offered only when the organisation allows it and a ready gateway can process it. */
+function oxyfitNetBankingAvailable(array $instInfo, array $gatewaySettings): bool {
+    $toggle = !array_key_exists('netBankingEnabled', $instInfo) || (int)$instInfo['netBankingEnabled'] === 1 || $instInfo['netBankingEnabled'] === true;
+    return $toggle && oxyfitGatewaySupportsNetBanking($gatewaySettings);
+}
+
 // ==========================================================================
 // RAZORPAY
 // ==========================================================================
+
+// --------------------------------------------------------------------------------------
+// HTTP transport shared by the refund adapters. Tests may install a stub only when the
+// application runs in the test environment.
+// --------------------------------------------------------------------------------------
+
+function oxyfitPaymentHttp(string $method, string $url, array $headers, ?string $body = null): array {
+    $stub = $GLOBALS['OXYFIT_PAYMENT_HTTP_STUB'] ?? null;
+    if (is_callable($stub) && getenv('OXYFIT_ENV') === 'test') {
+        return $stub($method, $url, $headers, $body);
+    }
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_TIMEOUT => 30,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_CUSTOMREQUEST => $method,
+    ]);
+    if ($body !== null && $method !== 'GET') {
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    }
+    $raw = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    if ($raw === false) {
+        throw new RuntimeException('Payment provider network error: ' . $err);
+    }
+    return ['status' => $status, 'body' => (string)$raw];
+}
 
 function razorpayApiCall(string $path, array $params = [], array $config = [], $method = 'POST') {
     $keyId = trim((string)($config['keyId'] ?? ''));
@@ -330,32 +374,23 @@ function razorpayApiCall(string $path, array $params = [], array $config = [], $
     if ($keyId === '' || $keySecret === '') {
         throw new Exception('Razorpay key id or secret not configured.');
     }
-    $url = 'https://api.razorpay.com/v1' . ltrim($path, '/');
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => [
+    $url = 'https://api.razorpay.com/v1/' . ltrim($path, '/');
+    $body = null;
+    if ($method === 'POST') {
+        $body = json_encode($params);
+    } elseif (!empty($params)) {
+        $url .= (strpos($url, '?') === false ? '?' : '&') . http_build_query($params);
+    }
+    try {
+        $res = oxyfitPaymentHttp($method === 'POST' ? 'POST' : 'GET', $url, [
             'Authorization: Basic ' . base64_encode("$keyId:$keySecret"),
             'Content-Type: application/json'
-        ],
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => true
-    ]);
-    if ($method === 'POST') {
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($params));
-    } else {
-        if (!empty($params)) {
-            $url .= (strpos($url, '?') === false ? '?' : '&') . http_build_query($params);
-            curl_setopt($ch, CURLOPT_URL, $url);
-        }
+        ], $body);
+    } catch (RuntimeException $e) {
+        throw new Exception('Razorpay API network error: ' . $e->getMessage());
     }
-    $raw = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-    if ($raw === false) {
-        throw new Exception('Razorpay API network error: ' . $curlError);
-    }
+    $raw = $res['body'];
+    $httpCode = $res['status'];
     $dec = json_decode($raw, true);
     if ($httpCode < 200 || $httpCode >= 300) {
         $msg = is_array($dec) ? ($dec['error']['description'] ?? $dec['error'] ?? 'Razorpay request failed') : 'Razorpay request failed';
@@ -537,19 +572,13 @@ function stripeVerifyWebhookSignature(string $rawBody, string $signatureHeader, 
 function stripeRetrieveSession(string $sessionId, array $config): array {
     $secretKey = trim((string)($config['keySecret'] ?? $config['keyId'] ?? ''));
     $url = 'https://api.stripe.com/v1/checkout/sessions/' . rawurlencode($sessionId);
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $secretKey],
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => true
-    ]);
-    $raw = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-    if ($raw === false) {
-        throw new Exception('Stripe API network error: ' . $curlError);
+    try {
+        $res = oxyfitPaymentHttp('GET', $url, ['Authorization: Bearer ' . $secretKey]);
+    } catch (RuntimeException $e) {
+        throw new Exception('Stripe API network error: ' . $e->getMessage());
     }
+    $raw = $res['body'];
+    $httpCode = $res['status'];
     $dec = json_decode($raw, true);
     if ($httpCode < 200 || $httpCode >= 300) {
         $msg = is_array($dec) ? ($dec['error']['message'] ?? 'Stripe request failed') : 'Stripe request failed';
@@ -591,25 +620,13 @@ function cashfreeApiCall(string $path, array $params = [], array $config = [], s
     if ($method === 'GET' && !empty($params)) {
         $url .= (strpos($url, '?') === false ? '?' : '&') . http_build_query($params);
     }
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => true
-    ]);
-    if ($method === 'GET') {
-        curl_setopt($ch, CURLOPT_HTTPGET, true);
-    } else {
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($params));
+    try {
+        $res = oxyfitPaymentHttp($method === 'GET' ? 'GET' : 'POST', $url, $headers, $method === 'GET' ? null : json_encode($params));
+    } catch (RuntimeException $e) {
+        throw new Exception('Cashfree API network error: ' . $e->getMessage());
     }
-    $raw = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlError = curl_error($ch);
-    if ($raw === false) {
-        throw new Exception('Cashfree API network error: ' . $curlError);
-    }
+    $raw = $res['body'];
+    $httpCode = $res['status'];
     $dec = json_decode($raw, true);
     if ($httpCode < 200 || $httpCode >= 300) {
         $msg = is_array($dec) ? ($dec['message'] ?? $dec['error'] ?? 'Cashfree request failed') : 'Cashfree request failed';
@@ -694,6 +711,55 @@ function oxyfitUpiPayloadUrl(array $bank, float $amount, string $customerUpi = '
 // ==========================================================================
 // PAYMENT ORDERS CRUD & IDEMPOTENT COMPLETION
 // ==========================================================================
+
+const OXYFIT_PAYMENT_PROOF_MAX_BYTES = 5 * 1024 * 1024;
+
+function oxyfitPaymentProofDir(): string {
+    return dirname(__DIR__, 2) . '/uploads/payment_proofs';
+}
+
+/**
+ * Validates and stores a member-supplied transfer receipt ({name, data: data-URL}).
+ * The type is detected from the file contents, not the client-declared MIME.
+ * Files are served only through the authorised proof download route.
+ */
+function oxyfitStorePaymentProof($proof, string $institutionId): ?array {
+    if (!is_array($proof) || trim((string)($proof['data'] ?? '')) === '') return null;
+    $data = (string)$proof['data'];
+    $comma = strpos($data, ',');
+    $raw = base64_decode($comma !== false ? substr($data, $comma + 1) : $data, true);
+    if ($raw === false || $raw === '') throw new InvalidArgumentException('Payment proof could not be read.');
+    if (strlen($raw) > OXYFIT_PAYMENT_PROOF_MAX_BYTES) throw new InvalidArgumentException('Payment proof must be 5 MB or smaller.');
+    $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf'];
+    $mime = '';
+    if (function_exists('finfo_buffer')) {
+        $fi = finfo_open(FILEINFO_MIME_TYPE);
+        $mime = (string)finfo_buffer($fi, $raw);
+    } elseif (strncmp($raw, '%PDF', 4) === 0) {
+        $mime = 'application/pdf';
+    } elseif (strncmp($raw, "\x89PNG", 4) === 0) {
+        $mime = 'image/png';
+    } elseif (strncmp($raw, "\xFF\xD8\xFF", 3) === 0) {
+        $mime = 'image/jpeg';
+    }
+    if (!isset($allowed[$mime])) throw new InvalidArgumentException('Payment proof must be a JPG, PNG, WEBP image or a PDF.');
+    $safeInst = preg_replace('/[^A-Za-z0-9_\-]/', '', $institutionId) ?: 'inst';
+    $dir = oxyfitPaymentProofDir() . '/' . $safeInst;
+    if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) throw new RuntimeException('Proof storage is unavailable.');
+    $deny = oxyfitPaymentProofDir() . '/.htaccess';
+    if (!is_file($deny)) @file_put_contents($deny, "Require all denied\nDeny from all\n");
+    $stored = 'p_' . bin2hex(random_bytes(16)) . '.' . $allowed[$mime];
+    if (@file_put_contents($dir . '/' . $stored, $raw) === false) throw new RuntimeException('Payment proof could not be saved.');
+    $name = preg_replace('/[^\w .\-()]/u', '', (string)($proof['name'] ?? 'proof')) ?: 'proof';
+    return ['storedName' => $safeInst . '/' . $stored, 'name' => mb_substr($name, 0, 120), 'mime' => $mime, 'size' => strlen($raw), 'sha256' => hash('sha256', $raw), 'uploadedAt' => gmdate('c')];
+}
+
+function oxyfitPaymentProofPath(array $proof): ?string {
+    $rel = (string)($proof['storedName'] ?? '');
+    if (!preg_match('#^[A-Za-z0-9_\-]+/p_[a-f0-9]{32}\.(jpg|png|webp|pdf)$#', $rel)) return null;
+    $path = oxyfitPaymentProofDir() . '/' . $rel;
+    return is_file($path) ? $path : null;
+}
 
 function oxyfitCreatePaymentOrder(PDO $db, array $opts): array {
     $orderId = trim((string)($opts['id'] ?? 'ord_' . bin2hex(random_bytes(8))));

@@ -614,6 +614,7 @@ class OxyfitPdfCanvas {
     public array $lineColor = [0.886, 0.910, 0.941];
     public array $soft = [0.973, 0.980, 0.988];
     public array $accent = [0.855, 0.035, 0.176];
+    public ?array $footerLines = null;
     public function rgb(array $c): string { return sprintf('%.3F %.3F %.3F', $c[0], $c[1], $c[2]); }
     public function text(string $str, float $x, float $y, float $size = 9.0, bool $bold = false, ?array $color = null, bool $rightAlign = false): void {
         if ($rightAlign) $x = max(28.0, $x - strlen($str) * $size * 0.5);
@@ -652,7 +653,7 @@ class OxyfitPdfCanvas {
         return $out;
     }
     public function footer(): void {
-        $fl = oxyfitPdfTemplateFooterLines();
+        $fl = $this->footerLines ?: oxyfitPdfTemplateFooterLines();
         $fy = 66.0;
         $this->line(36, 82, 559, 82, $this->lineColor, 0.6);
         foreach ($fl as $idx => $fline) {
@@ -675,6 +676,7 @@ class OxyfitPdfCanvas {
 
 function oxyfitInvoiceTemplatePdf(array $data): string {
     $c = new OxyfitPdfCanvas();
+    if (!empty($data['footerLines'])) $c->footerLines = array_values(array_map('strval', $data['footerLines']));
     $logo = null;
     $logoFile = oxyfitPdfFindLogoFile();
     if ($logoFile) $logo = oxyfitPdfPngInfo($logoFile);
@@ -691,7 +693,8 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
             $c->text('Continued', 100, $y - 8, 9, false, $c->muted);
         } else {
             $c->text((string)($data['supplierName'] ?? 'CONZEX GLOBAL PRIVATE LIMITED'), 100, $y - 4, 9.5, true, $c->ink);
-            $c->text('Trading as Oxyfit', 100, $y - 16, 7.8, false, $c->muted);
+            $tagline = (string)($data['supplierTagline'] ?? 'Trading as Oxyfit');
+            if ($tagline !== '') $c->text($tagline, 100, $y - 16, 7.8, false, $c->muted);
         }
         $c->line(36, 766, $W - 36, 766, $c->accent, 1.6);
     };
@@ -719,6 +722,10 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
     $y -= 24;
     $metaRow($y, 'Currency', (string)($data['currency'] ?? 'INR'), 36, 145);
     $metaRow($y, 'Supplier GSTIN', (string)($data['supplierGstin'] ?? '27AAMCC0247J1ZK'), 320, 430);
+    if (!empty($data['placeOfSupply'])) {
+        $y -= 24;
+        $metaRow($y, 'Place of supply', (string)$data['placeOfSupply'], 36, 145);
+    }
 
     $y -= 34;
     $fromLines = array_values(array_filter(array_map('strval', (array)($data['fromLines'] ?? []))));
@@ -773,16 +780,17 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
     $y -= 18;
 
     $totalsStart = $y;
-    $labels = ['Subtotal', 'Tax rate', 'Tax amount', 'TOTAL DUE'];
-    $values = [
-        $fmt($data['subtotal'] ?? 0),
-        (string)($data['taxRateLabel'] ?? '0%'),
-        $fmt($data['taxAmount'] ?? 0),
-        $fmt($data['totalDue'] ?? 0),
-    ];
+    $labels = ['Subtotal', 'Tax rate', 'Tax amount'];
+    $values = [$fmt($data['subtotal'] ?? 0), (string)($data['taxRateLabel'] ?? '0%'), $fmt($data['taxAmount'] ?? 0)];
+    foreach ((array)($data['taxLines'] ?? []) as $tl) {
+        $labels[] = '  ' . (string)$tl[0];
+        $values[] = $fmt($tl[1]);
+    }
+    $labels[] = 'TOTAL DUE';
+    $values[] = $fmt($data['totalDue'] ?? 0);
     $ty = $totalsStart;
     foreach ($labels as $idx => $label) {
-        $isTotal = $idx === 3;
+        $isTotal = $idx === count($labels) - 1;
         if ($isTotal) {
             $c->rect(340, $ty - 8, 219, 20, $c->soft);
             $c->line(340, $ty + 12, 559, $ty + 12, $c->lineColor, 0.6);
@@ -814,6 +822,7 @@ function oxyfitInvoiceTemplatePdf(array $data): string {
 
 function oxyfitPayslipTemplatePdf(array $data): string {
     $c = new OxyfitPdfCanvas();
+    if (!empty($data['footerLines'])) $c->footerLines = array_values(array_map('strval', $data['footerLines']));
     $logo = null;
     $logoFile = oxyfitPdfFindLogoFile();
     if ($logoFile) $logo = oxyfitPdfPngInfo($logoFile);
@@ -822,8 +831,9 @@ function oxyfitPayslipTemplatePdf(array $data): string {
 
     $c->logo($logo, 36, 790, 28.0);
     $c->text('PAYSLIP', $W - 36, 784, 22, true, $c->accent, true);
-    $c->text('CONZEX GLOBAL PRIVATE LIMITED', 100, 786, 9.5, true, $c->ink);
-    $c->text('Trading as Oxyfit', 100, 774, 7.8, false, $c->muted);
+    $c->text((string)($data['employer'] ?? 'CONZEX GLOBAL PRIVATE LIMITED'), 100, 786, 9.5, true, $c->ink);
+    $employerTagline = (string)($data['employerTagline'] ?? 'Trading as Oxyfit');
+    if ($employerTagline !== '') $c->text($employerTagline, 100, 774, 7.8, false, $c->muted);
     $c->line(36, 762, $W - 36, 762, $c->accent, 1.6);
 
     $metaRow = static function (float $yy, string $label, string $value, float $x, float $vx) use ($c): void {

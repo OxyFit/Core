@@ -1,27 +1,32 @@
 # Test Results
 
-**Execution date:** 2026-12-30  
+**Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
 ## 1. Automated test suites
 
 | Suite | Command | Result |
 |---|---|---|
-| Enterprise functional | `php tests/test_enterprise.php` | **221 passed, 0 failed** |
+| Enterprise functional | `php tests/test_enterprise.php` | **237 passed, 0 failed** |
 | Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **95 passed, 0 failed** |
-| Core regression | `php tests/run_tests.php` | **281 passed, 0 failed** |
+| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook and branch GSTIN checks) | `php tests/run_tests.php` | **301 passed, 0 failed** |
 | Migration/RBAC compatibility | `php tests/test_migration_rbac.php` | **26 passed, 0 failed** |
 | Security policy | `php tests/test_security_policy.php` | **16 passed, 0 failed** |
 | Hardening regressions | `php tests/test_hardening_regressions.php` | **128 passed, 0 failed** |
 | Fitness platform | `php tests/test_fitness_platform.php` | **29 passed, 0 failed** |
-| Deployment engine | `php tests/test_deployment_engine.php` | **225 passed, 0 failed** |
+| Deployment engine | `php tests/test_deployment_engine.php` | **232 passed, 0 failed** |
+| Setup safe recovery & repair | `php tests/test_setup_recovery.php` | **59 passed, 0 failed** |
 | Deployment API | `php tests/test_deployment_api.php` | **37 passed, 0 failed** |
+| Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **130 passed, 0 failed** |
+| Refunds and gateway reconciliation (provider HTTP stubbed; no live gateway) | `php tests/test_refunds.php` | **76 passed, 0 failed** |
+| Branch-wise GST (GSTIN checksum, per-tenant supplier identity, CGST/SGST/IGST split, invoice/PT snapshots, PDFs, payslip employer) | `php tests/test_gst.php` | **38 passed, 0 failed** |
+| Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups) | `node tests/browser_smoke.mjs` | **35 passed, 0 failed** |
 
-All suites exited with code `0`. **Total: 1058 assertions/checks passed, 0 failed.**
+All suites exited with code `0`. **Total: 1404 PHP assertions/checks plus 35 browser checks passed, 0 failed.**
 
 ## 2. Coverage added by enterprise suites
 
-### `tests/test_enterprise.php` (221)
+### `tests/test_enterprise.php` (237)
 - Custom role create/update/duplicate/status, assignment/history, base-role ceiling clamping, legacy compatibility.
 - Geolocation consent, radius boundary, replay, stale timestamp, poor accuracy, invalid/missing payload, overrides scope/expiry, non-sales unaffected, validation logging.
 - CRM ownership bootstrap, handover modes/permanent/temporary/pending approval, auto-return/unavailable owner, actual closer preservation, follow-up realignment, circular guard, automation idempotency/disabled rules, WhatsApp gating, attachments, reports.
@@ -44,15 +49,16 @@ All suites exited with code `0`. **Total: 1058 assertions/checks passed, 0 faile
 ## 3. Static verification
 
 - `php -l` passed for all modified/new PHP files.
-- `node --check assets/enterprise.js` and `node --check app.js` passed.
+- `node --check` passed for `app.js`, `assets/enterprise.js` and `assets/enterprise-modules.js`.
 
 ## 4. Runtime/HTTP/browser smoke
 
 - `GET /` returned HTTP 200 SPA shell with enterprise CSS/JS references.
-- `GET /api/public/system-info` returned 200 JSON with `serverTimestampUtc`, server timezone/offset, version `2.1.0` and graceful public-IP unavailable fallback.
+- `GET /api/public/system-info` returns only `serverTimestampUtc`, `serverTimestampUnix` and `serverTimestampMs` (no IP, timezone, region or version), with `no-store` caching.
 - Unauthenticated `GET /api/health` and `GET /api/enterprise/crm/leads` returned 401 without data.
-- Headless Chrome login page rendered the centered brand header, public IP below the card (`#login-public-ip`) and live local clock (`#login-live-clock`) with no runtime errors; server-time/system-info panel removed.
-- Setup recovery and always-auto-upgrade suites cover verified existing-database recovery, deployment safety gates, version-history sync and automatic cron/post-upload upgrade paths.
+- `tests/browser_smoke.mjs` (headless Chrome, isolated profile and throwaway SQLite database) verifies: the login clock reads `UTC YYYY-MM-DD HH:MM:SS`, has no background/border container and ticks live; no public IP or timezone region is rendered; the Administrator signs in through the real login form; the Administration Overview renders the Business Analytics KPI cards, charts and recent-enquiries table and the period filter refreshes them without a page reload; the Sales Pipeline Board renders stage columns and lead cards with `OXY-LEAD-YYYY-NNNNNN` codes, a stage move updates in place and persists after reload; a bulk coupon batch of 25 lists in the coupon table; and no uncaught JavaScript errors occur.
+- The browser smoke run found and fixed two defects that the PHP suites could not see: the analytics/Kanban/coupon module threw during load because its action registry was initialised after first use (actions never registered), and analytics only mounted on the staff dashboard, not the Administration Overview.
+- Setup recovery/repair and always-auto-upgrade suites cover verified existing-database recovery, non-destructive safe repair of incomplete/legacy schemas (verified backup, additive tables/columns, preserved data, audit row, credential/CSRF/rate-limit/installed-state gates), deployment safety gates, version-history sync and automatic cron/post-upload upgrade paths.
 - Headless Chrome authenticated Administrator login succeeded (`role=admin`, dashboard), `#nav-enterprise-link` opened Enterprise Workspace, `/api/enterprise/dashboard` returned 200, Role Dashboard rendered 23 authorized section buttons from live DB data with **0 console/runtime errors**.
 
 Full manual/runtime evidence: `audit/enterprise/16-manual-testing-results.md`.

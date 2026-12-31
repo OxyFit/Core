@@ -32,6 +32,14 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['crm_automation_runs'] = "CREATE TABLE IF NOT EXISTS crm_automation_runs (id {$pk}, ruleId {$v()} NOT NULL, institutionId {$v()} NOT NULL DEFAULT 'inst_default', entityType {$v(40)} NULL, entityId {$v()} NULL, actionKey {$v(160)} NOT NULL, status {$v(30)} NOT NULL DEFAULT 'executed', detailsJson {$txt} NULL, createdAt {$v(40)} NULL){$suffix}";
     $tables['crm_saved_views'] = "CREATE TABLE IF NOT EXISTS crm_saved_views (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, name {$v(160)} NOT NULL, filtersJson {$txt} NULL, isShared {$int} DEFAULT 0, createdAt {$v(40)} NULL){$suffix}";
     $tables['crm_custom_fields'] = "CREATE TABLE IF NOT EXISTS crm_custom_fields (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', entityType {$v(40)} DEFAULT 'enquiry', fieldKey {$v(80)} NOT NULL, label {$v(160)} NOT NULL, fieldType {$v(30)} DEFAULT 'text', optionsJson {$txt} NULL, isRequired {$int} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_pipelines'] = "CREATE TABLE IF NOT EXISTS crm_pipelines (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', pipelineKey {$v(60)} NOT NULL DEFAULT 'default', name {$v(160)} NOT NULL, isDefault {$int} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_pipeline_stages'] = "CREATE TABLE IF NOT EXISTS crm_pipeline_stages (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', pipelineKey {$v(60)} NOT NULL DEFAULT 'default', stageKey {$v(60)} NOT NULL, label {$v(80)} NOT NULL, color {$v(10)} DEFAULT '#64748B', stageType {$v(20)} NOT NULL DEFAULT 'open', probability {$int} DEFAULT 0, sortOrder {$int} DEFAULT 0, isActive {$int} NOT NULL DEFAULT 1, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_lead_code_sequences'] = "CREATE TABLE IF NOT EXISTS crm_lead_code_sequences (id {$pk}, nextNumber {$int} NOT NULL DEFAULT 1, updatedAt {$v(40)} NULL){$suffix}";
+
+    // ---- Coupons and promotional codes ----
+    $tables['coupons'] = "CREATE TABLE IF NOT EXISTS coupons (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'all', code {$v(60)} NOT NULL, batchId {$v()} NULL, discountType {$v(20)} NOT NULL DEFAULT 'percent', discountValue {$dec} NOT NULL DEFAULT 0, appliesTo {$v(30)} NOT NULL DEFAULT 'any', planId {$v()} NULL, audience {$v(30)} NOT NULL DEFAULT 'any', campaign {$v(120)} NULL, isReferral {$int} DEFAULT 0, referrerStudentId {$v()} NULL, startsAt {$v(40)} NULL, expiresAt {$v(40)} NULL, usageLimit {$int} NULL, perCustomerLimit {$int} DEFAULT 1, usedCount {$int} NOT NULL DEFAULT 0, minPurchase {$dec} DEFAULT 0, maxDiscount {$dec} NULL, status {$v(20)} NOT NULL DEFAULT 'active', description TEXT NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['coupon_redemptions'] = "CREATE TABLE IF NOT EXISTS coupon_redemptions (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', couponId {$v()} NOT NULL, code {$v(60)} NOT NULL, customerId {$v()} NULL, customerName {$v(180)} NULL, referenceType {$v(40)} NULL, referenceId {$v()} NULL, orderAmount {$dec} DEFAULT 0, discountAmount {$dec} DEFAULT 0, status {$v(20)} NOT NULL DEFAULT 'redeemed', redeemedBy {$v()} NULL, reversedBy {$v()} NULL, reversedAt {$v(40)} NULL, reason TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['coupon_batches'] = "CREATE TABLE IF NOT EXISTS coupon_batches (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', prefix {$v(30)} NULL, quantity {$int} DEFAULT 0, paramsJson {$txt} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
     $tables['crm_campaigns'] = "CREATE TABLE IF NOT EXISTS crm_campaigns (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(160)} NOT NULL, source {$v(80)} NULL, channel {$v(40)} NULL, budget {$dec} DEFAULT 0, startDate {$v(40)} NULL, endDate {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
 
     // ---- PT confirmation workflow ----
@@ -78,6 +86,11 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['audit_exports'] = "CREATE TABLE IF NOT EXISTS audit_exports (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NULL, format {$v(20)} NOT NULL DEFAULT 'csv', filtersJson {$txt} NULL, rowCount {$int} DEFAULT 0, createdAt {$v(40)} NULL){$suffix}";
     $tables['audit_retention_policy'] = "CREATE TABLE IF NOT EXISTS audit_retention_policy (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', retentionDays {$int} NOT NULL DEFAULT 365, immutable {$int} NOT NULL DEFAULT 1, updatedBy {$v()} NULL, updatedAt {$v(40)} NULL){$suffix}";
 
+    // ---- Payment refunds and gateway reconciliation ----
+    $tables['payment_refunds'] = "CREATE TABLE IF NOT EXISTS payment_refunds (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', paymentOrderId {$v()} NOT NULL, invoiceId {$v()} NULL, studentId {$v()} NULL, studentName {$v(180)} NULL, provider {$v(30)} NOT NULL, method {$v(20)} NOT NULL DEFAULT 'gateway', amount {$dec} NOT NULL DEFAULT 0, currency {$v(10)} NOT NULL DEFAULT 'INR', reason TEXT NULL, status {$v(20)} NOT NULL DEFAULT 'requested', requestedBy {$v()} NULL, requestedByName {$v(160)} NULL, decidedBy {$v()} NULL, decidedByName {$v(160)} NULL, decidedAt {$v(40)} NULL, decisionNote TEXT NULL, selfApproved {$int} DEFAULT 0, providerRefundId {$v(120)} NULL, providerStatus {$v(40)} NULL, providerPayload {$txt} NULL, payoutReference {$v(120)} NULL, failureReason TEXT NULL, attempts {$int} NOT NULL DEFAULT 0, lastCheckedAt {$v(40)} NULL, completedAt {$v(40)} NULL, ledgerEntryId {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['payment_reconciliation_runs'] = "CREATE TABLE IF NOT EXISTS payment_reconciliation_runs (id {$pk}, institutionId {$v()} NULL, triggerSource {$v(20)} NOT NULL DEFAULT 'manual', startedBy {$v()} NULL, checkedCount {$int} DEFAULT 0, matchedCount {$int} DEFAULT 0, fixedCount {$int} DEFAULT 0, mismatchCount {$int} DEFAULT 0, errorCount {$int} DEFAULT 0, startedAt {$v(40)} NULL, finishedAt {$v(40)} NULL){$suffix}";
+    $tables['payment_reconciliation_items'] = "CREATE TABLE IF NOT EXISTS payment_reconciliation_items (id {$pk}, runId {$v()} NOT NULL, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', entityType {$v(20)} NOT NULL DEFAULT 'order', entityId {$v()} NOT NULL, provider {$v(30)} NULL, localStatus {$v(30)} NULL, providerStatus {$v(40)} NULL, outcome {$v(20)} NOT NULL, note TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
+
     return $tables;
 }
 
@@ -112,6 +125,19 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $idx['idx_geo_validation_payload'] = ['geo_validation_log', ['payloadHash'], true];
     $idx['idx_geo_override_user'] = ['geo_override_exceptions', ['institutionId', 'userId', 'status', 'expiresAt']];
     $idx['idx_ent_invoice_seq'] = ['ent_invoice_sequences', ['institutionId', 'legalEntityId', 'seriesKey'], true];
+    $idx['idx_crm_pipelines_key'] = ['crm_pipelines', ['institutionId', 'pipelineKey'], true];
+    $idx['idx_crm_stages_key'] = ['crm_pipeline_stages', ['institutionId', 'pipelineKey', 'stageKey'], true];
+    $idx['idx_enquiries_lead_code'] = ['enquiries', ['leadCode'], true];
+    $idx['idx_enquiries_pipeline_stage'] = ['enquiries', ['institutionId', 'pipelineKey', 'stage']];
+    $idx['idx_enquiries_inst_created'] = ['enquiries', ['institutionId', 'createdAt']];
+    $idx['idx_coupons_code'] = ['coupons', ['institutionId', 'code'], true];
+    $idx['idx_coupons_status'] = ['coupons', ['institutionId', 'status', 'expiresAt']];
+    $idx['idx_coupon_redemptions_coupon'] = ['coupon_redemptions', ['couponId', 'status']];
+    $idx['idx_coupon_redemptions_customer'] = ['coupon_redemptions', ['institutionId', 'customerId', 'couponId']];
+    $idx['idx_payment_refunds_order'] = ['payment_refunds', ['paymentOrderId', 'status']];
+    $idx['idx_payment_refunds_inst'] = ['payment_refunds', ['institutionId', 'status', 'createdAt']];
+    $idx['idx_payment_refunds_provider_ref'] = ['payment_refunds', ['provider', 'providerRefundId'], true];
+    $idx['idx_payment_recon_items_run'] = ['payment_reconciliation_items', ['runId', 'outcome']];
     unset($mysql);
     return $idx;
 }
@@ -146,6 +172,30 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
         ['enquiries', 'ownershipStartedAt', 'VARCHAR(40) NULL'],
         ['enquiries', 'archivedAt', 'VARCHAR(40) NULL'],
         ['enquiries', 'estimatedValue', 'DECIMAL(14,2) DEFAULT 0'],
+        ['enquiries', 'leadCode', 'VARCHAR(80) NULL'],
+        ['payment_orders', 'proofJson', 'TEXT NULL'],
+        ['payment_orders', 'reconciledAt', 'VARCHAR(40) NULL'],
+        ['branches', 'gstin', 'VARCHAR(20) NULL'],
+        ['branches', 'gstStateCode', 'VARCHAR(4) NULL'],
+        ['customer_invoices', 'supplierName', 'VARCHAR(160) NULL'],
+        ['customer_invoices', 'supplierGstin', 'VARCHAR(20) NULL'],
+        ['customer_invoices', 'supplierStateCode', 'VARCHAR(4) NULL'],
+        ['customer_invoices', 'placeOfSupply', 'VARCHAR(4) NULL'],
+        ['customer_invoices', 'taxType', 'VARCHAR(10) NULL'],
+        ['customer_invoices', 'cgstAmount', 'DECIMAL(14,2) DEFAULT 0'],
+        ['customer_invoices', 'sgstAmount', 'DECIMAL(14,2) DEFAULT 0'],
+        ['customer_invoices', 'igstAmount', 'DECIMAL(14,2) DEFAULT 0'],
+        ['pt_client_invoices', 'supplierName', 'VARCHAR(160) NULL'],
+        ['pt_client_invoices', 'supplierGstin', 'VARCHAR(20) NULL'],
+        ['pt_client_invoices', 'supplierStateCode', 'VARCHAR(4) NULL'],
+        ['pt_client_invoices', 'placeOfSupply', 'VARCHAR(4) NULL'],
+        ['pt_client_invoices', 'taxType', 'VARCHAR(10) NULL'],
+        ['pt_client_invoices', 'cgstAmount', 'DECIMAL(14,2) DEFAULT 0'],
+        ['pt_client_invoices', 'sgstAmount', 'DECIMAL(14,2) DEFAULT 0'],
+        ['pt_client_invoices', 'igstAmount', 'DECIMAL(14,2) DEFAULT 0'],
+        ['payment_orders', 'reconcileStatus', 'VARCHAR(20) NULL'],
+        ['enquiries', 'pipelineKey', "VARCHAR(60) DEFAULT 'default'"],
+        ['enquiries', 'formSubmissionId', 'VARCHAR(80) NULL'],
         ['enquiry_activities', 'performerId', 'VARCHAR(80) NULL'],
         ['enquiry_activities', 'performerName', 'VARCHAR(160) NULL'],
         ['enquiry_activities', 'ownershipSnapshotJson', 'LONGTEXT NULL'],
@@ -238,6 +288,14 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
     }
     oxyfitEnterpriseEnsureColumns($pdo, $driver);
 
+    // Existing leads keep their already-issued human-readable code as their lead code.
+    try {
+        $pdo->exec("UPDATE enquiries SET leadCode = enquiryId WHERE (leadCode IS NULL OR leadCode = '') AND enquiryId IS NOT NULL AND enquiryId <> ''");
+        $pdo->exec("UPDATE enquiries SET pipelineKey = 'default' WHERE pipelineKey IS NULL OR pipelineKey = ''");
+    } catch (Throwable $e) {
+        error_log('[Enterprise Lead Code Backfill] ' . $e->getMessage());
+    }
+
     foreach (oxyfitEnterpriseIndexes($driver) as $name => $spec) {
         [$table, $cols] = [$spec[0], $spec[1]];
         $unique = !empty($spec[2]);
@@ -275,6 +333,7 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
             'customer_invoices' => ['admin' => ['view','view_financial','create','edit','approve','reject','export','print','download','manage'], 'global_manager' => ['view','view_financial','create','edit','approve','reject','export','print','download'], 'branch_manager' => ['view','view_financial','create','export','print','download']],
             'custom_roles' => ['admin' => ['view','create','edit','delete','assign','manage'], 'global_manager' => ['view']],
             'enterprise_audit' => ['admin' => ['view','export','configure'], 'global_manager' => ['view','export']],
+            'coupons' => ['admin' => ['view','create','edit','delete','export','manage'], 'global_manager' => ['view','create','edit','delete','export'], 'branch_manager' => ['view','create','edit','export'], 'front_desk' => ['view','create']],
         ];
         $startedOwnTx = false;
         if (!$pdo->inTransaction()) {

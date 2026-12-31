@@ -9,6 +9,7 @@ require_once __DIR__ . '/../includes/services/queue.php';
 require_once __DIR__ . '/../includes/services/workflows.php';
 require_once __DIR__ . '/../includes/demo_data.php';
 require_once __DIR__ . '/../includes/deployment.php';
+require_once __DIR__ . '/../includes/services/refunds.php';
 
 $isAuthorizedCron = (php_sapi_name() === 'cli');
 if (!$isAuthorizedCron) {
@@ -51,6 +52,17 @@ if ($db) {
         $jobStats = processPendingJobs($db, 50);
         // Hourly idempotent demo dataset restoration (respects enable/disable + 1h interval).
         $demoStats = oxyfitDemoCronTick($db);
+        try {
+            $lastRecon = (string)($db->query("SELECT MAX(startedAt) FROM payment_reconciliation_runs WHERE triggerSource = 'cron'")->fetchColumn() ?: '');
+            if ($lastRecon === '' || strtotime($lastRecon) <= time() - 900) {
+                $recon = oxyfitReconcilePayments($db, ['institutionId' => null, 'limit' => 20, 'trigger' => 'cron']);
+                if ($recon['stats']['fixed'] + $recon['stats']['mismatch'] + $recon['stats']['error'] > 0) {
+                    logActivity('Payment Reconciliation', "Checked {$recon['stats']['checked']} payment item(s): {$recon['stats']['fixed']} fixed, {$recon['stats']['mismatch']} need review, {$recon['stats']['error']} errors.", 'system', 'cPanel Cron');
+                }
+            }
+        } catch (Throwable $t) {
+            error_log('[Cron Reconciliation Error] ' . $t->getMessage());
+        }
         $demoNote = !empty($demoStats['ran'])
             ? " demo restore: {$demoStats['status']} ({$demoStats['message']})"
             : " demo restore: skipped" . (!empty($demoStats['reason']) ? " ({$demoStats['reason']})" : '');

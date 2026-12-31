@@ -10,7 +10,14 @@ require_once __DIR__ . '/identifiers.php';
 require_once __DIR__ . '/../business_categories.php';
 require_once __DIR__ . '/referrals.php';
 
+require_once __DIR__ . '/crm_pipeline.php';
+
 function generateEnquiryId(PDO $db, $institutionId, $branchId) {
+    try {
+        return oxyfitGenerateLeadCode($db, (string)$institutionId, (string)$branchId);
+    } catch (Throwable $e) {
+        error_log('[CRM] Lead code generation failed: ' . $e->getMessage());
+    }
     try {
         return generateFormattedEcosystemId($db, 'enquiry', $branchId, $institutionId);
     } catch (Throwable $e) {
@@ -82,11 +89,11 @@ function createEnquiry(PDO $db, array $data, array $actor = []) {
     $assignedTo = trim((string)($data['assignedTo'] ?? ''));
     $assignedName = '';
     if ($assignedTo !== '') {
-        $u = $db->prepare("SELECT id, name FROM users WHERE (id = ? OR username = ?) AND institutionId = ? AND role <> 'member' LIMIT 1");
+        $u = $db->prepare("SELECT id, username, name, role, status, institutionId FROM users WHERE (id = ? OR username = ?) AND institutionId = ? AND role <> 'member' LIMIT 1");
         $u->execute([$assignedTo, $assignedTo, $instId]);
         $assignee = $u->fetch(PDO::FETCH_ASSOC);
-        if (!$assignee) {
-            throw new InvalidArgumentException('Assigned staff member was not found in this organisation.');
+        if (!$assignee || !oxyfitIsCrmAssignableUser($assignee)) {
+            throw new InvalidArgumentException('Assigned staff member was not found or cannot be assigned CRM leads.');
         }
         $assignedTo = (string)$assignee['id'];
         $assignedName = (string)$assignee['name'];
@@ -123,6 +130,12 @@ function createEnquiry(PDO $db, array $data, array $actor = []) {
         $ref['salespersonId'] !== '' ? $ref['salespersonId'] : null,
         $ref['salespersonName'] !== '' ? $ref['salespersonName'] : null
     ]);
+    try {
+        $db->prepare("UPDATE enquiries SET leadCode = ?, pipelineKey = COALESCE(NULLIF(pipelineKey, ''), 'default'), formSubmissionId = ? WHERE id = ?")
+            ->execute([$enquiryId, trim((string)($data['formSubmissionId'] ?? '')) ?: null, $id]);
+    } catch (Throwable $e) {
+        error_log('[CRM] Lead code column unavailable: ' . $e->getMessage());
+    }
 
     addEnquiryActivity($db, [
         'enquiryId' => $id,
@@ -173,6 +186,8 @@ function listEnquiries(PDO $db, array $filters = []) {
     if (!empty($filters['status'])) {
         $where[] = 'status = ?';
         $params[] = normalizeEnquiryStatus($filters['status']);
+    } elseif (empty($filters['includeArchived'])) {
+        $where[] = "COALESCE(status, '') <> 'archived'";
     }
     if (!empty($filters['assignedTo'])) {
         $where[] = 'assignedTo = ?';
@@ -267,6 +282,18 @@ function updateEnquiry(PDO $db, $idOrCode, array $patch, array $actor = []) {
     $now = date('c');
     $fields = [];
     $params = [];
+    $instForUsers = (string)($existing['institutionId'] ?? ($actor['institutionId'] ?? 'inst_default'));
+    foreach (['assignedTo', 'ownerUserId'] as $userKey) {
+        if (!array_key_exists($userKey, $patch) || trim((string)$patch[$userKey]) === '') continue;
+        $lookup = $db->prepare("SELECT id, username, name, role, status FROM users WHERE (id = ? OR username = ?) AND institutionId = ? LIMIT 1");
+        $lookup->execute([trim((string)$patch[$userKey]), trim((string)$patch[$userKey]), $instForUsers]);
+        $target = $lookup->fetch(PDO::FETCH_ASSOC);
+        if (!$target || !oxyfitIsCrmAssignableUser($target)) {
+            throw new InvalidArgumentException('Assigned staff member was not found or cannot be assigned CRM leads.');
+        }
+        $patch[$userKey] = (string)$target['id'];
+        if ($userKey === 'assignedTo') $patch['assignedName'] = (string)($target['name'] ?: $target['username']);
+    }
     $allowed = ['name', 'phone', 'email', 'source', 'interest', 'priority', 'assignedTo', 'assignedName', 'ownerUserId', 'nextFollowUpAt', 'notes', 'lostReason', 'branchId'];
     foreach ($allowed as $key) {
         if (array_key_exists($key, $patch)) {

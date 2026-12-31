@@ -98,41 +98,17 @@ function handlePublicRoutes($path, $method) {
         ]);
     }
 
-    // 1b. Public System Info for the login page (client public IP + authoritative server time).
-    // Only public, non-sensitive values are returned. Never exposes server internals, hostnames,
-    // private network addresses or environment details. Failures degrade gracefully.
+    // 1b. Authoritative UTC server time for the login clock. Deliberately returns no client IP,
+    // server timezone, hostname or other infrastructure details.
     if ($path === '/public/system-info' && $method === 'GET') {
         header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         header('Pragma: no-cache');
-        $publicIp = null;
-        try {
-            $candidate = trim((string)getClientIp());
-            if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-                $publicIp = $candidate;
-            }
-        } catch (Throwable $e) {
-            $publicIp = null;
-        }
-        $now = time();
-        $utc = gmdate('Y-m-d\TH:i:s\Z', $now);
-        $tzName = date_default_timezone_get() ?: 'UTC';
-        try {
-            $dt = new DateTime('@' . $now);
-            $dt->setTimezone(new DateTimeZone($tzName));
-            $offset = $dt->format('P');
-        } catch (Throwable $e) {
-            $offset = '+00:00';
-            $tzName = 'UTC';
-        }
+        $nowMs = (int)floor(microtime(true) * 1000);
         jsonResponse([
             'success' => true,
-            'publicIp' => $publicIp,
-            'ipAvailable' => $publicIp !== null,
-            'serverTimestampUtc' => $utc,
-            'serverTimestampUnix' => $now,
-            'serverTimezone' => $tzName,
-            'serverUtcOffset' => $offset,
-            'version' => defined('APP_VERSION') ? APP_VERSION : null,
+            'serverTimestampUtc' => gmdate('Y-m-d\TH:i:s\Z', intdiv($nowMs, 1000)),
+            'serverTimestampUnix' => intdiv($nowMs, 1000),
+            'serverTimestampMs' => $nowMs,
         ]);
     }
 
@@ -1512,6 +1488,7 @@ function handlePublicRoutes($path, $method) {
         $verified = [];
         $event = '';
         $reason = '';
+        $refundEvent = null;
 
         try {
             if ($provider === 'razorpay') {
@@ -1532,7 +1509,10 @@ function handlePublicRoutes($path, $method) {
                     $localOrderId = (string)($orderEntity['receipt'] ?? '');
                 }
                 $txnId = is_array($payEntity) ? (string)($payEntity['id'] ?? '') : '';
-                if (in_array($event, ['payment.captured', 'order.paid'], true)) {
+                $refundEntity = $dec['payload']['refund']['entity'] ?? null;
+                if (strpos($event, 'refund.') === 0 && is_array($refundEntity)) {
+                    $refundEvent = [(string)($refundEntity['id'] ?? ''), (string)($refundEntity['receipt'] ?? ($refundEntity['notes']['oxyfit_refund_id'] ?? '')), (string)($refundEntity['status'] ?? ''), $refundEntity];
+                } elseif (in_array($event, ['payment.captured', 'order.paid'], true)) {
                     $action = 'complete';
                     $amountMinor = is_array($payEntity) ? (int)($payEntity['amount'] ?? 0) : 0;
                     if ($amountMinor <= 0 && is_array($orderEntity)) {
@@ -1562,7 +1542,9 @@ function handlePublicRoutes($path, $method) {
                 $providerOrderId = (string)($obj['id'] ?? '');
                 $localOrderId = (string)($obj['metadata']['order_id'] ?? ($obj['client_reference_id'] ?? ''));
                 $payStatus = strtolower((string)($obj['payment_status'] ?? ''));
-                if (in_array($event, ['checkout.session.completed', 'checkout.session.async_payment_succeeded'], true) && $payStatus === 'paid') {
+                if (in_array($event, ['refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'], true) && ($obj['object'] ?? '') === 'refund') {
+                    $refundEvent = [(string)($obj['id'] ?? ''), (string)($obj['metadata']['oxyfit_refund_id'] ?? ''), (string)($obj['status'] ?? ''), $obj];
+                } elseif (in_array($event, ['checkout.session.completed', 'checkout.session.async_payment_succeeded'], true) && $payStatus === 'paid') {
                     $action = 'complete';
                     $verified = [
                         'transactionId' => (string)($obj['payment_intent'] ?? $providerOrderId),
@@ -1588,7 +1570,10 @@ function handlePublicRoutes($path, $method) {
                 $payObj = is_array($data['payment'] ?? null) ? $data['payment'] : [];
                 $providerOrderId = (string)($orderObj['order_id'] ?? ($dec['data']['order_id'] ?? ''));
                 $localOrderId = (string)($orderObj['order_tags']['orderId'] ?? '');
-                if (in_array($event, ['PAYMENT_SUCCESS_WEBHOOK'], true)) {
+                $refundObj = is_array($data['refund'] ?? null) ? $data['refund'] : null;
+                if ($event === 'REFUND_STATUS_WEBHOOK' && $refundObj !== null) {
+                    $refundEvent = [(string)($refundObj['cf_refund_id'] ?? ''), (string)($refundObj['refund_id'] ?? ''), (string)($refundObj['refund_status'] ?? ''), $refundObj];
+                } elseif (in_array($event, ['PAYMENT_SUCCESS_WEBHOOK'], true)) {
                     $action = 'complete';
                     $verified = [
                         'transactionId' => (string)($payObj['cf_payment_id'] ?? ($payObj['payment_id'] ?? $providerOrderId)),
@@ -1634,6 +1619,12 @@ function handlePublicRoutes($path, $method) {
         } catch (Throwable $e) {
             error_log('[PaymentWebhook] verification failed: ' . $e->getMessage());
             jsonError('Invalid webhook payload or signature.', 400);
+        }
+
+        if ($refundEvent !== null) {
+            require_once __DIR__ . '/../../includes/services/refunds.php';
+            $matched = oxyfitRefundApplyWebhook($db, $provider, $refundEvent[0], $refundEvent[1], $refundEvent[2], $refundEvent[3]);
+            jsonResponse(['success' => true, 'refund' => $matched ? 'applied' : 'ignored']);
         }
 
         $order = oxyfitPublicFindGatewayOrder($db, $provider, $providerOrderId, $localOrderId);

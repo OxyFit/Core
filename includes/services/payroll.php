@@ -10,6 +10,7 @@
  */
 
 require_once __DIR__ . '/../db.php';
+require_once __DIR__ . '/tax.php';
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/identifiers.php';
 require_once __DIR__ . '/pdf.php';
@@ -528,6 +529,7 @@ function oxyfitPayrollGeneratePayslip(PDO $db, string $itemId, array $user): arr
     $branchStmt = $db->prepare("SELECT * FROM branches WHERE institutionId = ? AND (id = ? OR code = ?) LIMIT 1");
     $branchStmt->execute([$instId, $item['branchId'], $item['branchId']]);
     $branch = $branchStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $employerIdentity = oxyfitSupplierIdentity($db, $instId, (string)$item['branchId']);
 
     $now = date('c');
     $started = !$db->inTransaction();
@@ -556,7 +558,9 @@ function oxyfitPayrollGeneratePayslip(PDO $db, string $itemId, array $user): arr
                 'lopDays' => (float)$item['lopDays'],
             ],
             'employer' => [
-                'name' => (string)($org['name'] ?? 'CONZEX GLOBAL PRIVATE LIMITED (Oxyfit)'),
+                'name' => $employerIdentity['legalName'],
+                'legalName' => $employerIdentity['legalName'],
+                'tagline' => $employerIdentity['tagline'],
                 'address' => (string)($org['address'] ?? ''),
                 'branch' => (string)($branch['name'] ?? $item['branchId']),
             ],
@@ -688,11 +692,22 @@ function oxyfitPayrollPayslipPdf(array $payslip): string {
     $periodStart = trim((string)($s['periodStart'] ?? ''));
     $periodEnd = trim((string)($s['periodEnd'] ?? ''));
     $payPeriod = ($periodStart !== '' && $periodEnd !== '') ? ($periodStart . ' - ' . $periodEnd) : (string)($s['month'] ?? '');
-    $employerName = trim((string)($employer['name'] ?? ''));
-    if ($employerName === '' || stripos($employerName, 'CONZEX') === false) $employerName = 'CONZEX GLOBAL PRIVATE LIMITED';
+    if (isset($employer['legalName'])) {
+        $employerName = (string)$employer['legalName'];
+        $employerTagline = (string)($employer['tagline'] ?? '');
+    } else {
+        // Payslips issued before the employer identity was snapshotted.
+        $employerName = '';
+        $employerTagline = null;
+    }
+    $identity = oxyfitSupplierIdentity(getDB(), (string)($payslip['institutionId'] ?? OXYFIT_OPERATOR_INSTITUTION), (string)($payslip['branchId'] ?? ''));
+    if ($employerName === '') $employerName = $identity['legalName'];
+    if ($employerTagline === null) $employerTagline = $identity['tagline'];
 
     return oxyfitPayslipTemplatePdf([
         'employer' => $employerName,
+        'employerTagline' => $employerTagline,
+        'footerLines' => $identity['footerLines'],
         'payPeriod' => $payPeriod,
         'employee' => (string)($emp['name'] ?? ''),
         'payDate' => (string)($payslip['issueDate'] ?? ($s['issueDate'] ?? '')),

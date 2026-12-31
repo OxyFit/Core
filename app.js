@@ -472,6 +472,73 @@ function applySidebarCollapsed(collapsed) {
   });
 }
 
+// Collapsible sidebar groups: a group is a .sidebar-section-label plus the
+// siblings up to the next label (or a container holding labels).
+const SIDEBAR_GROUPS_KEY = 'oxyfit_sidebar_groups';
+
+function sidebarGroupKey(label) {
+  const section = label.closest('[id$="-sidebar-nav"], #administrative-sidebar-section');
+  return (section ? section.id : 'sidebar') + '|' + (label.getAttribute('data-group-key') || label.textContent.trim());
+}
+
+function sidebarGroupState() {
+  try { return JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+
+function sidebarGroupMembers(label) {
+  const members = [];
+  for (let sib = label.nextElementSibling; sib; sib = sib.nextElementSibling) {
+    if (sib.classList.contains('sidebar-section-label') || sib.querySelector('.sidebar-section-label')) break;
+    members.push(sib);
+  }
+  return members;
+}
+
+function applySidebarGroups() {
+  const state = sidebarGroupState();
+  document.querySelectorAll('#desktop-sidebar .sidebar-section-label').forEach(label => {
+    if (!label.dataset.groupReady) {
+      label.dataset.groupReady = '1';
+      label.setAttribute('role', 'button');
+      label.setAttribute('tabindex', '0');
+      label.classList.add('sidebar-group-toggle');
+      const chev = document.createElement('span');
+      chev.className = 'material-symbols-outlined sidebar-group-chevron';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.textContent = 'expand_more';
+      label.appendChild(chev);
+    }
+    const key = sidebarGroupKey(label);
+    const members = sidebarGroupMembers(label);
+    const collapsed = key in state ? !!state[key] : label.getAttribute('data-default-collapsed') === '1';
+    const holdsActive = members.some(m => m.matches('.sidebar-nav-active') || m.querySelector('.sidebar-nav-active'));
+    const hide = collapsed && !holdsActive;
+    members.forEach(m => m.classList.toggle('sidebar-group-hidden', hide));
+    label.classList.toggle('is-collapsed', hide);
+    label.setAttribute('aria-expanded', hide ? 'false' : 'true');
+  });
+}
+window.oxyfitApplySidebarGroups = applySidebarGroups;
+
+function toggleSidebarGroup(label) {
+  const state = sidebarGroupState();
+  state[sidebarGroupKey(label)] = label.getAttribute('aria-expanded') === 'true';
+  try { localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(state)); } catch (e) {}
+  applySidebarGroups();
+}
+
+document.addEventListener('click', (e) => {
+  const label = e.target.closest('#desktop-sidebar .sidebar-section-label');
+  if (label) toggleSidebarGroup(label);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const label = e.target.closest && e.target.closest('#desktop-sidebar .sidebar-section-label');
+  if (!label) return;
+  e.preventDefault();
+  toggleSidebarGroup(label);
+});
+
 window.toggleSidebarCollapse = function (force) {
   const sidebar = document.getElementById('desktop-sidebar');
   if (!sidebar) return;
@@ -529,7 +596,7 @@ function refreshMobileMoreSheet() {
     const memberSec = link.getAttribute('data-member-sec');
     if (!tab) return;
     if (!isTabAllowedForRole(tab, appState.userRole, adminSec)) return;
-    const key = `${tab}|${adminSec || ''}|${memberSec || ''}`;
+    const key = `${tab}|${adminSec || ''}|${memberSec || ''}|${link.getAttribute('data-ent-section') || ''}`;
     if (seen.has(key)) return;
     seen.add(key);
     const clone = link.cloneNode(true);
@@ -2730,6 +2797,7 @@ function applyRolePermissions() {
   const isTenantAdm = isTenantAdminRole(role);
   const isMember = isMemberPortalRole(role);
   applyBusinessCategoryUi();
+  try { window.oxyfitEnterpriseApi?.refreshNav?.(); } catch (e) {}
 
   const opsNav = document.getElementById('operational-sidebar-nav');
   const adminSec = document.getElementById('administrative-sidebar-section');
@@ -3710,13 +3778,24 @@ function setupNavigation() {
   });
 }
 
+function currentEnterpriseSection() {
+  return (window.oxyfitEnterpriseApi && window.oxyfitEnterpriseApi.state && window.oxyfitEnterpriseApi.state.currentSection) || 'dashboard';
+}
+
 function updateSidebarNavHighlight(tabId, adminSec, memberSec = appState.activeMemberSec || 'profile') {
   const mergedStaffAtt = document.getElementById('nav-staff-attendance-link')?.classList.contains('nav-merged');
+  const entSection = tabId === 'enterprise' ? currentEnterpriseSection() : null;
   const markCurrent = (link, isTarget) => {
     if (isTarget) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   };
-  document.querySelectorAll('#operational-sidebar-nav [data-tab]').forEach(link => {
+  document.querySelectorAll('#desktop-sidebar [data-ent-section]').forEach(link => {
+    const isTarget = entSection !== null && link.getAttribute('data-ent-section') === entSection;
+    link.classList.toggle('sidebar-nav-active', isTarget);
+    link.classList.toggle('sidebar-nav-inactive', !isTarget);
+    markCurrent(link, isTarget);
+  });
+  document.querySelectorAll('#operational-sidebar-nav [data-tab]:not([data-ent-section])').forEach(link => {
     const lt = link.getAttribute('data-tab');
     const isTarget = lt === tabId || (mergedStaffAtt && tabId === 'staff-attendance' && lt === 'attendance');
     link.classList.toggle('sidebar-nav-active', isTarget);
@@ -3724,7 +3803,7 @@ function updateSidebarNavHighlight(tabId, adminSec, memberSec = appState.activeM
     markCurrent(link, isTarget);
   });
 
-  document.querySelectorAll('#member-sidebar-nav [data-tab]').forEach(link => {
+  document.querySelectorAll('#member-sidebar-nav [data-tab]:not([data-ent-section])').forEach(link => {
     const ms = link.getAttribute('data-member-sec') || 'profile';
     const isTarget = tabId === 'member-portal' && ms === memberSec;
     link.classList.toggle('sidebar-nav-active', isTarget);
@@ -3732,7 +3811,7 @@ function updateSidebarNavHighlight(tabId, adminSec, memberSec = appState.activeM
     markCurrent(link, isTarget);
   });
 
-  document.querySelectorAll('#administrative-sidebar-section [data-tab]').forEach(link => {
+  document.querySelectorAll('#administrative-sidebar-section [data-tab]:not([data-ent-section])').forEach(link => {
     const lt = link.getAttribute('data-tab');
     const ls = link.getAttribute('data-admin-sec');
     const isTarget = lt === 'admin-settings' ? (tabId === 'admin-settings' && ls === adminSec) : (lt === tabId);
@@ -3770,6 +3849,7 @@ function updateSidebarNavHighlight(tabId, adminSec, memberSec = appState.activeM
   if (document.getElementById('mobile-more-sheet')?.classList.contains('is-open')) {
     refreshMobileMoreSheet();
   }
+  applySidebarGroups();
 }
 
 function switchTab(tabId, pushHistory = true, options = {}) {
@@ -4142,6 +4222,7 @@ function renderAdminDashboard() {
     if (sub) sub.textContent = 'Restricted';
     if (ops) ops.textContent = '••••';
   }
+  if (typeof window.oxyfitRenderDashboardAnalytics === 'function') window.oxyfitRenderDashboardAnalytics();
 }
 
 // A financial record is verified income only when its status is "paid" (case-insensitive).
@@ -4218,6 +4299,7 @@ function renderDashboard() {
     if (st.key === 'due') totalDues += st.dueAmount;
   });
   setT('stat-total-dues-display', `${formatMoney(totalDues)}`);
+  if (typeof window.oxyfitRenderDashboardAnalytics === 'function') window.oxyfitRenderDashboardAnalytics();
 }
 
 // ==========================================
@@ -6204,6 +6286,12 @@ window.deleteScheduleSlot = async function (schedId) {
   }
 };
 
+const GST_STATE_CODES = [['01','Jammu and Kashmir'],['02','Himachal Pradesh'],['03','Punjab'],['04','Chandigarh'],['05','Uttarakhand'],['06','Haryana'],['07','Delhi'],['08','Rajasthan'],['09','Uttar Pradesh'],['10','Bihar'],['11','Sikkim'],['12','Arunachal Pradesh'],['13','Nagaland'],['14','Manipur'],['15','Mizoram'],['16','Tripura'],['17','Meghalaya'],['18','Assam'],['19','West Bengal'],['20','Jharkhand'],['21','Odisha'],['22','Chhattisgarh'],['23','Madhya Pradesh'],['24','Gujarat'],['26','Dadra and Nagar Haveli and Daman and Diu'],['27','Maharashtra'],['29','Karnataka'],['30','Goa'],['31','Lakshadweep'],['32','Kerala'],['33','Tamil Nadu'],['34','Puducherry'],['35','Andaman and Nicobar Islands'],['36','Telangana'],['37','Andhra Pradesh'],['38','Ladakh'],['97','Other Territory']];
+const branchGstFields = (branch = {}) => [
+  { name: 'gstin', label: 'Branch GSTIN (optional; blank uses the organisation GSTIN)', value: branch.gstin || '', placeholder: '15 characters, e.g. 27AAMCC0247J1ZK' },
+  { name: 'gstStateCode', label: 'GST State (set automatically from the GSTIN)', type: 'select', value: branch.gstStateCode || '', options: [{ value: '', label: 'Not set' }, ...GST_STATE_CODES.map(([code, name]) => ({ value: code, label: `${code} - ${name}` }))] }
+];
+
 const BRANCH_IDCARD_BRANDING_FIELDS = [
   { name: 'email', label: 'Branch Contact Email (shown on ID card)', type: 'email' },
   { name: 'logoUrl', label: 'Branch Logo URL / Path (shown on ID card)', type: 'url' },
@@ -6223,6 +6311,7 @@ window.openAddBranchModal = async function () {
       { name: 'state', label: 'State' },
       { name: 'address', label: 'Address' },
       { name: 'phone', label: 'Phone' },
+      ...branchGstFields(),
       ...BRANCH_IDCARD_BRANDING_FIELDS
     ]
   });
@@ -6247,6 +6336,7 @@ window.openEditBranchModal = async function (branchId) {
       { name: 'state', label: 'State', value: branch.state || '' },
       { name: 'address', label: 'Address', value: branch.address || '' },
       { name: 'phone', label: 'Phone', value: branch.phone || '' },
+      ...branchGstFields(branch),
       { name: 'email', label: 'Branch Contact Email (shown on ID card)', type: 'email', value: branch.email || '' },
       { name: 'logoUrl', label: 'Branch Logo URL / Path (shown on ID card)', type: 'url', value: branch.logoUrl || '' },
       { name: 'accentColor', label: 'Accent Color (hex, e.g. #DA092D)', value: branch.accentColor || '#DA092D' },
@@ -6364,6 +6454,7 @@ window.openAddRootBranchModal = async function () {
       { name: 'state', label: 'State' },
       { name: 'address', label: 'Address' },
       { name: 'phone', label: 'Phone' },
+      ...branchGstFields(),
       ...BRANCH_IDCARD_BRANDING_FIELDS
     ]
   });
@@ -6402,6 +6493,7 @@ window.openEditRootBranchModal = async function (branchId) {
       { name: 'state', label: 'State', value: branch.state || '' },
       { name: 'address', label: 'Address', value: branch.address || '' },
       { name: 'phone', label: 'Phone', value: branch.phone || '' },
+      ...branchGstFields(branch),
       { name: 'email', label: 'Branch Contact Email (shown on ID card)', type: 'email', value: branch.email || '' },
       { name: 'logoUrl', label: 'Branch Logo URL / Path (shown on ID card)', type: 'url', value: branch.logoUrl || '' },
       { name: 'accentColor', label: 'Accent Color (hex, e.g. #DA092D)', value: branch.accentColor || '#DA092D' },
@@ -6486,6 +6578,7 @@ window.openAddBranchForInstitutionModal = async function (institutionId) {
       { name: 'state', label: 'State' },
       { name: 'address', label: 'Address' },
       { name: 'phone', label: 'Contact Phone' },
+      ...branchGstFields(),
       { name: 'email', label: 'Contact Email (ID card)', type: 'email' },
       { name: 'logoUrl', label: 'Logo URL / Path (ID card)', type: 'url' },
       { name: 'accentColor', label: 'Accent Color (hex, e.g. #DA092D)' }
@@ -9351,6 +9444,7 @@ function computeNextSemanticVersion(currentVer, bumpType = 'patch') {
 }
 
 async function renderVersionsSection() {
+  if (!document.getElementById('version-history-table-body')) return;
   const res = await apiFetch('/api/admin/versions');
   const data = await res.json().catch(() => ({}));
   const cur = String(data.currentVersion || appState.config.appVersion || window.activeServerVersion || '0.0.0').replace(/^v/i, '').trim() || '0.0.0';
@@ -11885,14 +11979,55 @@ window.setDangerWipeStep = function (stepNum) {
   if (step3) step3.classList.toggle('hidden', stepNum !== 3);
   const b = document.getElementById('wipe-step-badge');
   if (b) b.textContent = `Step ${stepNum} of 3`;
+  if (stepNum === 1) loadDangerWipePreview();
+  const hint = document.getElementById('wipe-phrase-hint');
+  if (hint) hint.textContent = dangerWipeExpectedPhrase();
+  const inp = document.getElementById('wipe-confirm-phrase');
+  if (inp) inp.placeholder = `Type ${dangerWipeExpectedPhrase()}`;
+};
+
+function dangerWipeExpectedPhrase() {
+  const scope = document.getElementById('wipe-scope')?.value || 'crm';
+  return scope === 'all' ? 'DESTROY ALL DATA' : `WIPE ${scope.toUpperCase()} DATA`;
+}
+
+window.loadDangerWipePreview = async function () {
+  const box = document.getElementById('wipe-preview');
+  const instSel = document.getElementById('wipe-institution');
+  if (!box || !instSel) return;
+  if (!instSel.options.length) {
+    const insts = (appState.institutions || []).filter(i => i && i.id);
+    instSel.innerHTML = insts.map(i => `<option value="${escHtml(i.id)}">${escHtml(i.name || i.id)}</option>`).join('') + '<option value="all">All organisations</option>';
+    const own = appState.currentUser?.institutionId;
+    if (own && insts.some(i => i.id === own)) instSel.value = own;
+  }
+  box.textContent = 'Calculating impact…';
+  try {
+    const res = await apiFetch('/api/admin/danger-wipe/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: document.getElementById('wipe-scope')?.value || 'crm', institutionId: instSel.value || 'all' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { box.textContent = data.error || 'Could not calculate the impact.'; return; }
+    const p = data.preview;
+    const rows = p.tables.filter(t => t.rows > 0 || t.skipped).map(t =>
+      `<li><code>${escHtml(t.table)}</code>: ${t.skipped ? `<span class="text-slate-500">${escHtml(t.skipped)}</span>` : `<strong>${t.rows.toLocaleString()}</strong> rows`}</li>`).join('');
+    box.innerHTML = `<strong class="block font-semibold mb-1">${p.totalRows.toLocaleString()} records will be removed (${escHtml(p.scopeLabel)}).</strong>` +
+      (rows ? `<ul class="list-disc pl-5 space-y-0.5">${rows}</ul>` : '<p>No matching records.</p>') +
+      `<strong class="block font-semibold mt-2 text-slate-800">Always kept:</strong><ul class="list-disc pl-5 space-y-0.5 text-slate-700">${p.retained.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>`;
+  } catch (e) {
+    box.textContent = 'Could not calculate the impact.';
+  }
 };
 
 window.validateWipeStep2 = function () {
   const inp = document.getElementById('wipe-confirm-phrase');
   const phrase = (inp?.value || '').trim().toUpperCase();
   if (inp) inp.value = phrase;
-  if (phrase !== 'DESTROY ALL DATA') {
-    showLightbox({ title: 'Phrase Mismatch', message: 'Please type exact phrase: DESTROY ALL DATA', type: 'warning' });
+  const expected = dangerWipeExpectedPhrase();
+  if (phrase !== expected) {
+    showLightbox({ title: 'Phrase Mismatch', message: `Please type the exact phrase: ${expected}`, type: 'warning' });
     return;
   }
   setDangerWipeStep(3);
@@ -12109,6 +12244,22 @@ function paymentRowOpenAttrs(type, id) {
   return `data-payment-open="${t}" data-payment-id="${escHtml(String(id || ''))}" tabindex="0" role="link" aria-label="Open member profile for this ${type === 'partial' ? 'partial payment request' : 'payment'}" onclick="if(!event.target.closest('button,a,input,.oxy-row-actions'))openPaymentVerificationContext('${t}','${jsId}')" onkeydown="if((event.key==='Enter'||event.key===' ')&&!event.target.closest('button,a,input,.oxy-row-actions')){event.preventDefault();openPaymentVerificationContext('${t}','${jsId}');}"`;
 }
 
+window.openPaymentOrderProof = async function (orderId) {
+  try {
+    const res = await apiFetch(`/api/admin/payment-orders/${encodeURIComponent(orderId)}/proof`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showLightbox({ title: 'Payment Proof', message: data.error || 'The payment proof could not be opened.', type: 'error' });
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    showLightbox({ title: 'Payment Proof', message: 'Network error while loading the payment proof.', type: 'error' });
+  }
+};
+
 function renderAdminPaymentOrdersTable(errorMessage = '') {
   const tbody = document.getElementById('admin-payment-orders-table-body');
   if (!tbody) return;
@@ -12141,6 +12292,10 @@ function renderAdminPaymentOrdersTable(errorMessage = '') {
         items.push({ icon: 'cancel', label: 'Reject Payment', danger: true, onclick: `rejectPaymentOrder('${escHtmlJs(id)}')` });
       }
       if (st === 'paid' && recorded) items.push({ icon: 'receipt_long', label: 'View Receipt', onclick: `openReceiptModal('${escHtmlJs(recorded)}')` });
+      if (st === 'paid' && typeof window.oxyfitOpenRefund === 'function' && (isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole) || canUserAccessModule('financials', 'refund'))) {
+        items.push({ icon: 'currency_exchange', label: 'Refund Payment', onclick: `oxyfitOpenRefund('${escHtmlJs(id)}')` });
+      }
+      if (Number(o.hasProof) === 1) items.push({ icon: 'attach_file', label: 'View Payment Proof', onclick: `openPaymentOrderProof('${escHtmlJs(id)}')` });
       if (o.studentId) items.push({ icon: 'person', label: 'Open Member', onclick: `openStudentProfileFromOrder('${escHtmlJs(o.studentId)}','${escHtmlJs(id)}','order')` });
       const amount = Number(o.finalPaid ?? o.orderAmount ?? 0);
       rows.push({ ts: String(o.createdAt || ''), html: `
@@ -12313,9 +12468,18 @@ window.saveTaxSettings = async function () {
   } catch (_) { showToast('Network error — tax settings not saved.'); }
 };
 
+// Mirrors oxyfitIsCrmAssignableUser(): the platform owner and member/portal accounts are never assignable.
+function isCrmAssignableUserJs(u) {
+  if (!u) return false;
+  const role = normalizeRoleKey(u.role || '');
+  if (['root', 'super_admin', 'platform_admin', 'member', 'student', 'candidate'].includes(role)) return false;
+  if (String(u.username || '').toLowerCase() === 'root') return false;
+  return !isMemberPortalRole(u.role);
+}
+
 function salespersonOptionsHtml(selectedId = '', selectedName = '') {
   const users = (appState.users || [])
-    .filter(u => !isMemberPortalRole(u.role) && String(u.status || 'active').toLowerCase() !== 'retired')
+    .filter(u => isCrmAssignableUserJs(u) && String(u.status || 'active').toLowerCase() !== 'retired')
     .slice()
     .sort((a, b) => String(a.name || a.username || '').localeCompare(String(b.name || b.username || '')));
   const selVal = String(selectedId || '');
@@ -13502,7 +13666,7 @@ function renderMemberPayModePanels() {
   const custWrap = document.getElementById('mp-pay-customer-upi-wrap');
   if (custWrap) custWrap.classList.toggle('hidden', mode !== 'upi');
 
-  // Ref / UTR wraps: bank_transfer and netbanking show Transaction/UTR
+  // Ref / UTR + proof: manual bank transfer only. Net banking runs through the gateway checkout.
   const refWrap = document.getElementById('mp-pay-ref-wrap');
   const refInput = document.getElementById('mp-pay-ref');
   const refLabel = document.getElementById('mp-pay-ref-label');
@@ -13510,16 +13674,10 @@ function renderMemberPayModePanels() {
   const curAmount = parseFloat(amtInput ? amtInput.value : '0') || 0;
   const order = appState.memberUpiOrder;
   const matchingOrder = Boolean(order && Number(order.amount) === curAmount);
-  const isRefMode = mode === 'bank_transfer' || mode === 'netbanking';
   if (refWrap && refInput) {
-    refWrap.classList.toggle('hidden', !isRefMode);
-    if (mode === 'netbanking') {
-      refInput.placeholder = 'Enter Net Banking UTR / Reference';
-      if (refLabel) refLabel.innerHTML = 'Net Banking Reference / UTR * <span class="font-normal text-slate-400">(net banking only)</span>';
-    } else {
-      refInput.placeholder = 'Enter Bank/UPI Reference (UTR)';
-      if (refLabel) refLabel.innerHTML = 'Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span>';
-    }
+    refWrap.classList.toggle('hidden', mode !== 'bank_transfer');
+    refInput.placeholder = 'Enter Bank Transfer UTR / Reference';
+    if (refLabel) refLabel.innerHTML = 'Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span>';
   }
   const orderNote = document.getElementById('mp-upi-order-note');
   const payNowBtn = document.getElementById('mp-upi-pay-now-btn');
@@ -13551,7 +13709,7 @@ function renderMemberPayModePanels() {
   });
   const bankBtn = document.getElementById('mp-btn-pay-bank');
   if (bankBtn) {
-    bankBtn.textContent = mode === 'upi' ? 'Pay Now' : (mode === 'netbanking' ? 'Submit Net Banking Payment' : 'Submit Bank / UPI Payment');
+    bankBtn.textContent = mode === 'upi' ? 'Pay Now' : (mode === 'netbanking' ? 'Continue to Net Banking' : 'Submit Bank Transfer');
     bankBtn.classList.toggle('hidden', availableModes.length === 0 || (mode === 'gateway' && gwShow) || (mode === 'upi' && matchingOrder));
     bankBtn.disabled = availableModes.length === 0;
   }
@@ -13953,7 +14111,7 @@ window.openGatewayCheckout = function (data, amount) {
         currency: data.currency || 'INR',
         name: instName,
         description: 'Fee Payment',
-        prefill: { name: '', email: '', contact: '' },
+        prefill: Object.assign({ name: '', email: '', contact: '' }, data.preferredMethod === 'netbanking' ? { method: 'netbanking' } : {}),
         theme: { color: '#059669' },
         handler: (resp) => {
           if (appState.gatewayOrder) appState.gatewayOrder.razorpayPaymentId = resp.razorpay_payment_id;
@@ -14434,24 +14592,48 @@ function setupSupportAndMemberPortalHandlers() {
       return;
     }
 
-    // netbanking — disabled check + Transaction / UTR Reference required
-    if (mode === 'netbanking' && !netbankingEnabled) {
-      showLightbox({ title: 'Net Banking Disabled', message: 'Net Banking payments are currently disabled for this institution.', type: 'error' }); return;
+    if (mode === 'netbanking') {
+      if (!netbankingEnabled) {
+        showLightbox({ title: 'Net Banking Unavailable', message: 'Net Banking is not available for this organisation. Please use UPI or bank transfer.', type: 'error' }); return;
+      }
+      const okNb = await showCustomConfirm({ title: 'Pay by Net Banking', message: `Continue to secure checkout to pay ${formatMoney(amount)} by net banking?`, confirmText: 'Continue', type: 'info' });
+      if (!okNb) return;
+      const resNb = await apiFetch('/api/member/payments/initiate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount, paymentMode: 'netbanking' })
+      });
+      const dataNb = await resNb.json().catch(() => ({}));
+      if (!resNb.ok || !dataNb.success) {
+        showLightbox({ title: 'Payment Error', message: dataNb.error || 'Could not start net banking checkout.', type: 'error' }); return;
+      }
+      openGatewayCheckout(dataNb, amount);
+      return;
     }
     // bank_transfer — disabled check + Transaction / UTR Reference required
     if (mode === 'bank_transfer' && !bankTransferEnabled) {
       showLightbox({ title: 'Bank Transfer Disabled', message: 'Bank transfer payments are currently disabled for this institution.', type: 'error' }); return;
     }
-    if (!txRef) { showToast(mode === 'netbanking' ? 'Enter the Net Banking UTR / Reference received after your net banking transfer.' : 'Enter the Transaction / UTR Reference received after your bank transfer.'); return; }
+    if (!txRef) { showToast('Enter the Transaction / UTR Reference received after your bank transfer.'); return; }
     const ok2 = await showCustomConfirm({
-      title: mode === 'netbanking' ? 'Confirm Net Banking Payment' : 'Confirm Bank / UPI Payment',
-      message: `Submit ${mode === 'netbanking' ? 'net banking' : 'bank transfer'} of ${formatMoney(amount)} with Ref #${txRef}${customerUpi ? ` (payer: ${customerUpi})` : ''}?`,
+      title: 'Confirm Bank Transfer',
+      message: `Submit bank transfer of ${formatMoney(amount)} with Ref #${txRef}${customerUpi ? ` (payer: ${customerUpi})` : ''}? It stays pending until the administration verifies it.`,
       confirmText: 'Submit Payment',
       type: 'info'
     });
     if (!ok2) return;
+    let proof = null;
+    const proofFile = document.getElementById('mp-pay-proof')?.files?.[0];
+    if (proofFile) {
+      if (proofFile.size > 5 * 1024 * 1024) { showToast('Payment proof must be 5 MB or smaller.'); return; }
+      proof = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve({ name: proofFile.name, data: fr.result });
+        fr.onerror = () => reject(new Error('Could not read the selected file.'));
+        fr.readAsDataURL(proofFile);
+      }).catch(err => { showToast(err.message); return undefined; });
+      if (proof === undefined) return;
+    }
     const res = await apiFetch('/api/member/payments/initiate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount, paymentMode: mode, transactionRef: txRef, customerUpi })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount, paymentMode: mode, transactionRef: txRef, customerUpi, proof })
     });
     const data = await res.json();
     if (res.ok && data.success) {
@@ -14459,7 +14641,7 @@ function setupSupportAndMemberPortalHandlers() {
       appState.memberUpiOrder = null;
       renderMemberPayModePanels();
       if (String(data.status || '') === 'pending') {
-        showLightbox({ title: 'Payment Submitted — Awaiting Verification', message: data.message || `Your ${mode === 'netbanking' ? 'net banking' : 'bank transfer'} reference has been submitted and is awaiting verification by the administration.`, type: 'info' });
+        showLightbox({ title: 'Payment Submitted — Awaiting Verification', message: data.message || 'Your bank transfer reference has been submitted and is awaiting verification by the administration.', type: 'info' });
       } else {
         showLightbox({ title: 'Payment Recorded', message: data.message || 'Fee payment recorded.', type: 'success' });
       }
@@ -14567,14 +14749,15 @@ function setupSupportAndMemberPortalHandlers() {
     e.preventDefault();
     const phrase = (document.getElementById('wipe-confirm-phrase')?.value || '').trim().toUpperCase();
     const rootPassword = document.getElementById('wipe-root-password')?.value || '';
-    const purgeBackups = !!document.getElementById('wipe-purge-backups')?.checked;
+    const scope = document.getElementById('wipe-scope')?.value || 'crm';
+    const institutionId = document.getElementById('wipe-institution')?.value || 'all';
     const submitBtn = e.target.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     try {
       const res = await apiFetch('/api/admin/danger-wipe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmPhrase: phrase, rootPassword, purgeBackups })
+        body: JSON.stringify({ confirmPhrase: phrase, rootPassword, scope, institutionId })
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
@@ -14583,7 +14766,7 @@ function setupSupportAndMemberPortalHandlers() {
         setDangerWipeStep(1);
         await loadDatabase();
         await renderAllViews();
-        showLightbox({ title: 'System Deep Cleaned', message: data.message || 'Database reset completed.', type: 'success' });
+        showLightbox({ title: 'Business Data Wiped', message: data.message || 'Wipe completed.', type: 'success' });
       } else {
         showLightbox({ title: 'Wipe Blocked', message: data.error || `Danger Zone wipe failed (HTTP ${res.status}).`, type: 'error' });
       }
@@ -14835,7 +15018,7 @@ async function loseEnquiry(id) {
 function openEnquiryCreateModal() {
   const inputCls = 'w-full mt-1 rounded-lg border border-slate-200 px-2 py-1.5';
   const staffOpts = (appState.users || [])
-    .filter(u => String(u.role || '').toLowerCase() !== 'member' && String(u.status || 'active').toLowerCase() === 'active')
+    .filter(u => isCrmAssignableUserJs(u) && String(u.status || 'active').toLowerCase() === 'active')
     .map(u => `<option value="${escHtml(u.id)}">${escHtml(u.name || u.username)} (${escHtml(u.role || '')})</option>`).join('');
   showLightbox({
     title: 'New Enquiry',
@@ -16189,7 +16372,11 @@ async function demoDataPostAction(url, body, successFallback) {
     showToast(data.message || successFallback);
   } catch (e) {
     showLightbox({ title: 'Demo Data Action Failed', message: 'Network error while contacting the server.', type: 'error' });
+    return;
   }
+  // Pull the changed records into the dashboards and module lists without a page reload.
+  try { await loadDatabase(); } catch (e) {}
+  if (typeof window.oxyfitRenderDashboardAnalytics === 'function') window.oxyfitRenderDashboardAnalytics(true);
 }
 
 window.demoDataImport = async function () {
@@ -16559,6 +16746,7 @@ function loadFormIntoBuilder(form) {
   set('fb-timezone', form?.timezone || 'UTC');
   set('fb-max-submissions', form?.maxSubmissions ?? 0);
   chk('fb-one-per-member', !!form?.onePerMember);
+  chk('fb-create-crm-lead', !!(form?.settings && form.settings.createCrmLead));
   const theme = form?.theme || {};
   set('fb-theme-primary', theme.primaryColor || '');
   set('fb-theme-secondary', theme.secondaryColor || '');
@@ -16702,6 +16890,9 @@ function collectFormPayload() {
     timezone: (document.getElementById('fb-timezone')?.value || 'UTC').trim() || 'UTC',
     maxSubmissions: Math.max(0, parseInt(document.getElementById('fb-max-submissions')?.value || '0', 10) || 0),
     onePerMember: !!document.getElementById('fb-one-per-member')?.checked,
+    settings: Object.assign({}, (oxyForms.forms.find(f => f.id === oxyForms.currentId) || {}).settings || {}, {
+      createCrmLead: !!document.getElementById('fb-create-crm-lead')?.checked
+    }),
     theme,
     fields: oxyForms.fields
   };
@@ -16713,19 +16904,39 @@ function collectFormPayload() {
 window.saveCurrentForm = async function () {
   const payload = collectFormPayload();
   const btn = document.getElementById('forms-save-btn');
-  if (!payload.title || payload.title.length < 2) { showToast('Form title is required.'); return; }
-  if (!payload.fields.length) { showToast('Add at least one field to the form.'); return; }
+  if (!payload.title || payload.title.length < 2) { showToast('Form title is required.'); return false; }
+  if (!payload.fields.length) { showToast('Add at least one field to the form.'); return false; }
   if (btn) btn.disabled = true;
   const wasNew = !oxyForms.currentId;
-  const { res, data } = await platformApi('/api/forms', { method: wasNew ? 'POST' : 'PUT', body: payload });
-  if (btn) btn.disabled = false;
+  let res, data;
+  try {
+    ({ res, data } = await platformApi('/api/forms', { method: wasNew ? 'POST' : 'PUT', body: payload }));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
   if (!res.ok || !data.success) {
     showLightbox({ title: 'Form Save Failed', message: data.error || (data.fieldErrors && Object.values(data.fieldErrors).join(' ')) || 'Could not save form.', type: 'error' });
-    return;
+    return false;
   }
   oxyForms.dirty = false;
   oxyForms.currentId = data.form.id;
   showToast(data.message || 'Form saved.');
+  await loadFormsSection();
+  return true;
+};
+
+window.archiveCurrentForm = async function () {
+  const cur = oxyForms.forms.find(f => f.id === oxyForms.currentId);
+  if (!oxyForms.currentId || !cur) { showToast('Open a saved form first.'); return; }
+  const ok = typeof showCustomConfirm === 'function'
+    ? await showCustomConfirm({ title: 'Archive form', message: `Archive "${cur.title}"? It stops accepting submissions and is hidden from the list. Existing submissions are kept.`, type: 'confirm', confirmText: 'Archive', cancelText: 'Cancel' })
+    : confirm(`Archive "${cur.title}"? Existing submissions are kept.`);
+  if (!ok) return;
+  const { res, data } = await platformApi(`/api/forms?id=${encodeURIComponent(oxyForms.currentId)}`, { method: 'DELETE' });
+  if (!res.ok || !data.success) { showLightbox({ title: 'Archive Failed', message: data.error || 'Could not archive the form.', type: 'error' }); return; }
+  oxyForms.currentId = null;
+  oxyForms.dirty = false;
+  showToast(data.message || 'Form archived.');
   await loadFormsSection();
 };
 
@@ -16734,7 +16945,7 @@ window.publishCurrentForm = async function () {
   const current = oxyForms.forms.find(f => f.id === oxyForms.currentId);
   if (!current) { showToast('Save the form before publishing.'); return; }
   const action = current.status === 'published' ? 'unpublish' : 'publish';
-  if (oxyForms.dirty) await saveCurrentForm();
+  if (oxyForms.dirty && !(await saveCurrentForm())) return;
   const { res, data } = await platformApi('/api/forms/publish', { method: 'POST', body: { id: oxyForms.currentId, action } });
   if (!res.ok || !data.success) { showLightbox({ title: 'Publish Failed', message: data.error || 'Could not update form status.', type: 'error' }); return; }
   showToast(data.message || 'Form status updated.');
@@ -16744,7 +16955,7 @@ window.publishCurrentForm = async function () {
 window.toggleCurrentFormClosed = async function () {
   const cur = oxyForms.forms.find(f => f.id === oxyForms.currentId) || oxyForms.currentForm;
   if (!oxyForms.currentId || !cur) { showToast('Save the form first.'); return; }
-  if (oxyForms.dirty) await saveCurrentForm();
+  if (oxyForms.dirty && !(await saveCurrentForm())) return;
   const isClosed = !!cur.closedAt;
   if (!isClosed && !confirm('Close this form? Visitors will see a clear closed message and submissions will be rejected until you reopen it.')) return;
   const body = { id: oxyForms.currentId, action: isClosed ? 'reopen' : 'close', reason: 'manual' };

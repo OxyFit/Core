@@ -1675,15 +1675,28 @@ function handleCommsAdminRoutes($path, $method) {
         jsonResponse(['success' => true, 'message' => "Account @{$target['username']} unlocked."]);
     }
 
-    // 8. Root Danger Zone Deep-Clean Reset Wizard
-    if ($path === '/admin/danger-wipe' && $method === 'POST') {
+    // 8. Root Danger Zone: scoped business-data wipe (schema, users, configuration and legal records are kept)
+    if (($path === '/admin/danger-wipe' || $path === '/admin/danger-wipe/preview') && $method === 'POST') {
+        require_once __DIR__ . '/../../includes/services/danger_zone.php';
         $user = requireRoot();
         $body = getJsonBody();
+        $scope = strtolower(trim((string)($body['scope'] ?? 'all'))) ?: 'all';
+        if ($scope !== 'all' && !isset(oxyfitDangerScopes()[$scope])) jsonError('Unknown wipe scope.', 400);
+        $wipeInst = trim((string)($body['institutionId'] ?? 'all')) ?: 'all';
+        if ($wipeInst !== 'all') {
+            $instCheck = $db->prepare("SELECT id FROM institutions WHERE id = ? LIMIT 1");
+            $instCheck->execute([$wipeInst]);
+            if (!$instCheck->fetchColumn()) jsonError('Organisation not found.', 404);
+        }
+        if ($path === '/admin/danger-wipe/preview') {
+            jsonResponse(['success' => true, 'preview' => oxyfitDangerPreview($db, $scope, $wipeInst), 'scopes' => array_map(static fn($s) => $s['label'], oxyfitDangerScopes())]);
+        }
         $phrase = strtoupper(trim((string)($body['confirmPhrase'] ?? '')));
         $password = (string)($body['rootPassword'] ?? '');
+        $expectedPhrase = oxyfitDangerPhrase($scope);
 
-        if ($phrase !== 'DESTROY ALL DATA') {
-            jsonError("Exact confirmation phrase 'DESTROY ALL DATA' is required.", 400);
+        if ($phrase !== $expectedPhrase) {
+            jsonError("Exact confirmation phrase '{$expectedPhrase}' is required.", 400);
         }
         // Always require live password confirmation for irreversible wipe (step-up alone is not enough).
         if ($password === '') {
@@ -1692,65 +1705,39 @@ function handleCommsAdminRoutes($path, $method) {
         $stmt = $db->prepare("SELECT password FROM users WHERE id = ? LIMIT 1");
         $stmt->execute([$user['id']]);
         $storedHash = (string)$stmt->fetchColumn();
+        $stmt->closeCursor();
         if (!oxyfitVerifyStoredPassword($password, $storedHash)) {
             logAudit('security', 'danger_wipe_denied', 'system', 'wipe', 'Root password verification failed during Danger Zone wipe attempt.', [], $user);
             jsonError('Invalid password. Wipe aborted.', 403);
         }
         oxyfitMarkRootStepUp();
 
-        $currentToken = getRequestBearerToken();
-        $wipeTables = [
-            'activity_logs', 'audit_logs', 'email_logs', 'whatsapp_logs', 'notifications',
-            'job_queue', 'workflow_execution_logs', 'workflow_logs', 'automation_workflows', 'support_ticket_events', 'support_tickets',
-            'training_schedules', 'belt_exams', 'custom_applications', 'application_forms', 'pending_admissions',
-            'financial_ledger', 'staff_salaries', 'expenses', 'vendors', 'financials',
-            'staff_attendance', 'attendance', 'students', 'smtp_profiles', 'email_templates',
-            'whatsapp_configs', 'message_templates', 'rbac_policies', 'user_branches',
-            'version_history', 'rate_limits'
-        ];
-
-        $driver = getDbDriverName();
-        if ($driver === 'sqlite') {
-            try { $db->exec("PRAGMA foreign_keys = OFF;"); } catch (Throwable $e) {}
+        // A verified backup is mandatory; the wipe is aborted if it cannot be created.
+        require_once __DIR__ . '/../../includes/deployment.php';
+        $backup = oxyfitDeploymentBackupCreate(['pdo' => $db, 'backupType' => 'pre_wipe', 'actorUsername' => (string)($user['username'] ?? 'root')]);
+        if (empty($backup['ok'])) {
+            logAudit('system', 'danger_zone_wipe_aborted', 'database', $wipeInst, 'Danger Zone wipe aborted: pre-wipe backup failed.', ['scope' => $scope, 'error' => (string)($backup['error'] ?? '')], $user);
+            jsonError('Wipe aborted because a verified backup could not be created: ' . ($backup['error'] ?? 'unknown error'), 500);
         }
+
         try {
-            dbRunInTransaction(function (PDO $tx) use ($wipeTables, $currentToken) {
-                foreach ($wipeTables as $t) {
-                    try {
-                        $tx->exec("DELETE FROM {$t}");
-                    } catch (Throwable $e) {}
-                }
-                $tx->exec("DELETE FROM users WHERE LOWER(username) NOT IN ('root', 'admin')");
-                $tx->exec("DELETE FROM branches WHERE NOT (institutionId = 'inst_default' AND (isDefault = 1 OR id = 'HQ'))");
-                $tx->exec("DELETE FROM institutions WHERE id != 'inst_default'");
-                $tx->exec("DELETE FROM config");
-                if ($currentToken) {
-                    $sStmt = $tx->prepare("DELETE FROM sessions WHERE token != ?");
-                    $sStmt->execute([$currentToken]);
-                } else {
-                    $tx->exec("DELETE FROM sessions");
-                }
-                seedDefaultSystemData($tx);
-            });
-        } finally {
-            if ($driver === 'sqlite') {
-                try { $db->exec("PRAGMA foreign_keys = ON;"); } catch (Throwable $e) {}
-            }
+            $deleted = oxyfitDangerExecute($db, $scope, $wipeInst);
+        } catch (Throwable $e) {
+            logAudit('system', 'danger_zone_wipe_failed', 'database', $wipeInst, 'Danger Zone wipe rolled back.', ['scope' => $scope, 'error' => $e->getMessage(), 'backupId' => $backup['backupId']], $user);
+            jsonError('Wipe failed and was rolled back. No data was removed. Backup ' . $backup['backupId'] . ' is available.', 500);
         }
-
-        if (!empty($body['purgeBackups'])) {
-            $bDir = __DIR__ . '/../../backups';
-            if (is_dir($bDir)) {
-                foreach (glob($bDir . '/*') ?: [] as $f) {
-                    if (is_file($f)) @unlink($f);
-                }
-            }
-        }
-
-        logAudit('system', 'danger_zone_wipe_completed', 'database', 'all', 'Root executed full Danger Zone Deep Clean & Fresh DB reset.', [], $user);
+        $total = array_sum($deleted);
+        logAudit('system', 'danger_zone_wipe_completed', 'database', $wipeInst,
+            "ROOT wiped {$total} business records (scope: {$scope}, organisation: {$wipeInst}).",
+            ['scope' => $scope, 'institutionId' => $wipeInst, 'deleted' => $deleted, 'backupId' => $backup['backupId']], $user);
         jsonResponse([
             'success' => true,
-            'message' => 'System permanently deep-cleaned. Fresh database initialized with default Root & Admin accounts.'
+            'scope' => $scope,
+            'institutionId' => $wipeInst,
+            'deleted' => $deleted,
+            'totalDeleted' => $total,
+            'backupId' => $backup['backupId'],
+            'message' => "Removed {$total} business records. Users, configuration, organisations, branches, audit logs and issued invoices were kept. Backup {$backup['backupId']} was created first.",
         ]);
     }
 

@@ -18,8 +18,8 @@ $memberId = trim((string)($_GET['id'] ?? ($_GET['studentId'] ?? '')));
   <link rel="icon" type="image/png" href="assets/oxyfit-icon.png" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="styles.css?v=<?= htmlspecialchars(APP_VERSION) ?>" />
+  <link rel="stylesheet" href="assets/vendor/tailwind-public.css" />
   <script>window.OXYFIT_PAGE_SUFFIX = 'ID Verification';</script>
   <script src="assets/public-branding.js" defer></script>
 </head>

@@ -77,12 +77,21 @@ function oxyfitDemoNormalizeInstitution($institutionId): string {
     return $id;
 }
 
+/**
+ * Branch key used by the rest of the application: the branch code (e.g. HQ), falling back to the id.
+ * Writing the internal id here made demo rows invisible to branch-scoped dashboards.
+ */
 function oxyfitDemoDefaultBranch(PDO $db, string $institutionId): string {
     try {
-        $st = $db->prepare("SELECT id FROM branches WHERE institutionId = ? AND LOWER(COALESCE(status, 'active')) = 'active' ORDER BY COALESCE(isDefault, 0) DESC, COALESCE(sortOrder, 1) ASC, id ASC LIMIT 1");
+        $st = $db->prepare("SELECT code, id FROM branches WHERE institutionId = ? AND LOWER(COALESCE(status, 'active')) = 'active' ORDER BY COALESCE(isDefault, 0) DESC, COALESCE(sortOrder, 1) ASC, id ASC LIMIT 1");
         $st->execute([$institutionId]);
-        $id = trim((string)$st->fetchColumn());
-        if ($id !== '') return $id;
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $code = trim((string)($row['code'] ?? ''));
+            if ($code !== '') return $code;
+            $id = trim((string)($row['id'] ?? ''));
+            if ($id !== '') return $id;
+        }
     } catch (Throwable $e) {}
     return 'HQ';
 }
@@ -330,7 +339,8 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
             oxyfitDemoInsertRow($db, 'financials', array_merge($base, [
                 'id' => $fid,
                 'invoiceId' => "DEMO-{$short}-INV-{$n}",
-                'date' => date('Y-m-d', strtotime('-' . $i . ' days')),
+                // Spread across recent months so monthly/quarterly charts have a trend; first two land this month.
+                'date' => date('Y-m-d', strtotime($i < 2 ? ('-' . $i . ' days') : ('-' . ($i - 1) . ' months'))),
                 'studentId' => $sid,
                 'studentName' => $studentNames[$i],
                 'branchId' => $branchId,
@@ -462,10 +472,18 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
         }
 
         // 9. Enquiries (5)
-        $enquiryStatuses = ['new', 'follow_up', 'contacted', 'qualified', 'follow_up'];
+        $enquiryStatuses = ['new', 'follow_up', 'contacted', 'qualified', 'converted'];
+        $enquiryStages = ['new', 'contacted', 'contacted', 'qualified', 'won'];
+        $hasLeadCode = oxyfitDemoColumnExists($db, 'enquiries', 'leadCode');
+        $hasStage = oxyfitDemoColumnExists($db, 'enquiries', 'stage');
+        $hasConvertedAt = oxyfitDemoColumnExists($db, 'enquiries', 'convertedAt');
         foreach ($enquiryStatuses as $i => $status) {
             $n = $i + 1;
-            oxyfitDemoInsertRow($db, 'enquiries', array_merge($base, [
+            $extra = [];
+            if ($hasLeadCode) $extra['leadCode'] = "DEMO-{$short}-ENQ-{$n}";
+            if ($hasStage) $extra['stage'] = $enquiryStages[$i];
+            if ($hasConvertedAt && $status === 'converted') $extra['convertedAt'] = $now;
+            oxyfitDemoInsertRow($db, 'enquiries', array_merge($base, $extra, [
                 'id' => "demo_{$short}_enq_{$n}",
                 'enquiryId' => "DEMO-{$short}-ENQ-{$n}",
                 'branchId' => $branchId,
@@ -477,7 +495,8 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'status' => $status,
                 'priority' => $i % 2 === 0 ? 'normal' : 'high',
                 'assignedName' => 'Demo Staff ' . $n,
-                'nextFollowUpAt' => date('c', strtotime('+' . ($i + 1) . ' days')),
+                // One overdue follow-up so the overdue indicators have something to show.
+                'nextFollowUpAt' => $status === 'converted' ? null : date('c', strtotime($i === 1 ? '-1 day' : '+' . ($i + 1) . ' days')),
                 'notes' => 'Demo CRM enquiry record.',
                 'createdBy' => 'demo_manager',
                 'createdAt' => $now,

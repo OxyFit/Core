@@ -175,13 +175,17 @@ if (php_sapi_name() !== 'cli' && !headers_sent()) {
     if (oxyfit_is_https()) {
         header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
     }
-    // Content-Security-Policy: allow the CDNs/assets the SPA uses, disallow object/plugin + frame embedding
+    // Content-Security-Policy: browser libraries are vendored under assets/vendor, so only payment-provider
+    // and Google font/sign-in origins are allowed. Keep identical to the policy in .htaccess, which
+    // replaces this header on Apache.
     $csp = "default-src 'self'; "
-        . "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://checkout.razorpay.com https://js.stripe.com https://sdk.cashfree.com https://uat.billdesk.com https://pay.billdesk.com; "
-        . "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://checkout.razorpay.com https://uat.billdesk.com https://pay.billdesk.com; "
-        . "font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; "
+        . "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://js.stripe.com https://sdk.cashfree.com https://uat.billdesk.com https://pay.billdesk.com; "
+        . "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://checkout.razorpay.com https://uat.billdesk.com https://pay.billdesk.com; "
+        . "font-src 'self' https://fonts.gstatic.com data:; "
         . "img-src 'self' data: blob: https:; "
-        . "connect-src 'self' https://cdn.jsdelivr.net https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://api.razorpay.com https://lumberjack.razorpay.com https://api.stripe.com https://api.cashfree.com https://api-sandbox.cashfree.com https://pguat.billdesk.io https://api.billdesk.com; "
+        . "media-src 'self' data: blob:; "
+        . "frame-ancestors 'self'; "
+        . "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://api.razorpay.com https://lumberjack.razorpay.com https://api.stripe.com https://api.cashfree.com https://api-sandbox.cashfree.com https://pguat.billdesk.io https://api.billdesk.com; "
         . "frame-src 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://js.stripe.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://pguat.billdesk.io https://api.billdesk.com; "
         . "object-src 'none'; base-uri 'self'; "
         . "form-action 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://pguat.billdesk.io https://api.billdesk.com";

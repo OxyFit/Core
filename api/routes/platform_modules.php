@@ -162,6 +162,53 @@ function oxyfitFormUniqueSlug(PDO $db, string $base, string $excludeId = ''): st
     }
 }
 
+/**
+ * Turns a form response into a CRM enquiry (or a timeline entry on the matching open enquiry).
+ * Never blocks the submission: failures are logged and reported as null.
+ */
+function oxyfitFormCreateCrmLead(PDO $db, array $form, array $clean, string $subId, string $instId, ?string $branchId, string $name, string $email): ?array {
+    require_once __DIR__ . '/../../includes/services/crm.php';
+    $phone = '';
+    $interest = '';
+    foreach ($form['fields'] as $f) {
+        $v = $clean[$f['id']] ?? null;
+        if (!is_string($v) || $v === '') continue;
+        if ($phone === '' && ($f['type'] ?? '') === 'phone') $phone = $v;
+        if ($interest === '' && in_array($f['type'] ?? '', ['dropdown', 'radio'], true) && preg_match('/interest|plan|programme|program|service/i', (string)($f['label'] ?? ''))) $interest = $v;
+    }
+    if ($name === '') $name = $email !== '' ? $email : $phone;
+    if ($name === '' || ($phone === '' && $email === '')) return null;
+    $actor = ['id' => 'system', 'name' => 'Form: ' . ($form['title'] ?? 'Online form'), 'role' => 'system', 'institutionId' => $instId];
+    try {
+        $lead = createEnquiry($db, [
+            'institutionId' => $instId,
+            'branchId' => $branchId ?? '',
+            'name' => $name,
+            'phone' => $phone,
+            'email' => $email,
+            'source' => 'website_form',
+            'interest' => $interest,
+            'notes' => 'Created from form "' . ($form['title'] ?? '') . '".',
+            'formSubmissionId' => $subId,
+        ], $actor);
+        $leadId = is_array($lead) ? (string)($lead['id'] ?? '') : '';
+        $db->prepare("UPDATE dynamic_form_submission_events SET note = ? WHERE submissionId = ? AND action = 'submitted'")
+            ->execute(['Response submitted; CRM enquiry ' . (is_array($lead) ? ($lead['enquiryId'] ?? $leadId) : '') . ' created', $subId]);
+        return ['id' => $leadId, 'created' => true];
+    } catch (EnquiryDuplicateException $e) {
+        $existing = $e->duplicates[0] ?? null;
+        if (!$existing || empty($existing['id'])) return null;
+        try {
+            $db->prepare("INSERT INTO enquiry_activities (id, enquiryId, institutionId, branchId, activityType, subject, note, channel, actorId, actorName, actorRole, metaJson, createdAt) VALUES (?, ?, ?, ?, 'form_submitted', ?, ?, 'web', 'system', ?, 'system', ?, ?)")
+                ->execute([generateUuid('act'), $existing['id'], $instId, $existing['branchId'] ?? $branchId, 'Form response received', 'Submitted form "' . ($form['title'] ?? '') . '".', $actor['name'], json_encode(['formId' => $form['id'], 'submissionId' => $subId]), gmdate('c')]);
+        } catch (Throwable $ignored) {}
+        return ['id' => (string)$existing['id'], 'created' => false];
+    } catch (Throwable $e) {
+        error_log('[FormCrmLead] ' . $e->getMessage());
+        return null;
+    }
+}
+
 function oxyfitFormCleanOptions($raw): array {
     $out = [];
     if (!is_array($raw)) return $out;
@@ -912,6 +959,10 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             jsonError('We could not save your response right now. Please try again shortly.', 500);
         }
         logAudit('forms', 'submission_created', 'dynamic_form_submission', $subId, "New response submitted for form '{$form['title']}' ({$form['id']}).", ['formId' => $form['id'], 'version' => $form['version']], $user, $instId, $branchId);
+        $crmLead = null;
+        if (!empty($form['settings']['createCrmLead'])) {
+            $crmLead = oxyfitFormCreateCrmLead($db, $form, $clean, $subId, $instId, $branchId, $responderName, $responderEmail);
+        }
         try {
             $notifyTo = trim((string)($form['notifyEmail'] ?? ''));
             if ($notifyTo === '' || !filter_var($notifyTo, FILTER_VALIDATE_EMAIL)) {
@@ -1145,9 +1196,14 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             $resetClosed = filter_var($body['reopen'] ?? false, FILTER_VALIDATE_BOOLEAN) === true
                 || array_key_exists('startsAt', $body) || array_key_exists('endsAt', $body)
                 || array_key_exists('maxSubmissions', $body) || array_key_exists('timezone', $body) || array_key_exists('onePerMember', $body);
-            $db->prepare("UPDATE dynamic_forms SET branchId = ?, title = ?, description = ?, status = ?, version = ?, accessMode = ?, allowedRolesJson = ?, requireAuth = ?, allowPublic = ?, submitMessage = ?, notifyEmail = ?, settingsJson = ?, updatedAt = ?, publishedAt = ?, startsAt = ?, endsAt = ?, timezone = ?, maxSubmissions = ?, onePerMember = ?, themeJson = ?, closedAt = ?, closedReason = ? WHERE id = ?")
+            $slug = (string)$row['slug'];
+            $requestedSlug = trim((string)($body['slug'] ?? ''));
+            if ($requestedSlug !== '' && oxyfitFormSlug($requestedSlug, 'form') !== $slug) {
+                $slug = oxyfitFormUniqueSlug($db, $requestedSlug, (string)$row['id']);
+            }
+            $db->prepare("UPDATE dynamic_forms SET slug = ?, branchId = ?, title = ?, description = ?, status = ?, version = ?, accessMode = ?, allowedRolesJson = ?, requireAuth = ?, allowPublic = ?, submitMessage = ?, notifyEmail = ?, settingsJson = ?, updatedAt = ?, publishedAt = ?, startsAt = ?, endsAt = ?, timezone = ?, maxSubmissions = ?, onePerMember = ?, themeJson = ?, closedAt = ?, closedReason = ? WHERE id = ?")
                 ->execute([
-                    $branchId !== '' ? $branchId : null, $title,
+                    $slug, $branchId !== '' ? $branchId : null, $title,
                     array_key_exists('description', $body) ? oxyfitSafeText($body['description'], 2000) : $row['description'],
                     $status, $newVersion, $accessMode, json_encode(array_values(array_unique($allowedRoles))),
                     $requireAuth ? 1 : 0, $allowPublic ? 1 : 0,
@@ -1160,6 +1216,7 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             $db->prepare("INSERT INTO dynamic_form_versions (id, formId, version, schemaJson, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?)")
                 ->execute([generateUuid('frmv'), $row['id'], $newVersion, $schemaPack, $user['id'] ?? '', $now]);
             logAudit('forms', 'form_updated', 'dynamic_form', $row['id'], "Updated form '{$title}' to v{$newVersion}.", ['status' => $status, 'fields' => count($schema['fields'])], $user, $row['institutionId'], $row['branchId']);
+            $row['slug'] = $slug;
             $row['title'] = $title; $row['description'] = array_key_exists('description', $body) ? oxyfitSafeText($body['description'], 2000) : $row['description'];
             $row['status'] = $status; $row['version'] = $newVersion; $row['schemaJson'] = $schemaPack; $row['branchId'] = $branchId !== '' ? $branchId : null;
             $row['accessMode'] = $accessMode; $row['allowedRolesJson'] = json_encode(array_values(array_unique($allowedRoles)));

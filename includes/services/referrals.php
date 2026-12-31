@@ -152,10 +152,14 @@ function oxyfitNormalizeReferralFields(PDO $db, array $input, array $existing = 
     $salespersonName = oxyfitSafeText($pick(['salespersonName'], ''), 150);
     if ($salespersonId !== '') {
         try {
-            $stmt = $db->prepare("SELECT id, staffId, username, name FROM users WHERE institutionId = ? AND (id = ? OR username = ? OR staffId = ?) LIMIT 1");
+            $stmt = $db->prepare("SELECT id, staffId, username, name, role FROM users WHERE institutionId = ? AND (id = ? OR username = ? OR staffId = ?) LIMIT 1");
             $stmt->execute([$institutionId, $salespersonId, $salespersonId, $salespersonId]);
             $u = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($u) {
+            $platformOrMember = $u && (in_array(strtolower((string)($u['role'] ?? '')), ['root', 'super_admin', 'platform_admin', 'member', 'student', 'candidate'], true) || strtolower((string)($u['username'] ?? '')) === 'root');
+            if ($platformOrMember) {
+                $salespersonId = '';
+                $salespersonName = '';
+            } elseif ($u) {
                 $salespersonId = (string)$u['id'];
                 $salespersonName = trim((string)($u['name'] ?? '')) ?: trim((string)($u['username'] ?? '')) ?: $salespersonName;
             }

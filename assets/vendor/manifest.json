@@ -1,0 +1,35 @@
+{
+  "generatedBy": "tools/frontend/vendor.mjs",
+  "files": {
+    "jsQR.js": {
+      "package": "jsqr",
+      "version": "1.4.0",
+      "purpose": "QR decoding for kiosk/attendance camera scans",
+      "integrity": "sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx"
+    },
+    "html2canvas.min.js": {
+      "package": "html2canvas",
+      "version": "1.4.1",
+      "purpose": "DOM snapshot for bug-report screenshots and card images",
+      "integrity": "sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H"
+    },
+    "html2pdf.bundle.min.js": {
+      "package": "html2pdf.js",
+      "version": "0.14.0",
+      "purpose": "Client-side PDF export of receipts and ID cards",
+      "integrity": "sha384-EaWTV/aVUkLz3tfwg3+5ycX7Q/d9ET9ruOKUgUuFIRUCfzHO1eo2J62a844iWPmY"
+    },
+    "tailwind-app.css": {
+      "package": "tailwindcss",
+      "version": "3.4.19",
+      "purpose": "Compiled utility CSS",
+      "integrity": "sha384-18CE0L7Kb2/sS/0Y4GoKbboAkZFXdzJp6hT5frlUk+9kEucfGqZXBPtZM8Il075+"
+    },
+    "tailwind-public.css": {
+      "package": "tailwindcss",
+      "version": "3.4.19",
+      "purpose": "Compiled utility CSS",
+      "integrity": "sha384-YpsBHLVEs9VWg19R5mcABVwMxPB4TvIauh0oEtHGyUOqyDPeF7tP3144V0tuBzGb"
+    }
+  }
+}

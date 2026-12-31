@@ -3,8 +3,9 @@
 
 require_once __DIR__ . '/../../includes/demo_data.php';
 
-function oxyfitDemoRouteInstitution($body = []): string {
-    $inst = trim((string)($body['institutionId'] ?? ($_GET['institutionId'] ?? 'inst_default')));
+function oxyfitDemoRouteInstitution($body = [], ?array $user = null): string {
+    $fallback = (string)($user['institutionId'] ?? '') ?: 'inst_default';
+    $inst = trim((string)($body['institutionId'] ?? ($_GET['institutionId'] ?? $fallback)));
     return oxyfitDemoNormalizeInstitution($inst);
 }
 
@@ -23,7 +24,7 @@ function handleDemoDataRoutes($path, $method) {
 
     if (($path === '/admin/demo-data' || $path === '/admin/demo-data/status') && $method === 'GET') {
         $user = oxyfitDemoRequireRoot();
-        $instId = oxyfitDemoRouteInstitution();
+        $instId = oxyfitDemoRouteInstitution([], $user);
         $status = oxyfitDemoStatus($db, $instId);
         $status['canManage'] = true;
         jsonResponse($status);
@@ -32,7 +33,7 @@ function handleDemoDataRoutes($path, $method) {
     if ($path === '/admin/demo-data/import' && $method === 'POST') {
         $user = oxyfitDemoRequireRoot();
         $body = getJsonBody();
-        $instId = oxyfitDemoRouteInstitution($body);
+        $instId = oxyfitDemoRouteInstitution($body, $user);
         $actor = (string)($user['username'] ?? 'root');
         $res = oxyfitDemoImport($db, $instId, 'manual', $actor, false, 'import');
         if (empty($res['success'])) {
@@ -46,7 +47,7 @@ function handleDemoDataRoutes($path, $method) {
     if ($path === '/admin/demo-data/delete' && $method === 'POST') {
         $user = oxyfitDemoRequireRoot();
         $body = getJsonBody();
-        $instId = oxyfitDemoRouteInstitution($body);
+        $instId = oxyfitDemoRouteInstitution($body, $user);
         $actor = (string)($user['username'] ?? 'root');
         $res = oxyfitDemoDelete($db, $instId, 'manual', $actor);
         if (empty($res['success'])) {
@@ -60,7 +61,7 @@ function handleDemoDataRoutes($path, $method) {
     if (($path === '/admin/demo-data/restore' || $path === '/admin/demo-data/run') && $method === 'POST') {
         $user = oxyfitDemoRequireRoot();
         $body = getJsonBody();
-        $instId = oxyfitDemoRouteInstitution($body);
+        $instId = oxyfitDemoRouteInstitution($body, $user);
         $actor = (string)($user['username'] ?? 'root');
         $runType = $path === '/admin/demo-data/restore' ? 'restore_default' : 'manual_run';
         $source = $path === '/admin/demo-data/restore' ? 'manual_restore_default' : 'manual_run';
@@ -77,7 +78,7 @@ function handleDemoDataRoutes($path, $method) {
     if ($path === '/admin/demo-data/settings' && $method === 'POST') {
         $user = oxyfitDemoRequireRoot();
         $body = getJsonBody();
-        $instId = oxyfitDemoRouteInstitution($body);
+        $instId = oxyfitDemoRouteInstitution($body, $user);
         $enabledRaw = $body['autoRestoreEnabled'] ?? null;
         if (!is_bool($enabledRaw) && !in_array((string)$enabledRaw, ['0', '1', 'true', 'false'], true)) {
             jsonError('autoRestoreEnabled must be true or false.');

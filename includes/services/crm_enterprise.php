@@ -8,6 +8,7 @@
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/crm.php';
+require_once __DIR__ . '/crm_pipeline.php';
 
 function oxyfitCrmNormDate($value): ?string {
     $v = trim((string)$value);
@@ -150,12 +151,12 @@ function oxyfitCrmHandover(PDO $db, array $body, array $user): array {
         if (!$toUser) throw new InvalidArgumentException('Target owner was not found in this organisation.');
         if (strtolower((string)($toUser['status'] ?? 'active')) !== 'active') throw new InvalidArgumentException('Target owner is not active.');
         if (normalizeRoleKey($toUser['role'] ?? '') === 'member') throw new InvalidArgumentException('Members cannot own CRM leads.');
-        if (!oxyfitCanUseCrmRole($toUser)) throw new InvalidArgumentException('Selected user role is not authorised for CRM.');
+        if (!oxyfitIsCrmAssignableUser($toUser)) throw new InvalidArgumentException('Selected user is not authorised to own CRM leads.');
     }
     $tempId = trim((string)($body['temporaryAssigneeId'] ?? ''));
     if ($tempId !== '') {
         $tempUser = oxyfitCrmUserSummary($db, $tempId, $instId);
-        if (!$tempUser || !oxyfitCanUseCrmRole($tempUser)) throw new InvalidArgumentException('Temporary assignee was not found or is not CRM-authorised.');
+        if (!$tempUser || !oxyfitIsCrmAssignableUser($tempUser)) throw new InvalidArgumentException('Temporary assignee was not found or is not CRM-authorised.');
         if (strtolower((string)($tempUser['status'] ?? 'active')) !== 'active') throw new InvalidArgumentException('Temporary assignee is not available.');
         if ($tempId === $fromOwnerId) throw new InvalidArgumentException('Temporary assignee is already the current owner.');
     }
@@ -596,7 +597,7 @@ function oxyfitCrmAutomationApply(PDO $db, string $type, array $params, array $e
             // Prevent automation loops: never reassign back to a user who was owner earlier in this same run chain.
             $visited = $db->prepare("SELECT COUNT(*) FROM crm_automation_runs WHERE entityId = ? AND ruleId = ? AND actionKey LIKE ?");
             $u = oxyfitCrmUserSummary($db, $target, $instId);
-            if (!$u || !oxyfitCanUseCrmRole($u)) return ['skipped' => 'invalid_owner'];
+            if (!$u || !oxyfitIsCrmAssignableUser($u)) return ['skipped' => 'invalid_owner'];
             try {
                 oxyfitCrmHandover($db, ['enquiryId' => $enqId, 'toOwnerId' => $target, 'handoverType' => 'workload_auto', 'reason' => 'Automation rule: ' . $rule['name'], 'autoReturnHours' => (int)($params['autoReturnHours'] ?? 0) ?: null], ['id' => 'system', 'username' => 'automation', 'name' => 'Automation', 'role' => 'root', 'institutionId' => $instId]);
             } catch (Throwable $e) {

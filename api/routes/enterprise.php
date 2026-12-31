@@ -10,6 +10,7 @@ require_once __DIR__ . '/enterprise_crm.php';
 require_once __DIR__ . '/enterprise_pt.php';
 require_once __DIR__ . '/enterprise_finance.php';
 require_once __DIR__ . '/enterprise_admin.php';
+require_once __DIR__ . '/enterprise_growth.php';
 
 function handleEnterpriseRoutes($path, $method) {
     $db = getDB();
@@ -19,6 +20,7 @@ function handleEnterpriseRoutes($path, $method) {
         handleEnterprisePtRoutes($path, $method);
         handleEnterpriseFinanceRoutes($path, $method);
         handleEnterpriseAdminRoutes($path, $method);
+        handleEnterpriseGrowthRoutes($path, $method);
     } catch (GeoRestrictionException $e) {
         jsonResponse(array_merge([
             'success' => false,

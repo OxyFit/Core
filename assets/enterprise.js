@@ -33,7 +33,7 @@
       sysInfoLoaded: false,
       sysInfoPromise: null,
       clockTimer: null,
-      lastZone: '',
+      serverOffsetMs: 0,
       lastOffsetLabel: ''
     },
     cache: {
@@ -251,7 +251,7 @@
    * Login page: public system info, live bottom-right clock, geo consent
    * ===================================================================== */
   function loginShellPresent() {
-    return !!document.getElementById('login-form') || !!document.getElementById('login-public-ip') || !!document.getElementById('login-live-clock');
+    return !!document.getElementById('login-form') || !!document.getElementById('login-live-clock');
   }
 
   function isLoginVisible() {
@@ -280,8 +280,7 @@
     if (ENT.login.sysInfoLoaded || ENT.login.sysInfoPromise) return ENT.login.sysInfoPromise || Promise.resolve();
     if (!loginShellPresent()) return Promise.resolve();
     ENT.login.sysInfoPromise = (function () {
-      var ipEl = document.getElementById('login-public-ip');
-      if (ipEl) ipEl.textContent = 'Checking…';
+      var sentAt = Date.now();
       var ctrl = null;
       var timeoutId = null;
       try {
@@ -299,111 +298,46 @@
         })
         .then(function (data) {
           ENT.login.sysInfoLoaded = true;
-          var ip = data && data.publicIp ? String(data.publicIp) : '';
-          if (ipEl) {
-            ipEl.textContent = ip || 'Unavailable';
-            ipEl.title = ip ? 'Current public IP address' : 'Public IP lookup unavailable on this network';
+          var serverMs = data && Number(data.serverTimestampMs || (data.serverTimestampUnix * 1000));
+          if (serverMs) {
+            // Anchor the clock to the server: offset corrected by half the round-trip time.
+            var receivedAt = Date.now();
+            ENT.login.serverOffsetMs = serverMs + (receivedAt - sentAt) / 2 - receivedAt;
+            updateLiveClock();
           }
         })
         .catch(function () {
           if (timeoutId) clearTimeout(timeoutId);
           ENT.login.sysInfoLoaded = false;
-          if (ipEl) { ipEl.textContent = 'Unavailable'; ipEl.title = 'Public IP could not be determined'; }
+          ENT.login.sysInfoPromise = null;
         });
     })();
     return ENT.login.sysInfoPromise;
   }
 
-  function computeTzInfo(date) {
-    var tz = 'Local';
-    var shortName = '';
-    var offsetLabel = '';
-    try {
-      tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
-    } catch (e) {}
-    try {
-      var parts = new Intl.DateTimeFormat('en-US', { timeZone: tz !== 'Local' ? tz : undefined, timeZoneName: 'short' }).formatToParts(date);
-      for (var i = 0; i < parts.length; i++) {
-        if (parts[i].type === 'timeZoneName') { shortName = parts[i].value; break; }
-      }
-    } catch (e) {}
-    try {
-      var offParts = new Intl.DateTimeFormat('en-US', { timeZone: tz !== 'Local' ? tz : undefined, timeZoneName: 'longOffset' }).formatToParts(date);
-      for (var j = 0; j < offParts.length; j++) {
-        if (offParts[j].type === 'timeZoneName') {
-          var m = /GMT([+-])(\d{1,2})(?::?(\d{2}))?/.exec(offParts[j].value);
-          if (m) offsetLabel = 'UTC' + m[1] + m[2].padStart(2, '0') + ':' + (m[3] || '00');
-          else if (/GMT/.test(offParts[j].value)) offsetLabel = 'UTC+00:00';
-          break;
-        }
-      }
-    } catch (e) {}
-    if (!offsetLabel) {
-      var mins = -date.getTimezoneOffset();
-      var sign = mins >= 0 ? '+' : '-';
-      var abs = Math.abs(mins);
-      offsetLabel = 'UTC' + sign + String(Math.floor(abs / 60)).padStart(2, '0') + ':' + String(abs % 60).padStart(2, '0');
-    }
-    if (!shortName) shortName = offsetLabel;
-    return { tz: tz, shortName: shortName, offsetLabel: offsetLabel };
+  function formatUtcStamp(date) {
+    var p = function (v) { return String(v).padStart(2, '0'); };
+    return 'UTC ' + date.getUTCFullYear() + '-' + p(date.getUTCMonth() + 1) + '-' + p(date.getUTCDate()) +
+      ' ' + p(date.getUTCHours()) + ':' + p(date.getUTCMinutes()) + ':' + p(date.getUTCSeconds());
   }
 
   function updateLiveClock() {
-    var clock = document.getElementById('login-live-clock');
-    if (!clock) return;
-    var now = new Date();
     var tEl = document.getElementById('login-live-clock-time');
-    var zEl = document.getElementById('login-live-clock-zone');
-    if (tEl) {
-      try {
-        tEl.textContent = now.toLocaleTimeString(undefined, {
-          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-        });
-      } catch (e) {
-        tEl.textContent = now.toTimeString().slice(0, 8);
-      }
-    }
-    var info = computeTzInfo(now);
-    if (zEl) {
-      // Prefer the recognised abbreviation (IST, EST, GMT+5:30 etc.) with UTC offset and zone.
-      var label = info.shortName && info.shortName !== info.offsetLabel
-        ? (info.shortName + ' (' + info.offsetLabel + ')')
-        : info.offsetLabel;
-      if (info.tz && info.tz !== 'Local' && info.tz !== info.shortName) label += ' · ' + info.tz;
-      zEl.textContent = label;
-      zEl.title = info.tz + ' — ' + info.offsetLabel;
-    }
-    ENT.login.lastZone = info.tz;
-    ENT.login.lastOffsetLabel = info.offsetLabel;
+    if (!tEl) return;
+    tEl.textContent = formatUtcStamp(new Date(Date.now() + (ENT.login.serverOffsetMs || 0)));
   }
 
   function startLiveClock() {
-    var clock = document.getElementById('login-live-clock');
-    if (!clock) return;
+    if (!document.getElementById('login-live-clock')) return;
     updateLiveClock();
     if (ENT.login.clockTimer) clearInterval(ENT.login.clockTimer);
-    ENT.login.clockTimer = setInterval(function () {
-      updateLiveClock();
-      // Re-check timezone every 20 ticks (handles travel/system timezone changes).
-      if (Date.now() % 20000 < 1100) {
-        try {
-          var tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
-          if (ENT.login.lastZone && tz !== ENT.login.lastZone) updateLiveClock();
-        } catch (e) {}
-      }
-    }, 1000);
+    ENT.login.clockTimer = setInterval(updateLiveClock, 1000);
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') {
         updateLiveClock();
         if (loginShellPresent() && !ENT.login.sysInfoLoaded) loadLoginSystemInfo();
       }
     });
-    window.addEventListener('focus', function () { updateLiveClock(); });
-    try {
-      if (Intl.DateTimeFormat.prototype && Intl.DateTimeFormat.prototype.resolvedOptions) {
-        // no-op: polling above covers environments without a timezonechange event
-      }
-    } catch (e) {}
   }
 
   function wireLoginGeoConsent() {
@@ -638,10 +572,10 @@
   /* =====================================================================
    * Modal system (inside #view-enterprise)
    * ===================================================================== */
+  // Modals mount on <body> so the global sidebar and header cannot paint over them; the
+  // section's click/submit delegation is attached to each modal instead.
   function modalRoot() {
-    var view = document.getElementById('view-enterprise');
-    if (!view) return document.body;
-    return view;
+    return document.body;
   }
 
   function closeEntModal() {
@@ -682,6 +616,8 @@
         '</form>' +
       '</div>';
     modalRoot().appendChild(wrap);
+    wrap.addEventListener('click', entDelegatedClick);
+    wrap.addEventListener('submit', entDelegatedSubmit);
     document.body.classList.add('oxy-ent-modal-open');
     ENT.modalOpen = true;
 
@@ -836,9 +772,9 @@
 
   function statusTone(status) {
     var s = String(status || '').toLowerCase();
-    if (['active', 'won', 'converted', 'completed', 'approved', 'paid', 'confirmed', 'online', 'success', 'resolved', 'present', 'issued', 'sent', 'exported'].indexOf(s) !== -1) return 'green';
-    if (['pending', 'awaiting_client_confirmation', 'awaiting_completion_confirmation', 'scheduled', 'in_progress', 'partially_paid', 'partial', 'draft', 'requested', 'rescheduled', 'awaiting', 'submitted', 'locked'].indexOf(s) !== -1) return 'amber';
-    if (['failed', 'denied', 'rejected', 'cancelled', 'canceled', 'lost', 'overdue', 'disputed', 'client_disputed', 'escalated', 'client_absent', 'trainer_absent', 'inactive', 'void', 'expired', 'archived', 'unqualified'].indexOf(s) !== -1) return 'red';
+    if (['active', 'won', 'converted', 'completed', 'approved', 'paid', 'confirmed', 'online', 'success', 'resolved', 'present', 'issued', 'sent', 'exported', 'succeeded', 'matched', 'fixed'].indexOf(s) !== -1) return 'green';
+    if (['pending', 'awaiting_client_confirmation', 'awaiting_completion_confirmation', 'scheduled', 'in_progress', 'partially_paid', 'partial', 'draft', 'requested', 'rescheduled', 'awaiting', 'submitted', 'locked', 'processing', 'mismatch'].indexOf(s) !== -1) return 'amber';
+    if (['failed', 'denied', 'rejected', 'cancelled', 'canceled', 'lost', 'overdue', 'disputed', 'client_disputed', 'escalated', 'client_absent', 'trainer_absent', 'inactive', 'void', 'expired', 'archived', 'unqualified', 'error'].indexOf(s) !== -1) return 'red';
     if (['qualified', 'proposal', 'negotiation', 'contacted', 'follow_up', 'new', 'open', 'processing'].indexOf(s) !== -1) return 'blue';
     return 'slate';
   }
@@ -982,7 +918,8 @@
       if (!u || !u.id || seen[u.id]) return;
       seen[u.id] = true;
       var role = u.role ? String(u.role) : '';
-      if (opts.crmOnly && (String(role).toLowerCase() === 'member' || String(role).toLowerCase() === 'root')) return;
+      if (opts.crmOnly && ['member', 'root', 'super_admin', 'platform_admin', 'student', 'candidate'].indexOf(String(role).toLowerCase()) !== -1) return;
+      if (opts.crmOnly && String(u.username || '').toLowerCase() === 'root') return;
       out.push({ value: u.id, label: (u.name || u.username || u.id) + (role ? ' — ' + role : '') });
     });
     if (selectedVal && !seen[selectedVal]) out.push({ value: selectedVal, label: selectedVal });
@@ -1021,9 +958,7 @@
     view.className = 'tab-content hidden space-y-5';
     view.innerHTML =
       '<div class="oxy-ent-shell">' +
-        pageHeader('Enterprise Workspace', 'Role dashboard, CRM, PT workflow & finance, payroll, invoices, geo access, RBAC and audit', '') +
         '<div class="oxy-ent-layout">' +
-          '<nav class="oxy-ent-nav" id="oxy-ent-nav" aria-label="Enterprise workspace modules"></nav>' +
           '<div class="oxy-ent-content" id="oxy-ent-content"><div class="oxy-loading"><span class="material-symbols-outlined text-base">progress_activity</span><span>Loading workspace…</span></div></div>' +
         '</div>' +
       '</div>';
@@ -1032,57 +967,53 @@
     return true;
   }
 
-  function injectSidebarLink() {
-    if (document.querySelector('a[data-tab="enterprise"]')) return;
-    var role = rawRole();
-    var isMember = isMemberJs();
-    var isAdminOrRoot = isRootUserJs() || isAdminUserJs();
-    var anchor = document.createElement('a');
-    anchor.href = '#';
-    anchor.setAttribute('data-tab', 'enterprise');
-    anchor.id = 'nav-enterprise-link';
-    anchor.className = 'sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]';
-    anchor.innerHTML = '<span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">workspaces</span><span class="truncate">Enterprise Workspace</span>';
-
+  // Workspace modules live in the global sidebar as collapsible groups (no in-page nav).
+  function sidebarHost() {
     var target = null;
-    var labelText = 'Enterprise';
-    if (isMember) {
-      target = document.getElementById('member-sidebar-nav');
-      labelText = 'My Training & Billing';
-    } else if (isAdminOrRoot) {
-      target = document.getElementById('administrative-sidebar-section');
-    } else {
-      target = document.getElementById('operational-sidebar-nav');
-    }
-    if (!target) {
-      // Fallback: pick any existing sidebar nav to ensure reachability.
-      target = document.getElementById('administrative-sidebar-section') || document.getElementById('operational-sidebar-nav') || document.getElementById('member-sidebar-nav');
-    }
-    if (!target) return;
-    if (isMember) {
-      var lbl = anchor.querySelector('span:last-child');
-      if (lbl) lbl.textContent = labelText;
-    }
-    // Insert enterprise link near the top of the target group, after the section label.
-    var firstLabel = target.querySelector('.sidebar-section-label');
-    if (firstLabel && firstLabel.nextSibling) target.insertBefore(anchor, firstLabel.nextSibling);
-    else target.insertBefore(anchor, target.firstChild);
+    if (isMemberJs()) target = document.getElementById('member-sidebar-nav');
+    else if (isRootUserJs() || isAdminUserJs()) target = document.getElementById('administrative-sidebar-section');
+    else target = document.getElementById('operational-sidebar-nav');
+    return target || document.getElementById('administrative-sidebar-section') || document.getElementById('operational-sidebar-nav') || document.getElementById('member-sidebar-nav');
+  }
 
-    // If we are on the admin sidebar for root/admin, ensure it is not hidden by data-admin-sec filters.
-    if (isAdminOrRoot && !anchor.hasAttribute('data-admin-sec')) {
-      anchor.classList.remove('hidden');
+  // Place (or move, once the role is known) the workspace groups after the host's first group.
+  function placeSidebarBox() {
+    var target = sidebarHost();
+    if (!target) return null;
+    var box = document.getElementById('oxy-ent-sidebar');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'oxy-ent-sidebar';
+      box.className = 'space-y-0.5';
     }
+    if (box.parentNode !== target) {
+      var labels = target.querySelectorAll(':scope > .sidebar-section-label');
+      if (labels.length > 1) target.insertBefore(box, labels[1]);
+      else target.appendChild(box);
+    }
+    return box;
+  }
+
+  function injectSidebarLink() {
+    var fresh = !document.getElementById('oxy-ent-sidebar');
+    renderNav();
+    if (!fresh) return;
     try { if (typeof applyRolePermissions === 'function') applyRolePermissions(); } catch (e) {}
     try { if (typeof refreshMobileMoreSheet === 'function') refreshMobileMoreSheet(); } catch (e) {}
   }
 
+  function workspaceTabActive() {
+    var view = document.getElementById('view-enterprise');
+    return !!view && !view.classList.contains('hidden');
+  }
+
   function renderNav() {
-    var nav = document.getElementById('oxy-ent-nav');
-    if (!nav) return;
+    var box;
     var visible = visibleSections();
-    // If the current section is not visible for this role, fall back to dashboard.
     var currentOk = visible.some(function (s) { return s.key === ENT.currentSection; });
     if (!currentOk) ENT.currentSection = 'dashboard';
+    box = placeSidebarBox();
+    if (!box) return;
     var groups = [];
     var groupMap = {};
     visible.forEach(function (s) {
@@ -1090,65 +1021,79 @@
       if (!groupMap[g]) { groupMap[g] = []; groups.push(g); }
       groupMap[g].push(s);
     });
+    var active = workspaceTabActive();
     var html = '';
     groups.forEach(function (g) {
-      html += '<div class="oxy-ent-nav-group">' + esc(g) + '</div>';
+      html += '<div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2" data-group-key="workspace:' + esc(g) + '" data-default-collapsed="1">' + esc(g === 'Overview' ? (isMemberJs() ? 'My Training & Billing' : 'Workspace') : g) + '</div>';
       groupMap[g].forEach(function (s) {
-        html += '<button type="button" class="oxy-ent-nav-link' + (s.key === ENT.currentSection ? ' is-active' : '') + '" data-ent-section="' + esc(s.key) + '">' +
-          '<span class="material-symbols-outlined" aria-hidden="true">' + esc(s.icon || 'circle') + '</span><span>' + esc(s.label) + '</span></button>';
+        var on = active && s.key === ENT.currentSection;
+        html += '<a href="#" data-tab="enterprise" data-ent-section="' + esc(s.key) + '"' + (s.key === 'dashboard' ? ' id="nav-enterprise-link"' : '') +
+          ' class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px] ' + (on ? 'sidebar-nav-active" aria-current="page"' : 'sidebar-nav-inactive"') + '>' +
+          '<span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">' + esc(s.icon || 'circle') + '</span>' +
+          '<span class="truncate">' + esc(s.label) + '</span></a>';
       });
     });
-    nav.innerHTML = html;
+    box.innerHTML = html;
+    if (typeof window.oxyfitApplySidebarGroups === 'function') window.oxyfitApplySidebarGroups();
   }
+
+  function clearSelection() {
+    Object.keys(ENT.selected).forEach(function (k) { ENT.selected[k] = null; });
+  }
+
+  // Runs before app.js's navigation handler, which then switches to the workspace tab and loads the section.
+  document.addEventListener('click', function (ev) {
+    var link = ev.target.closest && ev.target.closest('a[data-tab="enterprise"][data-ent-section]');
+    if (!link) return;
+    var key = link.getAttribute('data-ent-section');
+    if (key && key !== ENT.currentSection) clearSelection();
+    ENT.currentSection = key || 'dashboard';
+  }, true);
 
   function wireEnterpriseView(view) {
     if (view.dataset.oxyEntWired === '1') return;
     view.dataset.oxyEntWired = '1';
+    view.addEventListener('click', entDelegatedClick);
+    view.addEventListener('submit', entDelegatedSubmit);
+  }
 
-    view.addEventListener('click', function (ev) {
-      var navBtn = ev.target.closest('[data-ent-section]');
-      if (navBtn) {
-        ev.preventDefault();
-        var key = navBtn.getAttribute('data-ent-section');
-        if (key && key !== ENT.currentSection) {
-          ENT.selected.leadId = null;
-          ENT.selected.sessionId = null;
-          ENT.selected.invoiceId = null;
-          ENT.selected.ptInvoiceId = null;
-          ENT.selected.settlementId = null;
-          ENT.selected.periodId = null;
-          ENT.selected.handoverLeadId = null;
-          loadSection(key);
-        }
-        return;
-      }
-      var actionEl = ev.target.closest('[data-ent-action]');
-      if (actionEl) {
-        var act = actionEl.getAttribute('data-ent-action');
-        var fn = ACTIONS[act];
-        if (typeof fn === 'function') {
-          ev.preventDefault();
-          Promise.resolve()
-            .then(function () { return fn(actionEl.dataset || {}, actionEl, ev); })
-            .catch(function (err) { notify((err && err.message) || 'Action failed.', 'error'); });
-        }
-        return;
-      }
-    });
-
-    view.addEventListener('submit', function (ev) {
-      var form = ev.target.closest('form[data-ent-form]');
-      if (!form) return;
+  function entDelegatedClick(ev) {
+    var navBtn = ev.target.closest('[data-ent-section]');
+    if (navBtn) {
       ev.preventDefault();
-      var name = form.getAttribute('data-ent-form');
-      var fn = FORMS[name];
-      if (typeof fn !== 'function') return;
-      Promise.resolve()
-        .then(function () { return fn(form, form.dataset || {}, ev); })
-        .catch(function (err) {
-          notify((err && err.message) || 'Request failed.', 'error');
-        });
-    });
+      var key = navBtn.getAttribute('data-ent-section');
+      if (key && key !== ENT.currentSection) {
+        clearSelection();
+        loadSection(key);
+      }
+      return;
+    }
+    var actionEl = ev.target.closest('[data-ent-action]');
+    if (actionEl) {
+      var act = actionEl.getAttribute('data-ent-action');
+      var fn = ACTIONS[act];
+      if (typeof fn === 'function') {
+        ev.preventDefault();
+        Promise.resolve()
+          .then(function () { return fn(actionEl.dataset || {}, actionEl, ev); })
+          .catch(function (err) { notify((err && err.message) || 'Action failed.', 'error'); });
+      }
+      return;
+    }
+  }
+
+  function entDelegatedSubmit(ev) {
+    var form = ev.target.closest('form[data-ent-form]');
+    if (!form) return;
+    ev.preventDefault();
+    var name = form.getAttribute('data-ent-form');
+    var fn = FORMS[name];
+    if (typeof fn !== 'function') return;
+    Promise.resolve()
+      .then(function () { return fn(form, form.dataset || {}, ev); })
+      .catch(function (err) {
+        notify((err && err.message) || 'Request failed.', 'error');
+      });
   }
 
   async function loadSection(key) {
@@ -4405,6 +4350,7 @@
         field('Email', inputHtml('customerEmail', '', { type: 'email' })) +
         field('Phone', inputHtml('customerPhone', '')) +
         field('GSTIN', inputHtml('customerGstin', '', { maxlength: '15' })) +
+        field('Place of supply', selectHtml('placeOfSupply', (typeof GST_STATE_CODES !== 'undefined' ? GST_STATE_CODES : []).map(function (s) { return { value: s[0], label: s[0] + ' - ' + s[1] }; }), '', { placeholder: 'Automatic (customer GSTIN, else branch state)' })) +
         field('Invoice date *', inputHtml('invoiceDate', todayStr(), { type: 'date', required: true })) +
         field('Due date *', inputHtml('dueDate', shiftDays(7), { type: 'date', required: true })) +
         field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
@@ -4443,6 +4389,7 @@
             customerName: vals.customerName.trim(), customerId: (vals.customerId || '').trim() || undefined,
             billingAddress: (vals.billingAddress || '').trim(), customerEmail: (vals.customerEmail || '').trim(),
             customerPhone: (vals.customerPhone || '').trim(), customerGstin: (vals.customerGstin || '').trim().toUpperCase(),
+            placeOfSupply: (vals.placeOfSupply || '').trim() || undefined,
             branchId: vals.branchId || undefined, legalEntityId: (vals.legalEntityId || 'default').trim(),
             invoiceDate: vals.invoiceDate || todayStr(), dueDate: vals.dueDate || shiftDays(7),
             currency: vals.currency || 'INR', items: items,
@@ -4504,11 +4451,14 @@
     html += card('Totals', detailList([
       ['Subtotal', fmtMoney(inv.subtotal, inv.currency)],
       ['Discount', fmtMoney(inv.discountAmount, inv.currency)],
-      ['Tax', fmtMoney(inv.taxAmount, inv.currency)],
+      ['Tax', fmtMoney(inv.taxAmount, inv.currency) + (inv.taxType === 'intra'
+        ? ' (CGST ' + fmtMoney(inv.cgstAmount, inv.currency) + ' + SGST ' + fmtMoney(inv.sgstAmount, inv.currency) + ')'
+        : inv.taxType === 'inter' ? ' (IGST ' + fmtMoney(inv.igstAmount, inv.currency) + ')' : '')],
+      ['Supplier GSTIN', (inv.supplierGstin || '—') + (inv.placeOfSupply ? ' · Place of supply ' + inv.placeOfSupply : '')],
       ['Invoice total', fmtMoney(inv.total, inv.currency)],
       ['Approved adjustments total', fmtMoney(inv.effectiveTotal, inv.currency)],
       ['Paid', fmtMoney(inv.paidAmount, inv.currency)],
-      ['Balance', '<strong>' + esc(fmtMoney(inv.balance, inv.currency)) + '</strong>']
+      ['Balance', '<strong>' + esc(fmtMoney(inv.balance, inv.currency)) + '</strong>', true]
     ]));
     html += '</div>';
 
@@ -5548,9 +5498,55 @@
       { key: 'custom-roles', label: 'Custom Roles & RBAC', icon: 'admin_panel_settings', group: 'Access & Security', allowed: canSeeCustomRoles, render: renderCustomRoles },
       { key: 'audit', label: 'Audit Explorer', icon: 'policy', group: 'Access & Security', allowed: canSeeAudit, render: renderAudit }
     );
-    // Ensure dashboard renderer for members/others uses the same entry.
+    EXTRA_SECTIONS.forEach(function (s) {
+      var idx = -1;
+      if (s.after) SECTIONS.forEach(function (x, i) { if (x.key === s.after) idx = i; });
+      if (s.before) SECTIONS.forEach(function (x, i) { if (x.key === s.before && idx < 0) idx = i - 1; });
+      if (idx >= 0) SECTIONS.splice(idx + 1, 0, s); else SECTIONS.push(s);
+    });
     return SECTIONS;
   }
+
+  var EXTRA_SECTIONS = [];
+  window.oxyfitEnterpriseApi = {
+    registerSection: function (section) {
+      EXTRA_SECTIONS = EXTRA_SECTIONS.filter(function (s) { return s.key !== section.key; });
+      EXTRA_SECTIONS.push(section);
+      if (ENT.booted) { buildSections(); renderNav(); }
+    },
+    actions: ACTIONS,
+    forms: FORMS,
+    state: ENT,
+    api: entApi,
+    download: entDownload,
+    openModal: entOpenModal,
+    closeModal: closeEntModal,
+    loadSection: loadSection,
+    refreshNav: function () { if (document.getElementById('oxy-ent-sidebar')) renderNav(); },
+    open: function (key) {
+      ENT.currentSection = key;
+      if (typeof switchTab === 'function') switchTab('enterprise');
+      else loadSection(key);
+    },
+    notify: notify,
+    confirm: confirmAction,
+    can: entCan,
+    hasModulePerm: hasModulePerm,
+    role: normRole,
+    isRoot: isRootUserJs,
+    isAdmin: isAdminUserJs,
+    isMember: isMemberJs,
+    isManager: isManagerJs,
+    h: {
+      esc: esc, n: n, fmtNumber: fmtNumber, fmtMoney: fmtMoney, fmtDate: fmtDate, fmtDateInput: fmtDateInput,
+      prettyLabel: prettyLabel, shortId: shortId, qs: qs, activeBranchFilter: activeBranchFilter, getFilter: getFilter,
+      pageHeader: pageHeader, card: card, metricGrid: metricGrid, tableHtml: tableHtml, field: field,
+      inputHtml: inputHtml, selectHtml: selectHtml, textareaHtml: textareaHtml, checkboxHtml: checkboxHtml,
+      badge: badge, statusBadge: statusBadge, emptyHtml: emptyHtml, errorHtml: errorHtml, loadingHtml: loadingHtml,
+      formValues: formValues, branchOptions: branchOptions, userOptions: userOptions, detailList: detailList,
+      timelineHtml: timelineHtml
+    }
+  };
 
   ACTIONS['pt-invoice-view'] = function (ds) {
     if (!ds || !ds.id) return;

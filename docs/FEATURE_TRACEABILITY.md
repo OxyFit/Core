@@ -10,7 +10,7 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | Modal overflow/double-scroll repair | `assets/enterprise.css` bounded `.modal-box` flex layout and scroll containment | CSS inspection, prior responsive checks |
 | Mobile nav/sidebar layering | `assets/enterprise.css`, sidebar injection in `assets/enterprise.js`, `app.js` integration | `node --check`, headless smoke |
 | ROOT display label `ROOT`, internal/non-assignable, hidden from public surfaces | `includes/provisioning.php` normalization; `includes/auth.php` `roleDisplayLabel`; `app.js`; RBAC custom-role protection | `tests/test_enterprise_vapt.php`, `tests/test_migration_rbac.php` |
-| Login public IP below card + live local clock (timezone auto-detected; no server time/system-info panel) | `api/routes/public.php` `/public/system-info`; `index.php` `#login-public-ip` + `#login-live-clock`; `assets/enterprise.js` clock/geo retry | HTTP probe, headless DOM check |
+| Login live clock: plain `UTC YYYY-MM-DD HH:MM:SS` text, server-synchronised, no container, no public IP or timezone region | `api/routes/public.php` `/public/system-info` (UTC timestamps only); `index.php` `#login-live-clock`; `assets/enterprise.js` `formatUtcStamp` | `tests/browser_smoke.mjs` |
 | Brand Kit preserved (19 files/5 backgrounds) | `assets/brandkit/` source assets; `#DA092D`/`#0F172B` tokens; max 10px radius | Asset count/listing, CSS inspection |
 
 ## 2. CRM
@@ -67,8 +67,47 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | 2 km salesperson geofence, consent, replay/stale/accuracy/spoof protections, overrides/logs, non-sales unaffected | `includes/services/geo.php`; login integration in `includes/auth.php`; `/enterprise/geo/*`; frontend geo retry in `app.js`/`enterprise.js` | Geo functional + VAPT tests |
 | Enterprise audit logging/filter/export/retention/redaction/injection protection | `logAudit` in `includes/functions.php`; audit columns/tables; `api/routes/comms_admin.php` `/audit-logs*`; `/enterprise/audit/*` aliases | Audit tests + VAPT assertions |
 
-## 7. Deployment and test traceability
+## 7. Core platform pass (analytics, pipeline board, coupons, Danger Zone)
 
-- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`.
+| Requirement | Implementation | Verification |
+|---|---|---|
+| Admin dashboard analytics with Today/This week/This month/Last month/Quarterly/Yearly/Custom ranges, branch scope, permission-gated finance/CRM figures, recent leads table | `includes/services/analytics.php`; `api/routes/enterprise_growth.php` `/enterprise/analytics`; `assets/enterprise-modules.js` `oxyfitRenderDashboardAnalytics` (Administration Overview and staff dashboard) | `tests/test_core_platform.php`, `tests/browser_smoke.mjs` |
+| Kanban pipeline board: drag-and-drop and keyboard/select moves, server validation, revert on failure, configurable stages | `includes/services/crm_pipeline.php`; `/enterprise/crm/board`, `/enterprise/crm/stages`; `assets/enterprise-modules.js` `renderCrmBoard`/`kbMove` | `tests/test_core_platform.php`, `tests/browser_smoke.mjs` |
+| Lead codes `OXY-LEAD-YYYY-NNNNNN`, ROOT-configurable, concurrency-safe, never reused | `includes/services/crm_pipeline.php` sequence allocator; `/enterprise/crm/lead-code-format` | `tests/test_core_platform.php` |
+| ROOT excluded from CRM assignee/owner/handover lists | `includes/services/crm_enterprise.php` `oxyfitIsCrmAssignableUser`; `app.js` `isCrmAssignableUserJs` | `tests/test_enterprise_vapt.php`, `tests/test_core_platform.php` |
+| Coupons: single, bulk (collision-safe), validate, redeem/reverse, CSV export, tenant/branch isolation | `includes/services/coupons.php`; `api/routes/enterprise_growth.php` | `tests/test_core_platform.php`, `tests/browser_smoke.mjs` |
+| Form builder submissions create/attach CRM enquiries | `api/routes/platform_modules.php` `oxyfitFormCreateCrmLead`; form setting `createCrmLead` | `tests/test_core_platform.php` |
+| Demo data visible on dashboards after import | `includes/demo_data.php` (branch code, current-month dates, lead codes/stages) | `tests/test_core_platform.php` |
+| Danger Zone: scoped wipe of business data only, tenant scope, ROOT re-authentication, typed phrase, mandatory verified backup, single transaction, audit retained | `includes/services/danger_zone.php`; `api/routes/comms_admin.php` `/admin/danger-wipe(/preview)` | `tests/test_core_platform.php`, `tests/run_tests.php` |
+| Manual bank transfer proof upload (content-type sniffed, 5 MB cap, random file names, access-controlled download, audited) | `includes/services/payments.php` `oxyfitStorePaymentProof`; `api/routes/support_member.php` `/admin/payment-orders/{id}/proof`; `app.js` member pay form + `openPaymentOrderProof` | `tests/test_core_platform.php` |
+| Obsolete Institutions and Version & Releases admin pages removed (tenancy infrastructure retained) | `index.php`, `app.js` | `tests/run_tests.php` |
+
+## 7a. Refunds and gateway reconciliation
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Full and partial refunds, capped at paid minus refunds in flight | `oxyfitRefundRequest` (`includes/services/refunds.php`), row lock on MySQL | `tests/test_refunds.php` §1 |
+| Request → approval (maker-checker), rejection with reason, cancellation | `oxyfitRefundDecide`, `oxyfitRefundCancel`; `financials:refund` / `financials:approve` | `tests/test_refunds.php` §2, `tests/run_tests.php` refund block |
+| Gateway refund initiation (Razorpay, Stripe with idempotency key, Cashfree) | `oxyfitGatewayRefundCreate` via `oxyfitPaymentHttp` | `tests/test_refunds.php` §3–4 (stubbed HTTP) |
+| Refund status, failed refunds, retry, signed refund webhooks | `oxyfitRefundRefresh`, `oxyfitRefundSubmitToGateway`, `oxyfitRefundApplyWebhook`, `/public/payment-webhook/{provider}` | `tests/test_refunds.php` §3–4; forged signature 400 in `tests/run_tests.php` |
+| Original records preserved; one ledger debit per refund | `oxyfitRefundMarkSucceeded` (`refund:{id}` reference key) | `tests/test_refunds.php` §2–3 |
+| Reconciliation and transaction matching | `oxyfitReconcilePayments` (manual + `api/cron.php` every 15 min), review list for mismatches | `tests/test_refunds.php` §5, browser smoke |
+| Net revenue in analytics | `refunds` series/KPI in `includes/services/analytics.php` | `tests/test_refunds.php` §6 |
+| UI | Finance → Refunds, Finance → Payment Reconciliation; "Refund Payment" row action in Payments | `tests/browser_smoke.mjs` |
+
+## 7b. Branch-wise GST
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| GSTIN validation (format, state code, check digit) | `oxyfitGstinValid` (`includes/services/tax.php`) | `tests/test_gst.php` §1 |
+| Branch GSTIN and state, same PAN as organisation, Administrator-only | `oxyfitValidateBranchGst`; `/branches` POST/PUT in `api/routes/core.php`; branch forms in `app.js` | `tests/test_gst.php` §4, `tests/run_tests.php` GST block |
+| CGST/SGST versus IGST by supplier state and place of supply | `oxyfitGstSplit`; invoice form place-of-supply list | `tests/test_gst.php` §2, §5; browser smoke |
+| Supplier identity per tenant/branch (operator identity only for the operator) | `oxyfitSupplierIdentity`, `oxyfitInvoiceSupplierBlock` | `tests/test_gst.php` §3, §6 |
+| Snapshot on issue (customer and PT invoices) | `oxyfitInvoiceCreate`, `oxyfitPtCreateClientInvoice` | `tests/test_gst.php` §5–6 |
+| PDFs: template tax rows kept, split rows added, tenant footer | `oxyfitInvoiceTemplatePdf`, `oxyfitPayslipTemplatePdf` (`includes/services/pdf.php`) | `tests/test_gst.php` §6–7, `tests/test_enterprise.php` template checks |
+
+## 8. Deployment and test traceability
+
+- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/browser_smoke.mjs`.
 - Release artifacts: `scripts/package-release.sh`; combined archive `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS.zip`.
 - Full evidence and residual limits: `docs/TEST_RESULTS.md`, `docs/SECURITY_VAPT_REPORT.md`, `docs/KNOWN_LIMITATIONS.md`, `audit/enterprise/`.

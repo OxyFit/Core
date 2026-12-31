@@ -2551,7 +2551,19 @@ function oxyfitDeploymentBackupDatabaseSqlite(PDO $pdo, string $destFile, array 
             $pdo->exec('VACUUM INTO ' . $quoted);
         } catch (Throwable $vacErr) {
             if (is_file($destFile)) @unlink($destFile);
-            if (!oxyfitDeploymentCopyFile($liveFile, $destFile)) {
+            // The request connection may still hold open statements ("SQL statements in progress").
+            // A fresh connection sees the same committed data including WAL frames; a raw file copy may not.
+            $vacuumed = false;
+            try {
+                $fresh = new PDO('sqlite:' . $liveFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                $fresh->exec('PRAGMA busy_timeout = 5000');
+                $fresh->exec('VACUUM INTO ' . $fresh->quote($destFile));
+                $fresh = null;
+                $vacuumed = is_file($destFile);
+            } catch (Throwable $freshErr) {
+                if (is_file($destFile)) @unlink($destFile);
+            }
+            if (!$vacuumed && !oxyfitDeploymentCopyFile($liveFile, $destFile)) {
                 throw new RuntimeException('SQLite database could not be copied for backup.');
             }
         }

@@ -1177,7 +1177,7 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'upiBranchLabel' => $effectivePay['upiBranchLabel'] ?? '',
                 'upiEnabled' => !empty($effectivePay['upiEnabled']),
                 'bankTransferEnabled' => !empty($effectivePay['bankTransferEnabled']),
-                'netBankingEnabled' => !empty($effectivePay['netBankingEnabled']),
+                'netBankingEnabled' => oxyfitNetBankingAvailable(['netBankingEnabled' => !empty($effectivePay['netBankingEnabled']) ? 1 : 0], $gwSettings),
                 'paymentInstructions' => $effectivePay['paymentInstructions'] ?? '',
                 'source' => $effectivePay['source'] ?? 'organisation',
                 'inherited' => !empty($effectivePay['inherited']),
@@ -1209,6 +1209,12 @@ function handleSupportAndMemberRoutes($path, $method) {
             jsonError('Unsupported payment mode. Use gateway, upi, netbanking or bank_transfer.', 400);
         }
 
+        if ($mode === 'netbanking') {
+            $nbAvailable = oxyfitNetBankingAvailable(oxyfitLoadInstitutionPaymentInfo($db, $instId), getPaymentGatewaySettings($db));
+            jsonError($nbAvailable
+                ? 'Net Banking is paid through the secure online checkout. Please choose Net Banking in the payment options.'
+                : 'Net Banking is not available for this organisation. Please use UPI or bank transfer.', 400);
+        }
         if ($mode === 'gateway') {
             $gwSettingsLegacy = getPaymentGatewaySettings($db);
             if (!$gwSettingsLegacy['enabled'] || $gwSettingsLegacy['keyId'] === '') {
@@ -1341,6 +1347,11 @@ function handleSupportAndMemberRoutes($path, $method) {
                 jsonError('This transaction reference / UTR has already been submitted.', 400);
             }
             try {
+                $proofMeta = oxyfitStorePaymentProof($body['proof'] ?? null, $instId);
+            } catch (InvalidArgumentException $e) {
+                jsonError($e->getMessage(), 422);
+            }
+            try {
                 // Members cannot self-confirm: create a pending order for admin/manager verification.
                 $orderId = 'ord_' . bin2hex(random_bytes(8));
                 oxyfitCreatePaymentOrder($db, [
@@ -1363,8 +1374,9 @@ function handleSupportAndMemberRoutes($path, $method) {
                     'partialApprovalId' => $partialApproval['id'] ?? null,
                 'createdBy' => $user['username'] ?? 'member'
                 ]);
+                if ($proofMeta) $db->prepare("UPDATE payment_orders SET proofJson = ? WHERE id = ?")->execute([json_encode($proofMeta), $orderId]);
                 logAudit('financials', 'payment_order_created', 'payment_orders', $orderId,
-                    "Member submitted bank transfer of {$amount} (UTR {$txnRef}, pending verification).", [], $user, $instId, $payer['branchId']);
+                    "Member submitted bank transfer of {$amount} (UTR {$txnRef}, pending verification).", ['proofAttached' => (bool)$proofMeta, 'proofSha256' => $proofMeta['sha256'] ?? null], $user, $instId, $payer['branchId']);
                 jsonResponse([
                     'success' => true,
                     'status' => 'pending',
@@ -1379,59 +1391,14 @@ function handleSupportAndMemberRoutes($path, $method) {
             }
         }
 
-        // --- Manual Net Banking: UTR / Transaction reference is mandatory (pending admin verification) ---
+        // --- Net Banking: only through a ready gateway that supports it; never a self-declared manual order ---
+        $preferredMethod = '';
         if ($mode === 'netbanking') {
-            $instNb = oxyfitLoadInstitutionPaymentInfo($db, $instId);
-            if (((int)($instNb['netBankingEnabled'] ?? 1)) !== 1) {
-                jsonError('Net Banking payments are currently disabled for this institution.', 400);
+            if (!oxyfitNetBankingAvailable(oxyfitLoadInstitutionPaymentInfo($db, $instId), getPaymentGatewaySettings($db))) {
+                jsonError('Net Banking is not available for this organisation. Please use UPI or bank transfer.', 400);
             }
-            if ($txnRef === '') {
-                jsonError('Net Banking transaction reference (UTR) is required to submit this payment.', 400);
-            }
-            $dupOrder = $db->prepare("SELECT id FROM payment_orders WHERE institutionId = ? AND transactionRef = ? AND provider IN ('upi','bank_transfer','netbanking') LIMIT 1");
-            $dupOrder->execute([$instId, $txnRef]);
-            $dupFin = $db->prepare("SELECT id FROM financials WHERE institutionId = ? AND referenceKey = ? LIMIT 1");
-            $dupFin->execute([$instId, "txn:{$instId}:{$txnRef}"]);
-            if ($dupOrder->fetchColumn() || $dupFin->fetchColumn()) {
-                jsonError('This transaction reference / UTR has already been submitted.', 400);
-            }
-            try {
-                // Members cannot self-confirm: create a pending order for admin/manager verification.
-                $orderId = 'ord_' . bin2hex(random_bytes(8));
-                oxyfitCreatePaymentOrder($db, [
-                    'id' => $orderId,
-                    'institutionId' => $instId,
-                    'branchId' => $payer['branchId'],
-                    'userId' => $user['id'] ?? null,
-                    'studentId' => $payer['studentId'],
-                    'studentName' => $payer['studentName'],
-                    'provider' => 'netbanking',
-                    'providerMode' => 'manual',
-                    'orderMode' => 'netbanking',
-                    'orderAmount' => $amount,
-                    'discount' => 0,
-                    'finalPaid' => $amount,
-                    'paymentMethod' => 'Net Banking',
-                    'currency' => 'INR',
-                    'transactionRef' => $txnRef,
-                    'customerUpi' => $customerUpi !== '' ? $customerUpi : null,
-                    'partialApprovalId' => $partialApproval['id'] ?? null,
-                'createdBy' => $user['username'] ?? 'member'
-                ]);
-                logAudit('financials', 'payment_order_created', 'payment_orders', $orderId,
-                    "Member submitted net banking payment of {$amount} (UTR {$txnRef}, pending verification).", [], $user, $instId, $payer['branchId']);
-                jsonResponse([
-                    'success' => true,
-                    'status' => 'pending',
-                    'mode' => 'netbanking',
-                    'orderId' => $orderId,
-                    'transactionRef' => $txnRef,
-                    'message' => 'Net Banking payment submitted — awaiting verification by the administration.'
-                ]);
-            } catch (Throwable $e) {
-                error_log('Member net banking order creation failed: ' . $e->getMessage());
-                jsonError('Could not submit net banking payment right now. Please try again.', 500);
-            }
+            $mode = 'gateway';
+            $preferredMethod = 'netbanking';
         }
 
         // --- UPI: generate dynamic UPI payload + pending order ---
@@ -1542,7 +1509,7 @@ function handleSupportAndMemberRoutes($path, $method) {
                 'orderAmount' => $amount,
                 'discount' => 0,
                 'finalPaid' => $amount,
-                'paymentMethod' => ucfirst($provider) . ' Gateway',
+                'paymentMethod' => $preferredMethod === 'netbanking' ? 'Net Banking (' . ucfirst($provider) . ')' : ucfirst($provider) . ' Gateway',
                 'currency' => $currency,
                 'partialApprovalId' => $partialApproval['id'] ?? null,
                 'createdBy' => $user['username'] ?? 'member'
@@ -1708,7 +1675,8 @@ function handleSupportAndMemberRoutes($path, $method) {
             'orderId' => $localOrderId,
             'amountDisplay' => $amount,
             'currency' => $currency,
-            'returnUrl' => $returnUrl
+            'returnUrl' => $returnUrl,
+            'preferredMethod' => $preferredMethod,
         ], $checkout));
     }
 
@@ -2013,7 +1981,7 @@ function handleSupportAndMemberRoutes($path, $method) {
 
         $whereSql = $whereClauses ? ('WHERE ' . implode(' AND ', $whereClauses)) : '';
         try {
-            $stmt = $db->prepare("SELECT id, institutionId, branchId, userId, studentId, studentName, invoiceId, provider, providerMode, orderMode, orderAmount, discount, finalPaid, paymentMethod, upiId, transactionRef, customerUpi, status, currency, failureReason, expiresAt, verifiedAt, recordedInvoiceId, memberConfirmedAt, partialApprovalId, createdBy, createdAt, updatedAt FROM payment_orders {$whereSql} ORDER BY createdAt DESC LIMIT 500");
+            $stmt = $db->prepare("SELECT id, institutionId, branchId, userId, studentId, studentName, invoiceId, provider, providerMode, orderMode, orderAmount, discount, finalPaid, paymentMethod, upiId, transactionRef, customerUpi, status, currency, failureReason, expiresAt, verifiedAt, recordedInvoiceId, memberConfirmedAt, partialApprovalId, createdBy, createdAt, updatedAt, CASE WHEN proofJson IS NOT NULL AND proofJson <> '' THEN 1 ELSE 0 END AS hasProof FROM payment_orders {$whereSql} ORDER BY createdAt DESC LIMIT 500");
             $stmt->execute($params);
             $orders = array_map(function ($o) use ($db) {
                 $o = oxyfitExpireStalePaymentOrder($db, $o);
@@ -2120,6 +2088,28 @@ function handleSupportAndMemberRoutes($path, $method) {
             'branchId' => $record['branchId'] ?? null,
         ];
         jsonResponse($context);
+    }
+
+    if (preg_match('#^/admin/payment-orders/([A-Za-z0-9_\-]+)/proof$#', $path, $pm) && $method === 'GET') {
+        $user = requirePermission('financials', 'view');
+        if (!$db) jsonError('Database unavailable.', 503);
+        $order = oxyfitGetPaymentOrder($db, $pm[1]);
+        if (!$order) jsonError('Payment order not found.', 404);
+        $orderInst = (string)($order['institutionId'] ?? 'inst_default');
+        if (!isRootUser($user) && $orderInst !== (string)($user['institutionId'] ?? 'inst_default')) jsonError('Payment order not found.', 404);
+        assertBranchAccess($user, $order['branchId'] ?? null, $orderInst);
+        $proof = json_decode((string)($order['proofJson'] ?? ''), true);
+        $file = is_array($proof) ? oxyfitPaymentProofPath($proof) : null;
+        if (!$file) jsonError('No payment proof is attached to this order.', 404);
+        logAudit('financials', 'payment_proof_viewed', 'payment_orders', $order['id'], 'Payment proof viewed.', [], $user, $orderInst, $order['branchId'] ?? null);
+        header('Content-Type: ' . $proof['mime']);
+        header('Content-Length: ' . filesize($file));
+        header('Content-Disposition: inline; filename="' . str_replace('"', '', $proof['name']) . '"');
+        header('X-Content-Type-Options: nosniff');
+        header("Content-Security-Policy: default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+        header('Cache-Control: private, no-store');
+        readfile($file);
+        exit;
     }
 
     if ($path === '/admin/payment-orders/verify' && $method === 'POST') {

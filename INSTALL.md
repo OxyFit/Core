@@ -18,18 +18,25 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
 2. Ensure these directories are writable by PHP: `config/`, `uploads/`, `backups/`.
 3. Create a MySQL database and user in cPanel (recommended for production).
 4. Open `https://your-domain.com/setup` (or `/setup.php`).
-5. Complete the first-run configuration in the collapsible 8-step timeline (completed steps collapse, the active step expands automatically, and draft progress is kept in browser session storage):
-   - Environment check and welcome (PHP/extensions, writable directories)
-   - Database connection (MySQL or SQLite)
+5. Complete the single-page first-run configuration and click **Install & Finish**:
+   - Environment check (PHP/extensions, writable directories) with the permission fixer
+   - Database connection test (MySQL or SQLite) — first-time installation is allowed only against an empty database
    - **Application Configuration** — title/subtitle, timezone, **Application Base URL** (auto-detected from the current domain and prefilled; a production FQDN is required — if the detected/entered host is not a valid production FQDN, tick **Is this a demo?** to install only at exactly `https://demo.oxyfit.app`) and optional branding (logo / icon / login background)
    - **Organisation name** and **Business category** (Gym, Yoga, Martial Arts, Cricket, etc.)
-   - Optional modules (New Admissions, Belt Exams)
-   - Optional demo data import
-   - Review & Apply
-   - Installation Complete
-6. No account-setup step is required: the two built-in accounts are auto-created with permanent identities (`root` / full name `ROOT`, and `admin` / full name `Administrator`) and platform default passwords, verified before the final screen. Save the one-time credentials backup and database credentials from the final step, then open the portal and sign in. Usernames are case-insensitive, so `ROOT`/`ADMIN` work as aliases.
+   - Optional modules (New Admissions, Belt Exams) and optional demo data import
+   - Review summary and **Install & Finish**
+6. No account-setup step is required: the two built-in accounts are auto-created with permanent identities (`root` / full name `ROOT`, and `admin` / full name `Administrator`) and platform default passwords, verified before the final screen. Save the one-time credentials backup and database credentials from the final screen, then open the portal and sign in. Usernames are case-insensitive, so `ROOT`/`ADMIN` work as aliases.
 
-On every request after install, schema migrations run **incrementally and non-destructively** (`CREATE TABLE IF NOT EXISTS` + safe column adds). Existing customer data is preserved. If an existing database/installation is detected, fresh installation is blocked; an authenticated platform administrator can instead use the installed ecosystem console at `/setup?force=1` (see below).
+On every request after install, schema migrations run **incrementally and non-destructively** (`CREATE TABLE IF NOT EXISTS` + safe column adds). Existing customer data is preserved.
+
+### Existing database detected (safe repair, never overwrite)
+
+If the database already contains OxyFit tables or customer data, fresh installation is blocked. The setup page offers two verified, non-destructive options that work while the installation is not yet linked and never overwrite protected configuration or uploads:
+
+- **Safe Repair existing database** (`setup?action=repair_existing`) — for existing databases that are missing tables or columns. It requires an existing ROOT or administrator username/password (verified against the database), an explicit authorisation checkbox and the exact phrase `REPAIR DATABASE` over POST + CSRF with rate limiting (5 attempts / 10 minutes). It creates and independently verifies a protected `pre_repair` backup, applies only additive schema migrations (adds missing tables/columns and indexes), asserts no existing table was removed and the schema now matches the codebase, writes missing `config/database.php`/`config/installed.lock` only when absent, re-verifies the administrator credentials and records an `installation_repaired` audit entry. Existing organisations, users, customer records, settings, secrets and uploads are preserved.
+- **Recover & Link existing installation** (`setup?action=recover_existing`) — when the database schema is already complete and only protected config/lock files are missing. It verifies an existing ROOT or administrator account, writes only the missing config/lock files and records an audit entry; it never creates, drops or modifies tables or records.
+
+After linking, privileged maintenance remains available only through the authenticated ecosystem console at `/setup?force=1` (see below).
 
 ## Installed maintenance (ecosystem console)
 
@@ -82,7 +89,7 @@ Every 5 minutes, run either:
 | Redirect loop to HTTPS on localhost | Local hosts are excluded in `.htaccess`; clear browser HSTS if needed |
 | Blank page after upload | Check PHP version and `error_log`; ensure `display_errors` stays Off in production |
 | Setup says not writable | `chmod 755` on `config`, `uploads`, `backups` (or ownership to the web user) |
-| Existing database blocks fresh install | Sign in as platform administrator and use `/setup?force=1` for Overwrite Repair & Update, Clean Reset or package deployment; never drop production tables manually without a verified backup |
+| Existing database blocks fresh install | If the installation is not linked yet, use **Safe Repair** on `/setup` (verified existing admin credentials, additive repair only, verified backup) or **Recover & Link** when only config/lock files are missing. If already installed, sign in as platform administrator and use `/setup?force=1` for Overwrite Repair & Update, Clean Reset or package deployment; never drop production tables manually without a verified backup |
 | 403 on `/api/...` | Confirm `mod_rewrite` / LiteSpeed rewrite is enabled |
 | WhatsApp QR unavailable | Use Meta Cloud API, or install the optional `whatsapp-bridge` |
 

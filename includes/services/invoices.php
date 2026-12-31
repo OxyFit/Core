@@ -10,6 +10,7 @@ require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/identifiers.php';
 require_once __DIR__ . '/pdf.php';
 require_once __DIR__ . '/smtp.php';
+require_once __DIR__ . '/tax.php';
 
 function oxyfitInvoiceCan(array $user, string $action = 'view'): bool {
     if (isRootUser($user) || isTenantAdmin($user)) return true;
@@ -198,6 +199,14 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) throw new InvalidArgumentException('Invoice/due dates must be YYYY-MM-DD.');
     }
     if ($dueDate < $invoiceDate) throw new InvalidArgumentException('Due date cannot be before invoice date.');
+    $customerGstin = strtoupper(preg_replace('/\s+/', '', (string)($body['customerGstin'] ?? '')));
+    if ($customerGstin !== '' && !oxyfitGstinValid($customerGstin)) throw new InvalidArgumentException('Customer GSTIN is not valid.');
+    $supplier = oxyfitSupplierIdentity($db, $instId, $branchId);
+    $taxLabel = oxyfitLoadTaxSettings($db, $instId)['label'];
+    if ($taxTotal > 0 && $taxLabel === 'GST' && $supplier['gstin'] === '') {
+        throw new InvalidArgumentException('Add a GSTIN for this branch or organisation before charging GST.');
+    }
+    $gst = oxyfitGstSplit($taxTotal, $supplier['stateCode'], $customerGstin, trim((string)($body['placeOfSupply'] ?? '')));
     $now = date('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
@@ -205,18 +214,20 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
         $prefix = trim((string)($body['prefix'] ?? 'INV')) ?: 'INV';
         $invoiceNo = oxyfitInvoiceNextNo($db, $instId, $legalEntityId, $prefix);
         $id = generateUuid('cinv');
-        $db->prepare("INSERT INTO customer_invoices (id, institutionId, branchId, legalEntityId, invoiceNo, customerId, customerName, billingAddress, customerEmail, customerPhone, customerGstin, invoiceDate, dueDate, currency, subtotal, discountAmount, taxRate, taxAmount, roundOff, total, paidAmount, balance, status, paymentStatus, notes, terms, templateCode, issuedBy, issuedAt, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'issued', 'unpaid', ?, ?, 'oxyfit_invoice', ?, ?, ?, ?, ?)")
+        $db->prepare("INSERT INTO customer_invoices (id, institutionId, branchId, legalEntityId, invoiceNo, customerId, customerName, billingAddress, customerEmail, customerPhone, customerGstin, invoiceDate, dueDate, currency, subtotal, discountAmount, taxRate, taxAmount, roundOff, total, paidAmount, balance, status, paymentStatus, notes, terms, templateCode, issuedBy, issuedAt, createdBy, createdAt, updatedAt, supplierName, supplierGstin, supplierStateCode, placeOfSupply, taxType, cgstAmount, sgstAmount, igstAmount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'issued', 'unpaid', ?, ?, 'oxyfit_invoice', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([
                 $id, $instId, $branchId, $legalEntityId, $invoiceNo, $customerId ?: null, $customerName,
                 trim((string)($body['billingAddress'] ?? '')) ?: null,
                 trim((string)($body['customerEmail'] ?? '')) ?: null,
                 trim((string)($body['customerPhone'] ?? '')) ?: null,
-                strtoupper(trim((string)($body['customerGstin'] ?? ''))) ?: null,
+                $customerGstin ?: null,
                 $invoiceDate, $dueDate, strtoupper(trim((string)($body['currency'] ?? 'INR'))) ?: 'INR',
                 $subtotal, $discountAmountTotal, (float)($body['taxRate'] ?? 0), $taxTotal, $roundOff, $total, $total,
                 trim((string)($body['notes'] ?? '')) ?: null,
                 trim((string)($body['terms'] ?? '')) ?: null,
                 (string)($user['id'] ?? ''), $now, (string)($user['id'] ?? ''), $now, $now,
+                $supplier['legalName'], $supplier['gstin'] ?: null, $supplier['stateCode'] ?: null, $gst['placeOfSupply'] ?: null,
+                $gst['taxType'], $gst['cgstAmount'], $gst['sgstAmount'], $gst['igstAmount'],
             ]);
         foreach ($clean as $ci) {
             $db->prepare("INSERT INTO customer_invoice_items (id, institutionId, invoiceId, itemType, description, hsnSac, quantity, unit, rate, discountPct, discountAmount, taxRate, taxAmount, lineTotal, sortOrder, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -385,7 +396,7 @@ function oxyfitInvoiceCancel(PDO $db, string $invoiceId, array $body, array $use
     return oxyfitInvoiceGet($db, $invoiceId, $instId) ?? [];
 }
 
-function oxyfitInvoicePdf(array $invoice, array $org = []): string {
+function oxyfitInvoicePdf(array $invoice): string {
     $currency = strtoupper((string)($invoice['currency'] ?? 'INR')) ?: 'INR';
     $fmt = static fn($n) => number_format((float)$n, 2);
     $items = [];
@@ -414,12 +425,7 @@ function oxyfitInvoicePdf(array $invoice, array $org = []): string {
     $taxRateLabel = rtrim(rtrim(number_format($taxRate, 2, '.', ''), '0'), '.') . '%';
     $total = (float)($invoice['total'] ?? ($subtotal - $discount + $taxAmount));
 
-    $orgName = trim((string)($org['name'] ?? ''));
-    $fromLines = ['CONZEX GLOBAL PRIVATE LIMITED', 'Trading as Oxyfit', 'enquiry@oxyfit.org'];
-    if ($orgName !== '' && stripos($orgName, 'CONZEX') === false) {
-        $fromLines = array_values(array_filter([$orgName, 'Trading as Oxyfit', (string)($org['address'] ?? ''), !empty($org['gstin']) ? 'GSTIN ' . $org['gstin'] : '', 'enquiry@oxyfit.org']));
-    }
-    $supplierGstin = trim((string)($org['gstin'] ?? '')) ?: '27AAMCC0247J1ZK';
+    $supplier = oxyfitInvoiceSupplierBlock(getDB(), $invoice);
     $toLines = array_values(array_filter([
         (string)($invoice['customerName'] ?? ''),
         (string)($invoice['billingAddress'] ?? ''),
@@ -443,13 +449,18 @@ function oxyfitInvoicePdf(array $invoice, array $org = []): string {
         'dueDate' => (string)($invoice['dueDate'] ?? ''),
         'reference' => trim((string)($invoice['reference'] ?? '')),
         'currency' => $currency,
-        'supplierGstin' => $supplierGstin,
-        'fromLines' => $fromLines,
+        'supplierName' => $supplier['supplierName'],
+        'supplierTagline' => $supplier['supplierTagline'],
+        'supplierGstin' => $supplier['supplierGstin'],
+        'placeOfSupply' => oxyfitGstStateLabel((string)($invoice['placeOfSupply'] ?? '')),
+        'fromLines' => $supplier['fromLines'],
+        'footerLines' => $supplier['footerLines'],
         'toLines' => $toLines,
         'items' => $items,
         'subtotal' => $subtotal,
         'taxRateLabel' => $taxRateLabel,
         'taxAmount' => $taxAmount,
+        'taxLines' => oxyfitGstTaxLines($invoice, $taxRate),
         'totalDue' => $total,
         'paymentDetails' => $paymentDetails,
     ]);

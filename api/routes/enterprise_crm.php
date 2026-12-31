@@ -22,6 +22,114 @@ function handleEnterpriseCrmRoutes($path, $method) {
     $db = getDB();
     if (!$db) return;
 
+    // ---------------- Lead code format (ROOT only) ----------------
+    if ($path === '/enterprise/crm/lead-code-format') {
+        $user = requireRoot();
+        if ($method === 'GET') {
+            $cfg = oxyfitLeadCodeConfig($db);
+            jsonResponse(['success' => true, 'config' => $cfg, 'preview' => oxyfitLeadCodeRender($cfg, 1, 'HQ')]);
+        }
+        if ($method === 'PUT' || $method === 'POST') {
+            $body = getJsonBody();
+            if (!empty($body['previewOnly'])) {
+                $cfg = oxyfitLeadCodeNormalize($body, oxyfitLeadCodeConfig($db));
+                if (!empty($cfg['errors'])) jsonError(implode(' ', $cfg['errors']), 400);
+                unset($cfg['errors']);
+                jsonResponse(['success' => true, 'config' => $cfg, 'preview' => oxyfitLeadCodeRender($cfg, 1, 'HQ')]);
+            }
+            try {
+                $cfg = oxyfitLeadCodeSaveConfig($db, $body, $user);
+            } catch (InvalidArgumentException $e) {
+                jsonError($e->getMessage(), 400);
+            }
+            jsonResponse(['success' => true, 'config' => $cfg, 'preview' => oxyfitLeadCodeRender($cfg, 1, 'HQ'), 'message' => 'Lead code format saved. Already-issued codes are unchanged.']);
+        }
+    }
+
+    // ---------------- Assignable CRM users (never ROOT/platform/members) ----------------
+    if ($path === '/enterprise/crm/assignees' && $method === 'GET') {
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'enquiries', 'view');
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $branchIds = (isRootUser($user) || isTenantAdmin($user)) ? [] : array_map('strval', (array)getScopedBranchIds($user));
+        jsonResponse(['success' => true, 'users' => oxyfitCrmAssignableUsers($db, $instId, $branchIds)]);
+    }
+
+    // ---------------- Pipelines, stages and Kanban board ----------------
+    if ($path === '/enterprise/crm/pipelines' && $method === 'GET') {
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'enquiries', 'view');
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $pipelines = oxyfitCrmPipelines($db, $instId);
+        foreach ($pipelines as &$p) $p['stages'] = oxyfitCrmStages($db, $instId, (string)$p['pipelineKey']);
+        unset($p);
+        jsonResponse(['success' => true, 'pipelines' => $pipelines]);
+    }
+    if ($path === '/enterprise/crm/board' && $method === 'GET') {
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'enquiries', 'view');
+        $pipelineKey = preg_replace('/[^a-z0-9_]/', '', strtolower((string)($_GET['pipeline'] ?? 'default'))) ?: 'default';
+        try {
+            $board = oxyfitCrmBoard($db, $user, $pipelineKey, trim((string)($_GET['branch'] ?? 'all')) ?: 'all', [
+                'ownerId' => $_GET['ownerId'] ?? '', 'priority' => $_GET['priority'] ?? '', 'source' => $_GET['source'] ?? '', 'q' => $_GET['q'] ?? '',
+            ]);
+        } catch (InvalidArgumentException $e) {
+            jsonError($e->getMessage(), 404);
+        }
+        jsonResponse(['success' => true, 'board' => $board]);
+    }
+    if ($path === '/enterprise/crm/board/move' && $method === 'POST') {
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'enquiries', 'edit');
+        $body = getJsonBody();
+        oxyfitEntCrmGeo($db, $user, $body);
+        $enquiryId = trim((string)($body['enquiryId'] ?? ''));
+        $toStage = trim((string)($body['toStage'] ?? ''));
+        if ($enquiryId === '' || $toStage === '') jsonError('Lead and target stage are required.', 400);
+        try {
+            $result = oxyfitCrmMoveStage($db, $user, $enquiryId, $toStage, $body);
+        } catch (OutOfBoundsException $e) {
+            jsonError($e->getMessage(), 404);
+        } catch (DomainException $e) {
+            jsonError($e->getMessage(), 403);
+        } catch (LengthException $e) {
+            jsonError($e->getMessage(), 409, ['code' => 'stage_conflict']);
+        } catch (InvalidArgumentException $e) {
+            jsonError($e->getMessage(), 422);
+        }
+        jsonResponse(['success' => true] + $result);
+    }
+    if ($path === '/enterprise/crm/stages' && in_array($method, ['POST', 'PUT'], true)) {
+        $user = requireAuth();
+        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager' && !hasPermission($user, 'enquiries', 'configure')) {
+            jsonError("403 Forbidden. Missing permission 'enquiries:configure'.", 403);
+        }
+        $body = getJsonBody();
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        try {
+            if (!empty($body['order']) && is_array($body['order'])) {
+                oxyfitCrmReorderStages($db, $instId, (string)($body['pipelineKey'] ?? 'default'), $body['order'], $user);
+                jsonResponse(['success' => true, 'stages' => oxyfitCrmStages($db, $instId, (string)($body['pipelineKey'] ?? 'default'))]);
+            }
+            $stage = oxyfitCrmSaveStage($db, $instId, $body, $user);
+        } catch (InvalidArgumentException $e) {
+            jsonError($e->getMessage(), 400);
+        }
+        jsonResponse(['success' => true, 'stage' => $stage], $method === 'POST' && empty($body['id']) ? 201 : 200);
+    }
+    if (preg_match('#^/enterprise/crm/stages/([A-Za-z0-9_-]+)$#', $path, $m) && $method === 'DELETE') {
+        $user = requireAuth();
+        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager' && !hasPermission($user, 'enquiries', 'configure')) {
+            jsonError("403 Forbidden. Missing permission 'enquiries:configure'.", 403);
+        }
+        try {
+            oxyfitCrmDeactivateStage($db, (string)($user['institutionId'] ?? 'inst_default'), $m[1], trim((string)($_GET['moveTo'] ?? '')), $user);
+        } catch (InvalidArgumentException $e) {
+            jsonError($e->getMessage(), 400);
+        }
+        jsonResponse(['success' => true, 'message' => 'Stage removed.']);
+    }
+
     // ---------------- Teams ----------------
     if ($path === '/enterprise/crm/teams') {
         if ($method === 'GET') {
@@ -97,7 +205,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $team = $t->fetch(PDO::FETCH_ASSOC);
         if (!$team) jsonError('Team not found.', 404);
         $u = oxyfitCrmUserSummary($db, $userId, $instId);
-        if (!$u || !oxyfitCanUseCrmRole($u)) jsonError('User not found or not authorised for CRM.', 400);
+        if (!$u || !oxyfitIsCrmAssignableUser($u)) jsonError('User not found or cannot be assigned CRM work.', 400);
         $roleInTeam = in_array(($body['roleInTeam'] ?? 'member'), ['lead', 'member', 'manager'], true) ? $body['roleInTeam'] : 'member';
         try {
             $db->prepare("INSERT INTO crm_team_members (id, institutionId, teamId, userId, roleInTeam, status, createdAt) VALUES (?, ?, ?, ?, ?, 'active', ?)")

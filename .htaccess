@@ -37,7 +37,7 @@ DirectoryIndex index.php
     # ---- BLOCK RULES (must run BEFORE the physical-file pass-through) ----
     # Block direct HTTP access to internal directories, secrets, SQLite/JSON DBs,
     # backups & dotfiles.
-    RewriteRule ^(config|includes|scripts|tests|backups|audit|whatsapp-bridge|agent-transcripts|\.agents|\.git|\.oxyfit-deployment)(/|$) - [F,L]
+    RewriteRule ^(config|includes|scripts|tests|tools|backups|audit|whatsapp-bridge|agent-transcripts|\.agents|\.git|\.oxyfit-deployment)(/|$) - [F,L]
     RewriteRule ^public/_[^/]*\.php$ - [F,L]
     RewriteRule ^(schema\.sql|seed\.php|db\.json|version\.txt|router\.php)$ - [F,L]
     RewriteRule \.sqlite(-wal|-shm)?$ - [F,L]
@@ -52,6 +52,7 @@ DirectoryIndex index.php
     RewriteRule ^uploads/.*\.(php[0-9]*|phtml|phar|pl|py|cgi|asp)$ - [F,L]
     # Form uploads are served only through the authorised download API
     RewriteRule ^uploads/forms(/|$) - [F,L]
+    RewriteRule ^uploads/payment_proofs(/|$) - [F,L]
 
     # ---- CLEAN URLS: addresses never show .php / .html (the website in public/ has its own .htaccess) ----
     # Old links redirect (GET/HEAD only, so form posts keep working). THE_REQUEST holds the
@@ -153,10 +154,10 @@ DirectoryIndex index.php
     #  variables; the CDN/proxy can add HSTS. Uncomment the env variant if
     #  your host sets %{HTTPS}.)
     Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
-    # Content Security Policy.
-    # 'unsafe-inline'/'unsafe-eval' are required by the Tailwind Play CDN and
-    #  inline tailwind.config; CDN script sources mirror the page's real loads.
-    Header always set Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; form-action 'self'"
+    # Content Security Policy. Must stay identical to config/app.php: this header replaces the
+    #  PHP one on Apache. Browser libraries are vendored in assets/vendor (no CDN origins);
+    #  'unsafe-inline' remains for inline event handlers.
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://js.stripe.com https://sdk.cashfree.com https://uat.billdesk.com https://pay.billdesk.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://checkout.razorpay.com https://uat.billdesk.com https://pay.billdesk.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; frame-ancestors 'self'; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://api.razorpay.com https://lumberjack.razorpay.com https://api.stripe.com https://api.cashfree.com https://api-sandbox.cashfree.com https://pguat.billdesk.io https://api.billdesk.com; frame-src 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://js.stripe.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://pguat.billdesk.io https://api.billdesk.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com https://checkout.stripe.com https://payments.cashfree.com https://uat.billdesk.com https://pay.billdesk.com https://pguat.billdesk.io https://api.billdesk.com"
     # Never allow authenticated pages or API responses to be cached after logout
     # or session expiry (also emitted in PHP as defense in depth).
     Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0" env=OXYFIT_PRIVATE_RESPONSE

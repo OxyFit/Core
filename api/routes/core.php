@@ -1655,10 +1655,23 @@ function handleCoreRoutes($path, $method) {
                     jsonError('Branch manager must be an existing staff account in this institution.', 422);
                 }
             }
+            require_once __DIR__ . '/../../includes/services/tax.php';
+            $gstInput = $canManageOwnOrgBranches ? $body : [];
+            if (!$canManageOwnOrgBranches && (array_key_exists('gstin', $body) || array_key_exists('gstStateCode', $body))
+                && (strtoupper(trim((string)($body['gstin'] ?? ($existingRow['gstin'] ?? '')))) !== strtoupper((string)($existingRow['gstin'] ?? ''))
+                    || trim((string)($body['gstStateCode'] ?? ($existingRow['gstStateCode'] ?? ''))) !== (string)($existingRow['gstStateCode'] ?? ''))) {
+                jsonError('Only an Administrator can change the branch GST registration.', 403);
+            }
+            $gst = oxyfitValidateBranchGst($db, $instId, $gstInput, $existingRow);
+            if (!$gst['ok']) {
+                jsonError($gst['error'], 422);
+            }
             $fields = [
                 'institutionId' => $instId,
                 'name' => $name,
                 'code' => $code,
+                'gstin' => $gst['gstin'],
+                'gstStateCode' => $gst['gstStateCode'],
                 'city' => trim((string)($body['city'] ?? ($existingRow['city'] ?? ''))),
                 'state' => trim((string)($body['state'] ?? ($existingRow['state'] ?? ''))),
                 'address' => trim((string)($body['address'] ?? ($existingRow['address'] ?? ''))),

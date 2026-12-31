@@ -723,7 +723,7 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
     if (in_array($status, ['failed', 'denied', 'error'], true)) {
         $status = 'failure';
     }
-    $tz = date_default_timezone_get() ?: 'UTC';
+    $tz = 'UTC';
     $detailsArr = oxyfitRedactAuditValue($detailsArr);
     $detailsArr['actorSnapshot'] = [
         'userId' => $actorId,
@@ -764,7 +764,7 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
             $id, $instId, $brId, $actorId, $actorUsername, $actorRole,
             $module, $action, $entityType, (string)$entityId, $cleanSummary,
             json_encode($detailsArr, JSON_UNESCAPED_UNICODE),
-            $meta['ip'], $meta['userAgent'], $isPrivateRoot, date('c')
+            $meta['ip'], $meta['userAgent'], $isPrivateRoot, gmdate('c')
         ];
         // Prefer enriched columns when migration has added them.
         try {
@@ -777,7 +777,7 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
                     $authMethod ?: null, $detailsArr['ipLocation'] ?? null, $gpsVerified,
                     $detailsArr['geoValidationId'] ?? ($GLOBALS['OXYFIT_LOGIN_GEO_RESULT']['validationId'] ?? null),
                     $requestId, $detailsArr['entityRef'] ?? null,
-                    $meta['ip'], $meta['userAgent'], $isPrivateRoot, date('c')
+                    $meta['ip'], $meta['userAgent'], $isPrivateRoot, gmdate('c')
                 ]);
             return;
         } catch (Throwable $colErr) {

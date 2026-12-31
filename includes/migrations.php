@@ -172,6 +172,22 @@ function runDatabaseMigrations(PDO $pdo) {
 
     // Ensure new columns on pre-existing tables safely (non-destructive)
     $columnsToEnsure = [
+        // Base identity columns for minimal/legacy tables that predate CREATE TABLE IF NOT EXISTS.
+        // Additive only: existing rows and columns are never modified or dropped.
+        ['institutions', 'code', 'VARCHAR(50) NULL'],
+        ['institutions', 'email', 'VARCHAR(150) NULL'],
+        ['institutions', 'phone', 'VARCHAR(50) NULL'],
+        ['institutions', 'address', 'TEXT NULL'],
+        ['institutions', 'city', 'VARCHAR(100) NULL'],
+        ['institutions', 'state', 'VARCHAR(100) NULL'],
+        ['institutions', 'logoUrl', 'TEXT NULL'],
+        ['institutions', 'primaryColor', "VARCHAR(20) DEFAULT '#DA092D'"],
+        ['institutions', 'plan', "VARCHAR(30) DEFAULT 'enterprise'"],
+        ['institutions', 'maxBranches', 'INT DEFAULT 50'],
+        ['institutions', 'maxStudents', 'INT DEFAULT 10000'],
+        ['institutions', 'status', "VARCHAR(20) DEFAULT 'active'"],
+        ['institutions', 'createdAt', 'VARCHAR(100) NULL'],
+        ['institutions', 'updatedAt', 'VARCHAR(100) NULL'],
         ['institutions', 'appTitle', 'VARCHAR(150) NULL'],
         ['institutions', 'appSubtitle', 'VARCHAR(200) NULL'],
         ['institutions', 'receiptHeader', 'VARCHAR(200) NULL'],
@@ -218,6 +234,14 @@ function runDatabaseMigrations(PDO $pdo) {
         ['branches', 'updatedAt', 'VARCHAR(100) NULL'],
 
         ['users', 'institutionId', 'VARCHAR(50) DEFAULT \'inst_default\''],
+        ['users', 'username', 'VARCHAR(100) NULL'],
+        ['users', 'password', 'VARCHAR(255) NULL'],
+        ['users', 'name', 'VARCHAR(150) NULL'],
+        ['users', 'email', 'VARCHAR(150) NULL'],
+        ['users', 'role', "VARCHAR(50) DEFAULT 'member'"],
+        ['users', 'branchId', 'VARCHAR(50) NULL'],
+        ['users', 'status', "VARCHAR(20) DEFAULT 'active'"],
+        ['users', 'createdAt', 'VARCHAR(100) NULL'],
         ['users', 'phone', 'VARCHAR(50) NULL'],
         ['users', 'branchIdsJson', 'TEXT NULL'],
         ['users', 'designation', 'VARCHAR(100) NULL'],

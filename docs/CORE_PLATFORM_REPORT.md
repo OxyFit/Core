@@ -1,0 +1,188 @@
+# OxyFit Core Platform Pass — Implementation Report
+
+**Date:** 2026-12-31 · **Branch:** `main` (local commits, not pushed) · **Environment:** macOS, PHP CLI and built-in server, headless Chrome; every test used a throwaway SQLite database. No production system or production data was touched.
+
+**Status key:** **Done** = completed and tested · **Credentials** = awaiting external credentials · **Partial** = partially implemented · **Not done** = not implemented · **Blocked** = blocked
+
+**Overall verdict:** not production-ready yet. The automated evidence is strong (1,404 PHP checks and 35 browser checks, 0 failures), but live payment gateways, MySQL staging rehearsal, physical-device UAT and several items below remain open.
+
+---
+
+## 1. Test evidence (final run)
+
+| Suite | Result |
+|---|---|
+| `tests/run_tests.php` (HTTP integration) | 301 passed, 0 failed |
+| `tests/test_core_platform.php` (this pass) | 130 passed, 0 failed |
+| `tests/test_refunds.php` | 76 passed, 0 failed |
+| `tests/test_gst.php` | 38 passed, 0 failed |
+| `tests/test_enterprise.php` | 237 passed, 0 failed |
+| `tests/test_enterprise_vapt.php` | 95 passed, 0 failed |
+| `tests/test_deployment_engine.php` | 232 passed, 0 failed |
+| `tests/test_hardening_regressions.php` | 128 passed, 0 failed |
+| `tests/test_setup_recovery.php` | 59 passed, 0 failed |
+| `tests/test_deployment_api.php` | 37 passed, 0 failed |
+| `tests/test_fitness_platform.php` | 29 passed, 0 failed |
+| `tests/test_migration_rbac.php` | 26 passed, 0 failed |
+| `tests/test_security_policy.php` | 16 passed, 0 failed |
+| `tests/browser_smoke.mjs` (headless Chrome) | 35 passed, 0 failed |
+
+`php -l` passed on every tracked and new PHP file; `node --check` passed on `app.js`, `assets/enterprise.js`, `assets/enterprise-modules.js` and `tests/browser_smoke.mjs`.
+
+## 2. Dependency audit — Done
+
+- PHP has no Composer dependencies; it uses only built-in extensions (PDO, OpenSSL, cURL, fileinfo, mbstring).
+- The Tailwind Play CDN was replaced by compiled stylesheets (`assets/vendor/tailwind-app.css`, `assets/vendor/tailwind-public.css`) built from pinned versions in `tools/frontend/` (`npm run build`). jsQR, html2canvas and html2pdf.js (upgraded 0.10.1 → 0.14.0 to clear jsPDF/DOMPurify advisories) are self-hosted with sha384 SRI hashes recorded in `assets/vendor/manifest.json`. Computed-style parity with the CDN build was checked across 95 views (`tests/css_parity.mjs`).
+- The Content-Security-Policy no longer allows CDN script hosts or `unsafe-eval`, and the Apache (`.htaccess`) and PHP headers are identical (asserted by the core suite).
+- `whatsapp-bridge` already has a committed `package-lock.json`; `npm ci` is reproducible and `npm audit` reports 0 vulnerabilities. `npm audit` in `tools/frontend` reports 0 vulnerabilities.
+
+## 3. ROOT confidentiality — Done
+
+ROOT is excluded from CRM owner, assignee, handover and salesperson lists on the server (`oxyfitIsCrmAssignableUser`) and in the classic UI (`isCrmAssignableUserJs`). Handover to ROOT is rejected with "not authorised". No credentials are exposed and no bypass was added. Evidence: VAPT suite 95/95, core suite.
+
+## 4. Tenant roles enforced on the backend — Done
+
+New routes (analytics, board, stages, lead-code format, coupons, Danger Zone, payment proofs) all check permissions server-side. Analytics nulls finance and CRM figures the caller lacks permission for. Evidence: core and VAPT suites.
+
+## 5. Single global sidebar, settings page pattern, app shell scrolling, responsiveness — Partial
+
+- The Enterprise Workspace no longer has its own in-page sidebar. Its modules are rendered into the global sidebar as groups with icons and titles, placed in the sidebar for the signed-in role. Each module page shows a single left-aligned header.
+- Every sidebar group (static and workspace) collapses and expands by clicking or pressing Enter/Space on its label. The state is remembered per browser, and the group holding the current page always stays open. The tablet icon-only rail still shows every icon.
+- Evidence: browser smoke checks for no nested nav, visible workspace links in the administrator sidebar, single active item, collapse/expand and persistence after reload. Operational and member sidebars were not exercised in the browser.
+
+New screens use the shared card/table/toolbar pattern with 10px radii, horizontally scrolling dense tables and a wrapping toolbar on small screens. A full app-shell scroll review across every legacy page and physical-device testing were not done.
+
+## 6. Admin dashboard analytics — Done
+
+The Administration Overview (and the staff dashboard) shows Revenue, Expenses, Net Profit, New/Active Members, Enquiries, Conversion, Check-ins, PT sessions and Outstanding. It also has charts, branch, sales and trainer performance tables, and a searchable, sortable, paged recent-leads table. Ranges: Today, This week, This month, Last month, Quarterly, Yearly and Custom. All figures are live data, branch-scoped, refreshed in the background every 5 minutes without a page reload. Evidence: browser smoke (cards, charts, leads table, range switch).
+
+## 7. CRM Kanban board — Done
+
+- Drag-and-drop plus an accessible stage select.
+- Server-validated moves with optimistic UI that reverts on failure and reloads on conflict (409).
+- Lost reason is captured for lost stages.
+- Stages are configurable: add, rename, reorder, and remove with move-to.
+
+Evidence: browser smoke (move updates in place and persists after reload) and the core suite.
+
+## 8. Lead codes — Done
+
+Format `OXY-LEAD-2026-000001`, configurable by ROOT only, allocated in a transaction, never reused. Evidence: core suite.
+
+## 9. Ownership history, handovers, follow-ups — Done
+
+These existed and were preserved. Board moves write `enquiry_activities` timeline entries. Evidence: enterprise suite.
+
+## 10. Form builder and CRM enquiries — Done
+
+The builder's save/publish/close flow was fixed, and Archive was added. A per-form "Create CRM lead" setting makes each submission create an enquiry with a lead code. Repeat submissions are logged on the existing enquiry instead of creating duplicates. Evidence: core suite.
+
+## 11. Background sync / AJAX refresh — Partial
+
+Analytics, board and coupon views refresh over AJAX with no page reloads, and the existing 1-minute cron continues to process scheduled jobs. Not every legacy screen was converted to background refresh.
+
+## 12. PT and BMI enhancements — Not done
+
+The existing PT workflow and finance and the BMI modules are unchanged and still pass their suites. No new PT/BMI features were added in this pass.
+
+## 13. Branch isolation — Done
+
+New endpoints use `getScopedBranchIds` and `assertBranchAccess`. Coupon details outside the caller's branch scope return 404. Demo data is created on the tenant's real branch code. Evidence: core and VAPT suites.
+
+## 14. Payment gateways (Stripe, Cashfree, BillDesk, Razorpay) — Credentials
+
+- Already in place: order creation, test/live mode, signed webhook verification, server-side status verification, idempotent completion, and membership activation only after verified payment.
+- No credentials were supplied, so no gateway was exercised end to end.
+- Gateway refunds and automated reconciliation are **not implemented** (refunds are recorded manually).
+
+## 15. Manual bank transfer with UTR and proof — Done
+
+- The member form accepts a UTR plus an optional JPG/PNG/WEBP/PDF proof up to 5 MB.
+- Type is detected from file content, files get random names, and they're stored per tenant.
+- Direct URL access is blocked in `.htaccess` and `router.php` (verified by the browser smoke test).
+- Staff open proofs through a permission-, tenant- and branch-checked, audited endpoint.
+- Orders stay pending until verified.
+
+Evidence: core suite and browser smoke.
+
+## 16. Net banking only when a gateway is configured — Done
+
+Net banking is offered only when the organisation toggle is on and Razorpay, Cashfree or BillDesk is enabled and credential-ready; it then goes through the gateway checkout. Manual UTR-based bank transfer remains a separate, staff-verified workflow (commit `6be2001`).
+
+## 17. Branch-wise GST — Done (rules); filing integrations not implemented
+
+- Branches carry an optional GSTIN and GST state. The GSTIN is checksum-validated, must match the chosen state and must share the organisation's PAN. Only Administrators can change it.
+- Customer and PT invoices snapshot the supplier name, GSTIN, state, place of supply and the CGST/SGST or IGST split. A tenant without a GSTIN cannot charge GST.
+- Invoice and payslip PDFs keep the Brand Kit layout and labels. CONZEX identity and footer appear only for the operator tenant; other tenants get their own.
+- Not implemented: e-invoicing (IRN/QR), e-way bills, GSTR returns, reverse charge and cess.
+
+Evidence: `tests/test_gst.php` (38), branch GSTIN HTTP checks in `tests/run_tests.php`, browser smoke GST invoice step.
+
+## 18. Coupons (bulk, collision-safe) and referrals — Done
+
+- Coupons support single and bulk generation (unique-index retry), validate, redeem and reverse, activate/deactivate, archive, CSV export, and tenant/branch isolation.
+- Referrals already existed, with settings, bonus calculation and actions.
+
+Evidence: core suite, browser smoke (25-coupon batch) and the HTTP suite.
+
+## 19. Support tickets and bug tracker isolation — Done
+
+Existing implementation. Cross-tenant ticket detail returns 403, and attachments are permission-checked. Evidence: HTTP suite.
+
+## 20. Version & Releases UI removal; release history from git — Done
+
+The admin Version & Releases page was removed. No release notes were generated or back-dated. Real history is in `git log` (77 commits, 2026-12-26 to 2026-12-30) and `CHANGELOG.md`. The ROOT-only upgrade workflow is unchanged (deployment suites 232/37).
+
+## 21. Data Export Centre — Partial
+
+Per-module CSV exports exist (CRM leads/reports, invoices, PT invoices, payslips, coupons, audit logs, `/exports/data`), and exports are recorded in the audit ledger. A single consolidated Export Centre page was not built.
+
+## 22. Consolidated audit with UTC timestamps — Partial
+
+All new audit rows are now stamped in UTC (`gmdate`, timezone `UTC`), regardless of server timezone. Evidence: core suite. Earlier rows keep their original offsets, and audit views were not merged into one screen.
+
+## 23. Institutions UI removed, tenancy kept — Done
+
+The Institutions & Tenants admin page and nav link were removed. Tenancy tables, scoping and the domain mapping remain. Evidence: HTTP suite.
+
+## 24. Demo data showing zero dashboards — Done
+
+Root cause: demo rows used the branch id instead of the branch code and were dated outside the current period. Demo data now uses the branch code and current-month dates, with lead codes and stages. Evidence: core suite (revenue and new members increase after import).
+
+## 25. Security policy defaults preserved on update — Done
+
+Upgrades do not reset security policy settings. Evidence: security policy suite 16/16 and setup recovery suite.
+
+## 26. Danger Zone — Done
+
+- Scopes: CRM, members, finance, operations, logs, or all business data.
+- Applies to one tenant or all tenants.
+- Never touches schema, users, configuration, branches, tenant mapping, installation, audit logs or legal records.
+- Requires ROOT password re-authentication and a typed scope phrase, with a preview of counts first.
+- A verified backup is mandatory before any delete; the wipe runs in one transaction with full audit.
+
+Evidence: core and HTTP suites, including a real wipe that keeps users, branches and login working.
+
+## 27. Login page — Done
+
+The public IP display was removed. The live clock is plain bottom-right text `UTC YYYY-MM-DD HH:MM:SS`, synchronised to server time, with no container and no timezone region. `/public/system-info` now returns only UTC timestamps. Evidence: browser smoke (format, no container, ticks live, no IP or region).
+
+## 28. Versioned API, performance and security/VAPT — Partial
+
+- `/api/v1` exists with rotation and unsupported-version rejection (HTTP suite).
+- VAPT regression suites pass.
+- **Not done:** load or performance benchmarking on production-size data, live MySQL/MariaDB execution, and an external penetration test.
+
+---
+
+## Defects found and fixed during verification
+
+- The analytics/board/coupon module threw during load because its action registry was initialised after first use, so the board, coupon and lead-code buttons did nothing. Only the browser test exposed this.
+- Analytics mounted only on the staff dashboard, so admins never saw it.
+- The Danger Zone backup failed row verification under WAL because a statement was still open. Fixed with a fresh-connection `VACUUM INTO` retry and by closing the cursor.
+- Payment proof files were reachable by direct URL until deny rules were added.
+- Kanban filter toolbar and coupon table layouts were broken at desktop width.
+
+## Required before production
+
+Staging rehearsal on MySQL/MariaDB with a sanitised copy of production; gateway sandbox then live verification; Nginx deny rule for `uploads/` if not on Apache; compiled Tailwind and SRI-pinned scripts; physical mobile/tablet UAT; legal review of policies. See `docs/KNOWN_LIMITATIONS.md` for the full list.

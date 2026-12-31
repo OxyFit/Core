@@ -46,19 +46,8 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
     href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
 
   <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Plus Jakarta Sans', 'sans-serif']
-          }
-        }
-      }
-    }
-  </script>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="assets/vendor/tailwind-public.css" />
   <script>window.OXYFIT_PAGE_SUFFIX = 'Admissions';</script>
   <script src="assets/public-branding.js" defer></script>
 

@@ -171,6 +171,35 @@ function dbRunInTransaction(callable $fn) {
     }
 }
 
+/**
+ * Same as dbRunInTransaction() but on an explicit connection, so services can run against the
+ * PDO handle they were given (tests, setup, other tenants).
+ */
+function dbRunInTransactionOn(PDO $db, callable $fn) {
+    static $seq = 0;
+    if (!$db->inTransaction()) {
+        $db->beginTransaction();
+        try {
+            $r = $fn($db);
+            $db->commit();
+            return $r;
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+    $sp = 'oxyfit_tx_' . (++$seq);
+    $db->exec("SAVEPOINT {$sp}");
+    try {
+        $r = $fn($db);
+        $db->exec("RELEASE SAVEPOINT {$sp}");
+        return $r;
+    } catch (Throwable $e) {
+        try { $db->exec("ROLLBACK TO SAVEPOINT {$sp}"); $db->exec("RELEASE SAVEPOINT {$sp}"); } catch (Throwable $re) {}
+        throw $e;
+    }
+}
+
 function renderDatabaseErrorPage() {
     http_response_code(503);
     $errMsg = getDbLastError() ?: 'Unable to connect to configured database.';
@@ -189,10 +218,10 @@ function renderDatabaseErrorPage() {
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>503 Database Unavailable | OxyFit</title>
       <link rel="icon" type="image/png" href="assets/oxyfit-icon.png">
-      <script src="https://cdn.tailwindcss.com"></script>
       <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
       <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
       <link rel="stylesheet" href="styles.css" />
+      <link rel="stylesheet" href="assets/vendor/tailwind-public.css" />
     </head>
     <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col justify-between p-4 md:p-8">
       <header class="max-w-4xl mx-auto w-full flex items-center justify-between py-4 border-b border-slate-200">

@@ -1,5 +1,5 @@
 <?php
-// OxyFit - Production Installation Wizard & Installed Ecosystem Console
+// OxyFit - First-Run Setup, Safe Existing-Database Repair & Installed Ecosystem Console
 
 error_reporting(E_ALL);
 ini_set('display_errors', '0');
@@ -339,6 +339,158 @@ function setup_resolve_sqlite_path($input) {
     return $appRoot . DIRECTORY_SEPARATOR . $base;
 }
 
+// Verify an existing administrator/ROOT account against a legacy or current schema.
+// Uses SELECT * so legacy tables missing newer columns still verify safely.
+function setup_verify_existing_admin(PDO $pdo, string $username, string $password): array {
+    $username = strtolower(trim($username));
+    if ($username === '' || $password === '') {
+        return ['ok' => false, 'error' => 'Enter the username and password of an existing OxyFit administrator or ROOT account to verify ownership of this database.'];
+    }
+    try {
+        $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        $usersTable = $driver === 'sqlite'
+            ? $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='users'")->fetchColumn()
+            : $pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn();
+        if (!$usersTable) {
+            return ['ok' => false, 'error' => 'The selected database does not contain an OxyFit users table.'];
+        }
+        $uSt = $pdo->prepare("SELECT * FROM users WHERE LOWER(username) = ? LIMIT 1");
+        $uSt->execute([$username]);
+        $account = $uSt->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return ['ok' => false, 'error' => 'Administrator credentials could not be checked on this database schema.'];
+    }
+    if (!is_array($account)) {
+        return ['ok' => false, 'error' => 'Administrator credentials could not be verified for an active root/admin account. No changes were made.'];
+    }
+    $roleRaw = strtolower(trim((string)($account['role'] ?? '')));
+    $normalizedRole = function_exists('normalizeRoleKey') ? normalizeRoleKey($roleRaw) : $roleRaw;
+    $isAdminRole = in_array($roleRaw, ['root', 'super_admin', 'admin', 'tenant_admin', 'root_user', 'platform_admin'], true)
+        || in_array($normalizedRole, ['root', 'admin'], true)
+        || in_array($username, ['root', 'admin'], true);
+    $statusOk = in_array(strtolower((string)($account['status'] ?? 'active')), ['active', ''], true)
+        && !in_array(strtolower((string)($account['approvalStatus'] ?? 'approved')), ['pending', 'rejected', 'suspended', 'disabled'], true);
+    $passOk = false;
+    if ($isAdminRole && $statusOk) {
+        try {
+            $passOk = function_exists('oxyfitVerifyStoredPassword')
+                ? oxyfitVerifyStoredPassword($password, (string)($account['password'] ?? ''))
+                : password_verify($password, (string)($account['password'] ?? ''));
+        } catch (Throwable $e) {
+            $passOk = false;
+        }
+    }
+    if (!$isAdminRole || !$statusOk || !$passOk) {
+        return ['ok' => false, 'error' => 'Administrator credentials could not be verified for an active root/admin account. No changes were made.'];
+    }
+    return ['ok' => true, 'account' => $account, 'role' => $roleRaw];
+}
+
+// Non-destructive safe repair of an existing OxyFit database:
+// 1. Creates and verifies a protected pre-repair backup.
+// 2. Applies versioned non-destructive migrations and idempotent schema gap sync
+//    (adds missing tables/columns/indexes, fixes missing schema).
+// 3. Never drops or resets tables, records, protected config or uploads.
+function setup_safe_repair_database(PDO $pdo, array $actor, string $runId): array {
+    $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+    $beforeSchema = oxyfitDeploymentSchemaSummary($pdo);
+    if ((int)($beforeSchema['tableCount'] ?? 0) <= 0 || empty($beforeSchema['hasAppTables'])) {
+        return ['ok' => false, 'error' => 'No existing OxyFit application database was detected to repair.'];
+    }
+    $beforeTables = oxyfitDeploymentListTableNames($pdo, $driver);
+    $beforeCols = oxyfitDeploymentColumnMap($pdo, $driver, $beforeTables);
+    $actorUsername = (string)($actor['username'] ?? 'root');
+    $backup = oxyfitDeploymentBackupCreate([
+        'root' => __DIR__,
+        'pdo' => $pdo,
+        'backupType' => 'pre_repair',
+        'runId' => $runId,
+        'actorUsername' => $actorUsername,
+    ]);
+    if (empty($backup['ok'])) {
+        return ['ok' => false, 'error' => 'Pre-repair safety backup failed: ' . (string)($backup['error'] ?? 'unknown error') . ' No database changes were made.'];
+    }
+    $backupId = (string)($backup['backupId'] ?? '');
+    $verify = oxyfitDeploymentVerifyBackup($backupId, ['root' => __DIR__]);
+    if (empty($verify['ok'])) {
+        return ['ok' => false, 'backupId' => $backupId, 'error' => 'Pre-repair safety backup failed verification: ' . implode(' ', array_slice((array)($verify['errors'] ?? []), 0, 3)) . ' No database changes were made.'];
+    }
+    try {
+        $catalog = oxyfitDeploymentMigrationCatalog(__DIR__);
+        $migrations = oxyfitDeploymentRunMigrations($pdo, $catalog, [
+            'actor' => $actorUsername,
+            'runId' => $runId,
+            'autoBootstrapRegistry' => true,
+        ]);
+        if (empty($migrations['success'])) {
+            return [
+                'ok' => false,
+                'backupId' => $backupId,
+                'error' => 'Database migrations failed during safe repair: ' . (string)($migrations['error'] ?? 'unknown error'),
+                'migrations' => $migrations,
+            ];
+        }
+        require_once __DIR__ . '/includes/migrations.php';
+        runDatabaseMigrations($pdo);
+        $afterTables = oxyfitDeploymentListTableNames($pdo, $driver);
+        $afterCols = oxyfitDeploymentColumnMap($pdo, $driver, $afterTables);
+        $diff = oxyfitDeploymentSchemaDiff($beforeCols, $afterCols);
+        $postSchema = oxyfitDeploymentSchemaSummary($pdo);
+        $postAudit = inspectSchemaAgainstCodebase($pdo);
+        if (!empty($diff['removedTables']) || !empty($postSchema['missingTables']) || !empty($postSchema['missingColumns'])) {
+            $parts = [];
+            if (!empty($diff['removedTables'])) $parts[] = 'unexpected removed table(s): ' . implode(', ', array_slice($diff['removedTables'], 0, 8));
+            if (!empty($postSchema['missingTables'])) $parts[] = count($postSchema['missingTables']) . ' table(s) still missing';
+            if (!empty($postSchema['missingColumns'])) $parts[] = count($postSchema['missingColumns']) . ' column(s) still missing';
+            return [
+                'ok' => false,
+                'backupId' => $backupId,
+                'error' => 'Safe repair verification failed (' . implode('; ', $parts) . '). The verified pre-repair backup is available.',
+                'changes' => $diff,
+            ];
+        }
+        try {
+            $releaseMeta = oxyfitDeploymentReadReleaseMeta(__DIR__);
+            if (!empty($releaseMeta['appVersion'])) {
+                oxyfitDeploymentUpsertConfigValue($pdo, 'app_version_installed', (string)$releaseMeta['appVersion']);
+            }
+            if (!empty($migrations['schemaVersionAfter'])) {
+                oxyfitDeploymentUpsertConfigValue($pdo, 'schema_version', (string)$migrations['schemaVersionAfter']);
+            }
+            oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_at', date('c'));
+            oxyfitDeploymentUpsertConfigValue($pdo, 'last_deployment_status', 'repaired');
+        } catch (Throwable $metaErr) {
+            error_log('[Setup Safe Repair Meta] ' . $metaErr->getMessage());
+        }
+        $migrationApplied = [];
+        foreach ((array)($migrations['applied'] ?? []) as $m) {
+            $migrationApplied[] = is_array($m) ? (string)($m['id'] ?? '') : (string)$m;
+        }
+        return [
+            'ok' => true,
+            'backupId' => $backupId,
+            'backupVerified' => true,
+            'changes' => [
+                'addedTables' => $diff['addedTables'],
+                'removedTables' => $diff['removedTables'],
+                'addedColumns' => $diff['addedColumns'],
+            ],
+            'migrationsApplied' => $migrationApplied,
+            'tableCountBefore' => (int)($beforeSchema['tableCount'] ?? 0),
+            'tableCountAfter' => (int)($postSchema['tableCount'] ?? 0),
+            'missingTablesBefore' => (array)($beforeSchema['missingTables'] ?? []),
+            'missingColumnsBefore' => (array)($beforeSchema['missingColumns'] ?? []),
+            'tablesVerified' => (int)($postAudit['existingCount'] ?? 0),
+        ];
+    } catch (Throwable $e) {
+        return [
+            'ok' => false,
+            'backupId' => $backupId,
+            'error' => 'Safe repair failed: ' . $e->getMessage() . ' The verified pre-repair backup is available.',
+        ];
+    }
+}
+
 // One-time credential backup download. The payload lives only in the installer
 // session for 15 minutes and is never embedded in the rendered HTML/JS.
 if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
@@ -491,7 +643,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
                 'needsMigration' => $audit['needsMigration'],
                 'installationState' => $publicState,
                 'message' => $audit['existingCount'] > 0
-                    ? "Connected to existing SQLite DB ({$audit['existingCount']} tables found). Existing customer data is protected and fresh installation is blocked; an authenticated platform administrator can use Overwrite Repair & Update (preserves data) or Clean Reset (destructive, verified backup first) from the ecosystem console."
+                    ? "Connected to existing SQLite DB ({$audit['existingCount']} tables found). Existing customer data is protected and fresh installation is blocked. Use Safe Repair below with verified existing administrator credentials to add only missing tables/columns (preserves all data), or Recover & Link when only config/lock files are missing."
                     : 'SQLite database path verified cleanly and ready for fresh installation.'
             ]);
             exit;
@@ -533,7 +685,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
         }
 
         $msg = $audit['existingCount'] > 0
-            ? "Connected to '{$dbName}' ({$audit['existingCount']} existing tables detected). Existing customer data is protected and fresh installation is blocked; an authenticated platform administrator can use Overwrite Repair & Update (preserves data) or Clean Reset (destructive, verified backup first) from the ecosystem console."
+            ? "Connected to '{$dbName}' ({$audit['existingCount']} existing tables detected). Existing customer data is protected and fresh installation is blocked. Use Safe Repair below with verified existing administrator credentials to add only missing tables/columns (preserves all data), or Recover & Link when only config/lock files are missing."
             : "Database connection & credentials verified for '{$dbName}'. Ready to build fresh schema.";
         $targetState = setupDetectionState($dbSelected ? $pdo : null);
         $publicState = setupPublicState($targetState, (int)$audit['existingCount']);
@@ -997,6 +1149,280 @@ if (isset($_GET['action']) && $_GET['action'] === 'recover_existing') {
         'message' => 'Existing OxyFit installation verified and linked safely. No database tables or records were modified. Sign in with your administrator account and open Deployment to apply any pending upgrades.',
         'state' => $postPublic,
         'needsUpgrade' => $needsUpgrade,
+        'redirectUrl' => './',
+        'deploymentUrl' => './#deployment',
+    ], 200);
+}
+
+// Action: Safe non-destructive repair of an existing database. Verifies existing
+// administrator/ROOT credentials, creates a verified backup, applies only additive
+// migrations and missing schema/table/column fixes, and preserves all customer data,
+// protected configuration and uploads. No tables are dropped or reset.
+if (isset($_GET['action']) && $_GET['action'] === 'repair_existing') {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        setup_action_json(['success' => false, 'error' => 'POST required.'], 405);
+    }
+    $postedCsrf = (string)($_POST['csrf_token'] ?? '');
+    $sessToken = (string)($_SESSION['setup_csrf_token'] ?? '');
+    if ($sessToken === '' || !hash_equals($sessToken, $postedCsrf)) {
+        setup_action_json(['success' => false, 'error' => 'Security token mismatch. Refresh the page and try again.'], 403);
+    }
+    if (setup_is_installed()) {
+        setup_action_json(['success' => false, 'error' => 'This installation is already linked. Use the authenticated Deployment console for upgrades or repair.'], 409);
+    }
+    require_once __DIR__ . '/includes/functions.php';
+    require_once __DIR__ . '/includes/security_policy.php';
+    require_once __DIR__ . '/includes/migrations.php';
+
+    $clientIp = function_exists('getClientIp') ? (string)getClientIp() : 'cli';
+    $rateKey = 'setup_repair_existing_' . substr(hash('sha256', $clientIp), 0, 24);
+    $rateWindow = 600;
+    $rateMax = 5;
+    $now = time();
+    if (!isset($_SESSION['setup_repair_existing_rate']) || !is_array($_SESSION['setup_repair_existing_rate'])) {
+        $_SESSION['setup_repair_existing_rate'] = [];
+    }
+    $bucket = $_SESSION['setup_repair_existing_rate'][$rateKey] ?? ['hits' => 0, 'start' => $now];
+    if (($now - (int)$bucket['start']) >= $rateWindow) $bucket = ['hits' => 0, 'start' => $now];
+    if ((int)$bucket['hits'] >= $rateMax) {
+        setup_action_json(['success' => false, 'error' => 'Too many repair attempts. Wait a few minutes and try again.'], 429);
+    }
+    $bucket['hits'] = (int)$bucket['hits'] + 1;
+    $_SESSION['setup_repair_existing_rate'][$rateKey] = $bucket;
+
+    $acknowledged = filter_var($_POST['repair_ack'] ?? ($_POST['explicit_authorised'] ?? false), FILTER_VALIDATE_BOOLEAN);
+    $phrase = (string)($_POST['confirm_phrase'] ?? '');
+    if (!$acknowledged || !hash_equals('REPAIR DATABASE', $phrase)) {
+        setup_audit_safe('repair_existing_denied', 'Safe existing-database repair denied before execution due to missing acknowledgement or confirmation phrase.', ['reason' => 'confirmation']);
+        setup_action_json(['success' => false, 'error' => 'Confirm that existing data is preserved, tick the authorisation checkbox and type "REPAIR DATABASE" exactly.'], 400);
+    }
+
+    $configExists = is_file(__DIR__ . '/config/database.php') && filesize(__DIR__ . '/config/database.php') > 50;
+    $dbDriver = strtolower(trim((string)($_POST['db_driver'] ?? 'mysql')));
+    $dbHost = trim((string)($_POST['db_host'] ?? ''));
+    $dbPort = preg_replace('/[^0-9]/', '', (string)($_POST['db_port'] ?? '')) ?: '3306';
+    $dbName = trim((string)($_POST['db_name'] ?? ''));
+    $dbUser = trim((string)($_POST['db_user'] ?? ''));
+    $dbPass = (string)($_POST['db_pass'] ?? '');
+    $sqliteInput = trim((string)($_POST['sqlite_file'] ?? ''));
+    $sqlitePath = setup_resolve_sqlite_path($sqliteInput);
+    $pdo = null;
+
+    try {
+        if ($configExists) {
+            $conn = oxyfitDeploymentConnect(['root' => __DIR__]);
+            $pdo = $conn['pdo'];
+            if (!$pdo instanceof PDO) {
+                setup_action_json(['success' => false, 'error' => 'Existing config/database.php cannot connect to its database. Fix or restore the configuration through the deployment workflow before repair.'], 409);
+            }
+            $dbDriver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $cfgUsed = (array)($conn['config'] ?? []);
+            $dbHost = (string)($cfgUsed['host'] ?? $dbHost);
+            $dbPort = (string)($cfgUsed['port'] ?? $dbPort);
+            $dbName = (string)($cfgUsed['name'] ?? $dbName);
+            $dbUser = (string)($cfgUsed['user'] ?? $dbUser);
+            $dbPass = (string)($cfgUsed['pass'] ?? $dbPass);
+            $sqlitePath = (string)($cfgUsed['file'] ?? $sqlitePath);
+        } elseif ($dbDriver === 'sqlite') {
+            if (!extension_loaded('pdo_sqlite')) {
+                setup_action_json(['success' => false, 'error' => 'PDO SQLite extension is not enabled on this PHP runtime.'], 422);
+            }
+            if ($sqlitePath === null || !is_file($sqlitePath)) {
+                setup_action_json(['success' => false, 'error' => 'Existing SQLite database file was not found inside the application root. Safe repair never creates a database.'], 422);
+            }
+            $pdo = new PDO('sqlite:' . $sqlitePath, null, null, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            ]);
+            $dbHost = 'localhost';
+            $dbName = basename($sqlitePath);
+            $dbUser = '';
+            $dbPass = '';
+        } elseif ($dbDriver === 'mysql') {
+            if ($dbHost === '' || $dbName === '' || $dbUser === '') {
+                setup_action_json(['success' => false, 'error' => 'Enter DB Host, DB Name and DB Username for the existing database.'], 422);
+            }
+            $dsn = "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4";
+            $pdo = new PDO($dsn, $dbUser, $dbPass, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_TIMEOUT => 5,
+                PDO::MYSQL_ATTR_INIT_COMMAND => 'SET NAMES utf8mb4',
+            ]);
+            $sqlitePath = null;
+        } else {
+            setup_action_json(['success' => false, 'error' => 'Unsupported database driver for safe repair.'], 422);
+        }
+        $pdo->query('SELECT 1');
+    } catch (Throwable $e) {
+        setup_action_json(['success' => false, 'error' => 'Unable to connect to the existing database: ' . $e->getMessage()], 422);
+    }
+
+    // Database-backed rate limiter when the rate_limits table is available.
+    try {
+        $rlNow = time();
+        $rlSt = $pdo->prepare("SELECT hits, windowStart FROM rate_limits WHERE rateKey = ?");
+        $rlSt->execute([$rateKey]);
+        $rlRow = $rlSt->fetch(PDO::FETCH_ASSOC);
+        if (!$rlRow || ($rlNow - (int)$rlRow['windowStart']) >= $rateWindow) {
+            $adv = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+                ? "REPLACE INTO rate_limits (rateKey, hits, windowStart) VALUES (?, 1, ?)"
+                : "INSERT OR REPLACE INTO rate_limits (rateKey, hits, windowStart) VALUES (?, 1, ?)";
+            $pdo->prepare($adv)->execute([$rateKey, $rlNow]);
+        } elseif ((int)$rlRow['hits'] >= $rateMax) {
+            setup_action_json(['success' => false, 'error' => 'Too many repair attempts. Wait a few minutes and try again.'], 429);
+        } else {
+            $pdo->prepare("UPDATE rate_limits SET hits = hits + 1 WHERE rateKey = ?")->execute([$rateKey]);
+        }
+    } catch (Throwable $ignored) {
+        // Legacy/incomplete schemas may not have rate_limits yet.
+    }
+
+    $schema = oxyfitDeploymentSchemaSummary($pdo);
+    if ((int)($schema['tableCount'] ?? 0) <= 0) {
+        setup_action_json(['success' => false, 'error' => 'No existing tables were found in this database. Use first-time installation for an empty database.'], 422);
+    }
+    if (empty($schema['hasAppTables'])) {
+        setup_action_json(['success' => false, 'error' => 'This database does not contain recognizable OxyFit application tables. Safe repair refuses to modify an unrelated database.'], 409);
+    }
+
+    $repairUsername = (string)($_POST['repair_username'] ?? ($_POST['recover_username'] ?? ''));
+    $repairPassword = (string)($_POST['repair_password'] ?? ($_POST['recover_password'] ?? ''));
+    $credCheck = setup_verify_existing_admin($pdo, $repairUsername, $repairPassword);
+    if (empty($credCheck['ok'])) {
+        setup_action_json(['success' => false, 'error' => (string)$credCheck['error']], 403);
+    }
+    $account = $credCheck['account'];
+    $roleRaw = (string)($credCheck['role'] ?? ($account['role'] ?? ''));
+
+    // Preflight protected config path before touching the database.
+    if (!is_dir(__DIR__ . '/config')) {
+        if (!@mkdir(__DIR__ . '/config', 0755, true) && !is_dir(__DIR__ . '/config')) {
+            setup_action_json(['success' => false, 'error' => 'Unable to create the /config directory before safe repair.'], 500);
+        }
+    }
+    if (!is_writable(__DIR__ . '/config') && (!$configExists || !file_exists(__DIR__ . '/config/installed.lock'))) {
+        setup_action_json(['success' => false, 'error' => 'The /config directory is not writable. No database changes were made.'], 500);
+    }
+
+    $actor = [
+        'id' => (string)($account['id'] ?? ''),
+        'username' => (string)($account['username'] ?? $repairUsername),
+        'name' => (string)($account['name'] ?? ''),
+        'role' => $roleRaw,
+        'institutionId' => (string)($account['institutionId'] ?? 'inst_default'),
+        'branchId' => (string)($account['branchId'] ?? ''),
+    ];
+    $runId = 'setup_repair_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
+    $repair = setup_safe_repair_database($pdo, $actor, $runId);
+    if (empty($repair['ok'])) {
+        setup_action_json(array_filter([
+            'success' => false,
+            'error' => (string)($repair['error'] ?? 'Safe repair failed.'),
+            'backupId' => (string)($repair['backupId'] ?? ''),
+            'changes' => $repair['changes'] ?? null,
+            'missingTables' => array_slice((array)($schema['missingTables'] ?? []), 0, 20),
+            'missingColumns' => array_slice((array)($schema['missingColumns'] ?? []), 0, 20),
+        ], fn($v) => $v !== null && $v !== ''), 422);
+    }
+
+    // Post-repair credential verification proves existing accounts and data were preserved.
+    $credAfter = setup_verify_existing_admin($pdo, $repairUsername, $repairPassword);
+    if (empty($credAfter['ok'])) {
+        setup_action_json(['success' => false, 'error' => 'Safe repair verification failed because the existing administrator credential no longer verifies. Restore the verified backup: ' . (string)($repair['backupId'] ?? '')], 500);
+    }
+
+    $configFile = __DIR__ . '/config/database.php';
+    $lockFile = __DIR__ . '/config/installed.lock';
+    try {
+        if (!$configExists) {
+            if ($dbDriver === 'sqlite') {
+                $sqliteExport = ($sqlitePath === __DIR__ . '/oxyfit_manager.sqlite')
+                    ? "__DIR__ . '/../oxyfit_manager.sqlite'"
+                    : var_export($sqlitePath, true);
+            } else {
+                $sqliteExport = "(__DIR__ . '/../oxyfit_manager.sqlite')";
+            }
+            $configContent = "<?php\n" .
+                "// OxyFit - Production Database Configuration (verified existing-database repair)\n\n" .
+                "define('DB_DRIVER', getenv('DB_DRIVER') ?: " . var_export($dbDriver, true) . ");\n" .
+                "define('DB_HOST', getenv('DB_HOST') ?: " . var_export($dbHost ?: '127.0.0.1', true) . ");\n" .
+                "define('DB_PORT', getenv('DB_PORT') ?: " . var_export($dbPort, true) . ");\n" .
+                "define('DB_NAME', getenv('DB_NAME') ?: " . var_export($dbName ?: 'oxyfit_manager', true) . ");\n" .
+                "define('DB_USER', getenv('DB_USER') ?: " . var_export($dbUser ?: 'root', true) . ");\n" .
+                "define('DB_PASS', getenv('DB_PASS') ?: " . var_export($dbPass, true) . ");\n" .
+                "define('DB_CHARSET', 'utf8mb4');\n\n" .
+                "define('SQLITE_FILE', getenv('SQLITE_FILE') ?: {$sqliteExport});\n" .
+                "define('JSON_DB_FILE', getenv('JSON_DB_FILE') ?: (__DIR__ . '/../db.json'));\n";
+            if (@file_put_contents($configFile, $configContent) === false) {
+                throw new RuntimeException('Database repaired, but unable to write config/database.php. Check /config directory permissions.');
+            }
+            @chmod($configFile, 0640);
+        }
+        if (!file_exists($lockFile)) {
+            if (@file_put_contents($lockFile, "INSTALLED_ON=" . date('c') . "\nREPAIRED_EXISTING=1\n") === false) {
+                throw new RuntimeException('Database repaired, but unable to write config/installed.lock. Check /config directory permissions.');
+            }
+            @chmod($lockFile, 0640);
+        }
+    } catch (Throwable $e) {
+        setup_action_json(['success' => false, 'error' => $e->getMessage(), 'backupId' => (string)($repair['backupId'] ?? '')], 500);
+    }
+
+    try {
+        $auditId = function_exists('generateUuid') ? generateUuid('aud') : ('aud_' . bin2hex(random_bytes(8)));
+        $auditDetails = [
+            'state' => 'repaired',
+            'driver' => $dbDriver,
+            'runId' => $runId,
+            'backupId' => (string)($repair['backupId'] ?? ''),
+            'configWritten' => !$configExists,
+            'lockWritten' => true,
+            'changes' => $repair['changes'] ?? [],
+            'migrationsApplied' => $repair['migrationsApplied'] ?? [],
+            'status' => 'success',
+            'actorSnapshot' => [
+                'userId' => $actor['id'],
+                'username' => $actor['username'],
+                'name' => $actor['name'],
+                'role' => $actor['role'],
+                'institutionId' => $actor['institutionId'],
+                'branchId' => $actor['branchId'],
+            ],
+        ];
+        $auditStmt = $pdo->prepare("INSERT INTO audit_logs (id, institutionId, branchId, actorUserId, actorUsername, actorRole, module, action, entityType, entityId, summary, detailsJson, ipAddress, userAgent, isPrivateRoot, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $auditStmt->execute([
+            $auditId,
+            $actor['institutionId'] ?: 'inst_default',
+            $actor['branchId'] ?: null,
+            $actor['id'],
+            $actor['username'],
+            $actor['role'],
+            'deployment',
+            'installation_repaired',
+            'deployment',
+            'setup_repair',
+            'Existing database safely repaired by applying additive migrations and missing schema fixes while preserving customer data, configuration and uploads.',
+            json_encode($auditDetails, JSON_UNESCAPED_UNICODE),
+            $clientIp,
+            function_exists('getClientUserAgent') ? getClientUserAgent() : null,
+            (strtolower($actor['username']) === 'root' || in_array(strtolower($roleRaw), ['root', 'super_admin'], true)) ? 1 : 0,
+            date('c'),
+        ]);
+    } catch (Throwable $ignored) {}
+
+    $postState = setupDetectionState(null, ['setupMode' => true]);
+    $postPublic = setupPublicState($postState, 0);
+    $addedT = (array)($repair['changes']['addedTables'] ?? []);
+    $addedC = (array)($repair['changes']['addedColumns'] ?? []);
+    setup_action_json([
+        'success' => true,
+        'message' => 'Existing database safely repaired. Added ' . count($addedT) . ' missing table(s) and ' . count($addedC) . ' missing column(s); applied ' . count((array)($repair['migrationsApplied'] ?? [])) . ' migration(s). Existing customer data, configuration and uploads were preserved. Verified pre-repair backup: ' . (string)($repair['backupId'] ?? ''),
+        'backupId' => (string)($repair['backupId'] ?? ''),
+        'changes' => $repair['changes'] ?? [],
+        'migrationsApplied' => $repair['migrationsApplied'] ?? [],
+        'tablesVerified' => (int)($repair['tablesVerified'] ?? 0),
+        'state' => $postPublic,
         'redirectUrl' => './',
         'deploymentUrl' => './#deployment',
     ], 200);
@@ -1610,39 +2036,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
-    $label = (string)($wizardSteps[$i][0] ?? ('Step ' . ($i + 1)));
-    $sub = (string)($wizardSteps[$i][1] ?? '');
-    $state = $i < $activeStep ? 'completed' : ($i === $activeStep ? 'active' : 'future');
-    $expanded = $state === 'active';
-    $badgeClass = $state === 'completed'
-        ? 'bg-emerald-600 text-white shadow-sm'
-        : ($state === 'active' ? 'bg-red-600 text-white shadow-sm' : 'bg-slate-200 text-slate-600');
-    $titleClass = $state === 'completed'
-        ? 'text-emerald-700'
-        : ($state === 'active' ? 'text-slate-900' : 'text-slate-500');
-    echo '<li class="setup-step" data-setup-step="' . $i . '" data-state="' . $state . '">';
-    echo '<button type="button" id="step-tab-' . $i . '" class="step-tab setup-step-head" aria-expanded="' . ($expanded ? 'true' : 'false') . '" aria-controls="step-content-' . $i . '" aria-current="' . ($expanded ? 'step' : 'false') . '" onclick="goToStep(' . $i . ')">';
-    echo '<span id="step-badge-' . $i . '" class="setup-step-badge ' . $badgeClass . '">' . ($state === 'completed' ? '<span class="material-symbols-outlined text-sm">check</span>' : (string)($i + 1)) . '</span>';
-    echo '<span class="setup-step-label"><span class="setup-step-heading"><span id="step-title-' . $i . '" class="setup-step-title ' . $titleClass . '">' . htmlspecialchars($label) . '</span><span class="setup-step-sub">' . htmlspecialchars($sub) . '</span></span></span>';
-    echo '<span class="material-symbols-outlined setup-step-chevron' . ($expanded ? ' rotate-180' : '') . '" aria-hidden="true">expand_more</span>';
-    echo '</button>';
-    echo '<div id="step-content-' . $i . '" role="region" aria-labelledby="step-tab-' . $i . '" class="step-content setup-step-panel space-y-4' . ($expanded ? '' : ' hidden') . '"' . ($expanded ? '' : ' hidden') . '>';
-}
 ?>
 <!DOCTYPE html>
 <html lang="en" class="h-full bg-slate-50">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title><?= $ecosystemMode ? 'Ecosystem Console' : 'Installation Wizard' ?> • OxyFit</title>
+  <title><?= $ecosystemMode ? 'Ecosystem Console' : 'First-Run Setup' ?> • OxyFit</title>
   <link rel="icon" type="image/png" href="assets/oxyfit-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="assets/vendor/tailwind-public.css" />
   <style>
     .setup-timeline { list-style: none; margin: 0; padding: 0; position: relative; }
     .setup-timeline::before { content: ""; position: absolute; left: 19px; top: 18px; bottom: 18px; width: 2px; background: #E2E8F0; z-index: 0; }
@@ -1681,23 +2088,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
   $selectedTz = ($appTimezone !== '' && in_array($appTimezone, timezone_identifiers_list(), true))
       ? $appTimezone
       : 'Asia/Kolkata';
-  $wizardSteps = [
-      0 => ['Environment Check', 'PHP & permissions', 'fact_check'],
-      1 => ['Database', 'Connection & test', 'database'],
-      2 => ['Application', 'Branding & locale', 'palette'],
-      3 => ['Organisation', 'Tenant identity', 'apartment'],
-      4 => ['Modules', 'Enable optional modules', 'toggle_on'],
-      5 => ['Demo Data', 'Optional import', 'dataset'],
-      6 => ['Review & Apply', 'Confirm & install', 'rocket_launch'],
-      7 => ['Installation Complete', 'Download & launch', 'check_circle']
-  ];
-  $initialStep = 0;
-  if ($error !== '') {
-      if (preg_match('/database|sqlite|mysql|connection|schema|table/i', $error)) $initialStep = 1;
-      elseif (preg_match('/timezone|application url|title|branding|image/i', $error)) $initialStep = 2;
-      elseif (preg_match('/organisation|business category/i', $error)) $initialStep = 3;
-      elseif (preg_match('/security token|prerequisite|permission/i', $error)) $initialStep = 0;
-  }
   ?>
 
   <header class="max-w-5xl mx-auto w-full flex items-center justify-between py-4 border-b border-slate-200 mb-6">
@@ -1708,9 +2098,9 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       <div>
         <h1 class="font-bold text-lg text-slate-900 tracking-tight flex items-center gap-2">
           <span>OxyFit</span>
-          <span class="text-[10px] font-semibold px-2 py-0.5 rounded-[12px] bg-red-50 text-red-600 border border-red-200">Installation Wizard</span>
+          <span class="text-[10px] font-semibold px-2 py-0.5 rounded-[12px] bg-red-50 text-red-600 border border-red-200"><?= $ecosystemMode ? 'Ecosystem Console' : 'First-Run Setup' ?></span>
         </h1>
-        <p class="text-xs text-slate-500"><?= $ecosystemMode ? 'Installed ecosystem maintenance for repair, clean reset and verified release deployment' : '8-step guided setup for environment, database, application, tenancy and modules' ?></p>
+        <p class="text-xs text-slate-500"><?= $ecosystemMode ? 'Installed ecosystem maintenance for repair, clean reset and verified release deployment' : 'First-time installation for an empty database, with safe existing-database repair that preserves all data' ?></p>
       </div>
     </div>
     <div class="hidden sm:flex items-center gap-2 text-xs font-medium text-slate-600 bg-white px-3 py-1.5 rounded-[10px] border border-slate-200 shadow-sm">
@@ -1737,22 +2127,17 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       </div>
     <?php elseif ($success && $installSummary): ?>
       <div class="bg-emerald-50/70 border-b border-emerald-200 p-4 sm:p-5">
-        <div class="flex items-center justify-between gap-3 text-xs">
-          <div class="flex items-center gap-2 font-bold text-emerald-900">
-            <span class="material-symbols-outlined text-emerald-600">task_alt</span>
-            <span>Step 8 of 8 — Installation Complete</span>
-          </div>
-          <span class="font-semibold text-emerald-700">100%</span>
+        <div class="flex items-center gap-2 font-bold text-emerald-900 text-xs">
+          <span class="material-symbols-outlined text-emerald-600">task_alt</span>
+          <span>Installation Complete</span>
         </div>
-        <div class="mt-2 h-2 rounded-full bg-emerald-100 overflow-hidden"><div class="h-full w-full bg-emerald-600 rounded-full"></div></div>
       </div>
     <?php else: ?>
       <div class="bg-slate-100/80 border-b border-slate-200 p-3 sm:p-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span id="wizard-progress-label" class="text-[11px] font-semibold text-slate-600" aria-live="polite">Step <?= (int)$initialStep + 1 ?> of 8 — <?= htmlspecialchars((string)($wizardSteps[$initialStep][0] ?? 'Environment Check')) ?></span>
-          <span id="wizard-draft-note" class="text-[10px] text-slate-400">Draft progress is kept in this browser session (passwords are never stored).</span>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+          <span class="font-semibold text-slate-600">First-time installation only — empty databases are provisioned; existing data is never overwritten.</span>
+          <span class="text-slate-500">Existing database? Use <strong>Safe Repair</strong> (preserves all data).</span>
         </div>
-        <div id="wizard-progress" class="mt-2 h-1.5 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-labelledby="wizard-progress-label" aria-valuemin="0" aria-valuemax="8" aria-valuenow="1"><div id="wizard-progress-bar" class="h-full bg-red-600 rounded-full transition-all" style="width: 12.5%"></div></div>
       </div>
     <?php endif; ?>
 
@@ -2067,7 +2452,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           <div>
             <div class="font-bold">Installation could not complete</div>
             <div class="font-medium mt-0.5"><?= htmlspecialchars($error) ?></div>
-            <div class="font-medium mt-1 text-red-600">Your non-secret entries are preserved. Review the highlighted step and submit again.</div>
+            <div class="font-medium mt-1 text-red-600">Review the highlighted fields and submit again.</div>
           </div>
         </div>
       <?php endif; ?>
@@ -2164,7 +2549,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           </div>
         </div>
         <script>
-          try { sessionStorage.removeItem('oxyfit_setup_draft_v2'); } catch (_) {}
           async function downloadInstallBackup(ext) {
             const format = ext === 'json' ? 'json' : 'txt';
             try {
@@ -2228,7 +2612,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             <?php elseif (!empty($setupPreState['staleLock']) || ($setupPreStatePublic['state'] ?? '') === 'recovery_required'): ?>
               <p>An interrupted deployment may have left a protection lock. Review deployment logs and follow the recovery procedure before any further changes. Automatic fresh installation remains blocked.</p>
             <?php else: ?>
-              <p>Verify that the correct database is configured and that the application files match the server. Ambiguous or incomplete states require administrator review before installing.</p>
+              <p>Verify that the correct database is configured and that the application files match the server. If this is an existing OxyFit database with missing tables or columns, use <strong>Safe Repair</strong> below (verified administrator credentials required) to add only what is missing while preserving all customer data. Ambiguous states require administrator review before a fresh install.</p>
             <?php endif; ?>
           </div>
           <?php
@@ -2335,23 +2719,145 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               setupRecoverToggleDriver();
             })();
           </script>
+          <div id="setup-repair-box" class="bg-white p-4 rounded-[12px] border border-slate-200 space-y-3">
+            <div>
+              <div class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <span class="material-symbols-outlined text-red-600 text-lg">build</span>
+                <span>Safe Repair existing database (preserves all data)</span>
+              </div>
+              <p class="text-[11px] text-slate-600 mt-1">Use this when the database already contains OxyFit data but is missing tables or columns. Safe Repair verifies an existing ROOT or administrator account, creates and verifies a protected backup, applies additive migrations and adds only missing tables/columns. It never drops tables, resets records or overwrites uploads.</p>
+            </div>
+            <form id="setup-repair-form" autocomplete="off" class="space-y-3">
+              <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>" />
+              <?php if ($recoverConfigExists): ?>
+                <div class="p-2.5 rounded-[10px] bg-slate-50 border border-slate-200 text-[11px] text-slate-600">Existing <span class="font-mono">config/database.php</span> will be used as-is. Safe Repair never overwrites protected configuration or uploads.</div>
+              <?php else: ?>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label class="block text-[11px] font-semibold text-slate-700">Database driver
+                    <select name="db_driver" id="repair-db-driver" class="w-full mt-1" onchange="setupRepairToggleDriver()">
+                      <option value="mysql">MySQL / MariaDB</option>
+                      <option value="sqlite">SQLite</option>
+                    </select>
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700" id="repair-sqlite-wrap" style="display:none">SQLite file path (inside app root)
+                    <input type="text" name="sqlite_file" class="w-full font-mono mt-1" placeholder="oxyfit_manager.sqlite" />
+                  </label>
+                </div>
+                <div id="repair-mysql-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Host
+                    <input type="text" name="db_host" class="w-full font-mono mt-1" placeholder="localhost" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Port
+                    <input type="text" name="db_port" class="w-full font-mono mt-1" placeholder="3306" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Name
+                    <input type="text" name="db_name" class="w-full font-mono mt-1" placeholder="oxyfit_manager" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">DB Username
+                    <input type="text" name="db_user" class="w-full font-mono mt-1" autocomplete="off" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700 sm:col-span-2">DB Password
+                    <input type="password" name="db_pass" class="w-full font-mono mt-1" autocomplete="new-password" />
+                  </label>
+                </div>
+              <?php endif; ?>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT username
+                  <input type="text" name="repair_username" class="w-full font-mono mt-1" placeholder="root" autocomplete="username" required />
+                </label>
+                <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT password
+                  <input type="password" name="repair_password" class="w-full font-mono mt-1" autocomplete="current-password" required />
+                </label>
+              </div>
+              <label class="flex items-start gap-2 p-2.5 rounded-[10px] bg-amber-50 border border-amber-200 text-[11px] text-amber-900 cursor-pointer">
+                <input type="checkbox" name="repair_ack" value="1" id="setup-repair-ack" class="mt-0.5 text-red-600" required />
+                <span>I authorise non-destructive Safe Repair. Existing customer data, configuration and uploads will be preserved; only missing schema objects will be added.</span>
+              </label>
+              <label class="block text-[11px] font-semibold text-slate-700">Type <span class="font-mono text-red-600">REPAIR DATABASE</span> to confirm
+                <input type="text" name="confirm_phrase" id="setup-repair-phrase" class="w-full font-mono mt-1" placeholder="REPAIR DATABASE" autocomplete="off" required />
+              </label>
+              <button type="submit" id="setup-repair-submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                <span class="material-symbols-outlined text-sm">build</span>
+                <span>Run Safe Repair (Preserve Data)</span>
+              </button>
+              <div id="setup-repair-result" class="hidden p-3 rounded-[10px] text-xs border"></div>
+            </form>
+          </div>
+          <script>
+            function setupRepairToggleDriver() {
+              var driver = (document.getElementById('repair-db-driver') || {}).value || 'mysql';
+              var mysqlWrap = document.getElementById('repair-mysql-fields');
+              var sqliteWrap = document.getElementById('repair-sqlite-wrap');
+              if (mysqlWrap) mysqlWrap.style.display = driver === 'mysql' ? '' : 'none';
+              if (sqliteWrap) sqliteWrap.style.display = driver === 'sqlite' ? '' : 'none';
+            }
+            (function () {
+              var form = document.getElementById('setup-repair-form');
+              if (!form) return;
+              form.addEventListener('submit', async function (ev) {
+                ev.preventDefault();
+                var btn = document.getElementById('setup-repair-submit');
+                var box = document.getElementById('setup-repair-result');
+                if (box) { box.className = 'hidden p-3 rounded-[10px] text-xs border'; box.textContent = ''; }
+                var phrase = String((document.getElementById('setup-repair-phrase') || {}).value || '').trim();
+                var ack = !!(document.getElementById('setup-repair-ack') || {}).checked;
+                if (!ack) {
+                  if (box) { box.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900'; box.textContent = 'Tick the authorisation checkbox before running Safe Repair.'; }
+                  return;
+                }
+                if (phrase !== 'REPAIR DATABASE') {
+                  if (box) { box.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900'; box.textContent = 'Type REPAIR DATABASE exactly to confirm Safe Repair.'; }
+                  return;
+                }
+                if (btn) btn.disabled = true;
+                try {
+                  var fd = new FormData(form);
+                  var res = await fetch('setup?action=repair_existing', { method: 'POST', credentials: 'same-origin', body: fd });
+                  var data = await res.json().catch(function () { return { success: false, error: 'Unexpected server response.' }; });
+                  if (!res.ok || !data.success) {
+                    throw new Error(data.error || 'Safe repair failed.');
+                  }
+                  if (box) {
+                    box.className = 'p-3 rounded-[10px] text-xs border border-emerald-200 bg-emerald-50 text-emerald-900';
+                    box.innerHTML = '<strong class="block mb-1">Database safely repaired</strong>' + (data.message || '') +
+                      '<div class="mt-2"><a class="font-semibold underline" href="./">Open portal sign-in</a></div>';
+                  }
+                  setTimeout(function () { window.location.href = data.redirectUrl || './'; }, 1600);
+                } catch (err) {
+                  if (box) {
+                    box.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900';
+                    box.textContent = err && err.message ? err.message : 'Safe repair failed.';
+                  }
+                  if (btn) btn.disabled = false;
+                }
+              });
+              setupRepairToggleDriver();
+            })();
+          </script>
           <?php endif; ?>
         </div>
       <?php else: ?>
 
-        <form method="POST" id="wizard-form" autocomplete="off" class="space-y-6" novalidate>
+        <div class="mb-5 p-4 rounded-[12px] bg-slate-50 border border-slate-200 text-xs space-y-2">
+          <div class="font-bold text-slate-900 flex items-center gap-2">
+            <span class="material-symbols-outlined text-red-600 text-lg">rocket_launch</span>
+            <span>First-time installation — empty database only</span>
+          </div>
+          <p class="text-slate-600">This setup provisions a brand-new OxyFit installation on an empty database. Existing databases are never overwritten. If OxyFit tables or data already exist, use <strong>Safe Repair</strong> (non-destructive: adds only missing tables/columns, creates a verified backup first and preserves all data) or <strong>Recover &amp; Link</strong> when only the config/lock files are missing.</p>
+        </div>
+
+        <form method="POST" id="setup-form" autocomplete="off" class="space-y-6" novalidate>
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>" />
 
-          <!-- STEP 1: ENVIRONMENT CHECK (WELCOME + PREREQUISITES) -->
-          <ol id="setup-timeline" class="setup-timeline space-y-2" aria-label="Installation timeline">
-          <?php setupTimelineOpen(0, $wizardSteps, $initialStep); ?>
+          <!-- ENVIRONMENT CHECK (WELCOME + PREREQUISITES) -->
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                   <span class="material-symbols-outlined text-red-600 text-xl">fact_check</span>
-                  <span>Step 1 of 8: Environment Check</span>
+                  <span>Environment Check</span>
                 </h2>
-                <p class="text-xs text-slate-500">Welcome to OxyFit. Verify PHP extensions and writable directories before configuring database access. The wizard then guides you through database, application, organisation, modules, optional demo data and review in 8 steps.</p>
+                <p class="text-xs text-slate-500">Welcome to OxyFit. Verify PHP extensions and writable directories before configuring database access. Complete the sections below and click Install &amp; Finish on this single page.</p>
               </div>
               <button type="button" onclick="attemptFixPermissions()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5 shrink-0">
                 <span class="material-symbols-outlined text-sm">build</span>
@@ -2366,13 +2872,13 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               </div>
               <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
                 <span class="material-symbols-outlined text-red-600 text-xl">save</span>
-                <div class="font-bold text-slate-900 mt-1.5">Progress safety</div>
-                <p class="text-slate-500 mt-1 text-[11px]">Non-secret entries are kept in your browser session if you refresh. Passwords and secrets are never stored in the browser.</p>
+                <div class="font-bold text-slate-900 mt-1.5">Single-page setup</div>
+                <p class="text-slate-500 mt-1 text-[11px]">All setup sections are on one page. Passwords and secrets are submitted only when you install and are never stored in the browser.</p>
               </div>
               <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
                 <span class="material-symbols-outlined text-red-600 text-xl">lock</span>
                 <div class="font-bold text-slate-900 mt-1.5">Safe lockdown</div>
-                <p class="text-slate-500 mt-1 text-[11px]">After installation the wizard writes a lock file and cannot be reopened without an authenticated platform administrator.</p>
+                <p class="text-slate-500 mt-1 text-[11px]">After installation the setup writes a lock file and cannot be reopened without an authenticated platform administrator.</p>
               </div>
             </div>
             <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
@@ -2394,14 +2900,14 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             <div id="perm-warning-banner" class="<?= $allRequirementsPassed ? 'hidden' : '' ?> p-3.5 rounded-[12px] bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
               One or more prerequisites or folder permissions failed. Click <strong>Create &amp; Fix Permissions</strong> or set <code>chmod 755</code> on your server folders, then refresh.
             </div>
-          </div></li>
+          </div></section>
 
           <!-- STEP 2: DATABASE CONFIGURATION -->
-          <?php setupTimelineOpen(1, $wizardSteps, $initialStep); ?>
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">database</span>
-                <span>Step 2 of 8: Database Configuration</span>
+                <span>Database Configuration</span>
               </h2>
               <p class="text-xs text-slate-500">Choose SQLite or MySQL, enter connection details and run a live connection test. Fresh installation is only allowed on a verified-empty database; existing installations upgrade through Deployment.</p>
             </div>
@@ -2454,14 +2960,14 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
                 <span>Test Database Connection</span>
               </button>
             </div>
-          </div></li>
+          </div></section>
 
           <!-- STEP 3: APPLICATION CONFIGURATION -->
-          <?php setupTimelineOpen(2, $wizardSteps, $initialStep); ?>
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">palette</span>
-                <span>Step 3 of 8: Application Configuration</span>
+                <span>Application Configuration</span>
               </h2>
               <p class="text-xs text-slate-500">Set application identity, timezone and the required production FQDN. Branding assets are optional and can be configured later.</p>
             </div>
@@ -2560,14 +3066,14 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
                 </div>
               </div>
             </div>
-          </div></li>
+          </div></section>
 
           <!-- STEP 4: ORGANISATION / TENANT SETUP -->
-          <?php setupTimelineOpen(3, $wizardSteps, $initialStep); ?>
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">apartment</span>
-                <span>Step 4 of 8: Organisation / Tenant Setup</span>
+                <span>Organisation / Tenant Setup</span>
               </h2>
               <p class="text-xs text-slate-500">Configure the default organisation (tenant) identity and business category. Each hosted domain resolves to its tenant.</p>
             </div>
@@ -2596,14 +3102,14 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
             <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
               The default organisation receives the <code>inst_default</code> identifier. Additional customer tenants and custom domains can be added after installation and resolved securely by hostname.
             </div>
-          </div></li>
+          </div></section>
 
           <!-- STEP 5: MODULE SELECTION -->
-          <?php setupTimelineOpen(4, $wizardSteps, $initialStep); ?>
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">toggle_on</span>
-                <span>Step 5 of 8: Module Selection</span>
+                <span>Module Selection</span>
               </h2>
               <p class="text-xs text-slate-500">Choose which optional modules start enabled. Module availability is separate from user permissions and can be changed later without deleting data.</p>
             </div>
@@ -2628,14 +3134,14 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <span class="material-symbols-outlined text-sm">info</span>
               <span>Core modules (members, attendance, fees, staff, reports and settings) are always included. You can adjust module defaults after installation in Branding &amp; Config.</span>
             </div>
-          </div></li>
+          </div></section>
 
           <!-- STEP 6: OPTIONAL DEMO DATA IMPORT -->
-          <?php setupTimelineOpen(5, $wizardSteps, $initialStep); ?>
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">dataset</span>
-                <span>Step 6 of 8: Optional Demo Data Import</span>
+                <span>Optional Demo Data Import</span>
               </h2>
               <p class="text-xs text-slate-500">Optionally create a clearly marked demo dataset with five records per category and valid relationships. This step is completely optional.</p>
             </div>
@@ -2650,16 +3156,16 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <span class="material-symbols-outlined text-sm">warning</span>
               <span>Skip this step for a clean production install. Demo data can be added or removed at any time without affecting real business records.</span>
             </div>
-          </div></li>
+          </div></section>
 
           <!-- STEP 7: REVIEW & APPLY -->
-          <?php setupTimelineOpen(6, $wizardSteps, $initialStep); ?>
+          <section class="space-y-4 border-b border-slate-200 pb-6">
             <div class="border-b border-slate-100 pb-3">
               <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600 text-xl">rocket_launch</span>
-                <span>Step 7 of 8: Review &amp; Apply</span>
+                <span>Review &amp; Apply</span>
               </h2>
-              <p class="text-xs text-slate-500">Review all configuration below, then click Install &amp; Finish. Installation locks on submission to prevent duplicate runs.</p>
+              <p class="text-xs text-slate-500">Review the configuration below, then click Install &amp; Finish. Installation locks on submission to prevent duplicate runs.</p>
             </div>
             <div class="bg-slate-50 p-4 rounded-[12px] border border-slate-200 space-y-2.5 text-xs">
               <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Application:</span><strong id="summary-app" class="text-slate-900 text-right">-</strong></div>
@@ -2672,53 +3178,34 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <div class="flex justify-between gap-4"><span class="text-slate-500">Branding:</span><strong id="summary-branding" class="text-slate-900 text-right">Skipped (configure later)</strong></div>
             </div>
             <div class="p-3.5 rounded-[12px] bg-red-50/60 border border-red-200 text-[11px] text-red-800 font-medium">
-              <strong>Important:</strong> installation writes database configuration and a lock file, auto-creates and verifies the built-in platform administrator <code>root</code> (full name ROOT) and administrator <code>admin</code> (full name Administrator) accounts, and closes this wizard. Credentials are downloadable only once from the next screen.
+              <strong>Important:</strong> installation writes database configuration and a lock file, auto-creates and verifies the built-in platform administrator <code>root</code> (full name ROOT) and administrator <code>admin</code> (full name Administrator) accounts, and closes this setup page. Credentials are downloadable only once from the next screen.
             </div>
-          </div></li>
+          </div></section>
 
-          <li class="setup-step" data-setup-step="7" data-state="future" aria-disabled="true">
-            <div class="setup-step-head cursor-default">
-              <span id="step-badge-7" class="setup-step-badge bg-slate-200 text-slate-500">8</span>
-              <span class="setup-step-label"><span class="setup-step-heading"><span id="step-title-7" class="setup-step-title text-slate-400">Installation Complete</span><span class="setup-step-sub">Download credentials &amp; launch</span></span></span>
-              <span class="material-symbols-outlined setup-step-chevron" aria-hidden="true">flag</span>
-            </div>
-          </li>
-          </ol>
 
-          <!-- Navigation Footer -->
-          <div class="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
-            <button type="button" id="btn-prev" onclick="prevStep()" class="hidden px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-[12px] transition inline-flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-sm">arrow_back</span>
-              <span>Back</span>
+
+          <!-- Submit -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100">
+            <div class="text-[11px] text-slate-500">Installation writes protected database configuration and a lock file, then closes this setup page. Credentials are downloadable only once from the next screen.</div>
+            <button type="submit" id="btn-submit" class="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed shrink-0">
+              <span class="material-symbols-outlined text-base" id="btn-submit-icon">check_circle</span>
+              <span id="btn-submit-label">Install &amp; Finish</span>
             </button>
-            <div class="ml-auto flex items-center gap-3">
-              <button type="button" id="btn-next" onclick="nextStep()" class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center gap-1.5">
-                <span>Continue</span>
-                <span class="material-symbols-outlined text-sm">arrow_forward</span>
-              </button>
-              <button type="submit" id="btn-submit" class="hidden px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
-                <span class="material-symbols-outlined text-base" id="btn-submit-icon">check_circle</span>
-                <span id="btn-submit-label">Install &amp; Finish</span>
-              </button>
-            </div>
           </div>
-        </form>
+</form>
 
       <?php endif; ?>
     </div>
   </main>
 
   <footer class="max-w-5xl mx-auto w-full text-center py-4 text-xs text-slate-400">
-    OxyFit • Installation Wizard
+    OxyFit • First-Run Setup
   </footer>
 
   <script>
     const __OxyFit_SETUP_CSRF = <?= json_encode($csrfToken, JSON_UNESCAPED_SLASHES) ?>;
     const SETUP_DETECTED_URL = <?= json_encode($detectedAppBaseUrl, JSON_UNESCAPED_SLASHES) ?>;
     const SETUP_DEMO_URL = 'https://demo.oxyfit.app';
-    const SETUP_DRAFT_KEY = 'oxyfit_setup_draft_v2';
-    const SETUP_TOTAL_STEPS = 8;
-    let currentStep = <?= (int)$initialStep ?>;
     let prerequisitesOk = <?= $allRequirementsPassed ? 'true' : 'false' ?>;
     let isDbTestedAndVerified = false;
     let isSubmitting = false;
@@ -2735,160 +3222,13 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       return el.type === 'checkbox' ? (el.checked ? '1' : '') : String(el.value || '').trim();
     }
 
-    function collectSetupDraft() {
-      // Non-secret fields only. Passwords, DB password and uploaded file data are never persisted.
-      const driver = document.querySelector('input[name="db_driver"]:checked')?.value || 'mysql';
-      const dbMode = document.querySelector('input[name="db_mode"]:checked')?.value || 'sync';
-      return {
-        step: currentStep,
-        db_driver: driver,
-        db_host: setupVal('db_host'),
-        db_port: setupVal('db_port'),
-        db_name: setupVal('db_name'),
-        db_user: setupVal('db_user'),
-        sqlite_file: setupVal('sqlite_file'),
-        db_mode: dbMode,
-        app_title: setupVal('app_title'),
-        app_subtitle: setupVal('app_subtitle'),
-        app_timezone: setupVal('app_timezone'),
-        app_url: setupVal('app_url'),
-        is_demo: !!document.getElementById('is_demo')?.checked,
-        brand_logo_url: setupVal('brand_logo_url'),
-        brand_icon_url: setupVal('brand_icon_url'),
-        brand_bg_url: setupVal('brand_bg_url'),
-        org_name: setupVal('org_name'),
-        org_code: setupVal('org_code'),
-        business_category: setupVal('business_category'),
-        module_admissions: !!document.getElementById('module_admissions')?.checked,
-        module_exams: !!document.getElementById('module_exams')?.checked,
-        demo_import: !!document.getElementById('demo_import')?.checked
-      };
-    }
-
-    function saveSetupDraft() {
-      try { sessionStorage.setItem(SETUP_DRAFT_KEY, JSON.stringify(collectSetupDraft())); } catch (_) {}
-    }
-
-    function applySetupDraft() {
-      let d = null;
-      try { d = JSON.parse(sessionStorage.getItem(SETUP_DRAFT_KEY) || 'null'); } catch (_) { d = null; }
-      if (!d || typeof d !== 'object') return false;
-      const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && !el.value) el.value = String(v); };
-      if (d.db_driver) {
-        const radio = document.querySelector(`input[name="db_driver"][value="${d.db_driver}"]`);
-        if (radio) radio.checked = true;
-      }
-      setVal('db_host', d.db_host); setVal('db_port', d.db_port); setVal('db_name', d.db_name); setVal('db_user', d.db_user); setVal('sqlite_file', d.sqlite_file);
-      setVal('app_title', d.app_title); setVal('app_subtitle', d.app_subtitle);
-      const appUrlEl = document.getElementById('app_url');
-      if (appUrlEl && d.app_url && (!appUrlEl.value || appUrlEl.value === SETUP_DETECTED_URL)) appUrlEl.value = String(d.app_url);
-      if (typeof d.is_demo === 'boolean' && document.getElementById('is_demo')) document.getElementById('is_demo').checked = d.is_demo;
-      if (d.app_timezone && document.getElementById('app_timezone')) document.getElementById('app_timezone').value = d.app_timezone;
-      setVal('brand_logo_url', d.brand_logo_url); setVal('brand_icon_url', d.brand_icon_url); setVal('brand_bg_url', d.brand_bg_url);
-      setVal('org_name', d.org_name); setVal('org_code', d.org_code);
-      if (d.business_category && document.getElementById('business_category')) document.getElementById('business_category').value = d.business_category;
-      if (typeof d.module_admissions === 'boolean' && document.getElementById('module_admissions')) document.getElementById('module_admissions').checked = d.module_admissions;
-      if (typeof d.module_exams === 'boolean' && document.getElementById('module_exams')) document.getElementById('module_exams').checked = d.module_exams;
-      if (typeof d.demo_import === 'boolean' && document.getElementById('demo_import')) document.getElementById('demo_import').checked = d.demo_import;
-      if (d.db_mode) {
-        const modeRadio = document.querySelector(`input[name="db_mode"][value="${d.db_mode}"]`);
-        if (modeRadio) modeRadio.checked = true;
-      }
-      if (currentStep === 0 && Number.isInteger(d.step) && d.step > 0 && d.step <= 6) currentStep = d.step;
-      const note = document.getElementById('wizard-draft-note');
-      if (note) note.textContent = 'Restored your saved non-secret draft from this browser session (passwords must be re-entered).';
-      toggleDbDriverFields();
-      return true;
-    }
-
-    function stepTitleLabel(step) {
-      const labels = ['Environment Check', 'Database Configuration', 'Application Configuration', 'Organisation / Tenant Setup', 'Module Selection', 'Optional Demo Data Import', 'Review & Apply', 'Installation Complete'];
-      return labels[step] || '';
-    }
-
-    function updateStepUI() {
-      if (currentStep > 6) currentStep = 6;
-      for (let i = 0; i < 7; i++) {
-        const content = document.getElementById('step-content-' + i);
-        const badge = document.getElementById('step-badge-' + i);
-        const title = document.getElementById('step-title-' + i);
-        const tab = document.getElementById('step-tab-' + i);
-        const item = document.querySelector(`[data-setup-step="${i}"]`);
-        const isActive = i === currentStep;
-        const isCompleted = i < currentStep;
-        const state = isCompleted ? 'completed' : (isActive ? 'active' : 'future');
-        if (item) item.dataset.state = state;
-        if (content) {
-          content.classList.toggle('hidden', !isActive);
-          content.hidden = !isActive;
-        }
-        if (tab) {
-          tab.setAttribute('aria-expanded', isActive ? 'true' : 'false');
-          if (isActive) tab.setAttribute('aria-current', 'step');
-          else tab.removeAttribute('aria-current');
-          const chev = tab.querySelector('.setup-step-chevron');
-          if (chev) chev.classList.toggle('rotate-180', isActive);
-        }
-        if (badge && title) {
-          if (isCompleted) {
-            badge.className = 'setup-step-badge bg-emerald-600 text-white shadow-sm';
-            badge.innerHTML = '<span class="material-symbols-outlined text-sm">check</span>';
-            title.className = 'setup-step-title text-emerald-700';
-          } else if (isActive) {
-            badge.className = 'setup-step-badge bg-red-600 text-white shadow-sm';
-            badge.textContent = String(i + 1);
-            title.className = 'setup-step-title text-slate-900';
-          } else {
-            badge.className = 'setup-step-badge bg-slate-200 text-slate-600';
-            badge.textContent = String(i + 1);
-            title.className = 'setup-step-title text-slate-500';
-          }
-        }
-      }
-      const lastBadge = document.getElementById('step-badge-7');
-      const lastTitle = document.getElementById('step-title-7');
-      if (lastBadge && lastTitle) {
-        lastBadge.className = 'setup-step-badge bg-slate-200 text-slate-500';
-        lastTitle.className = 'setup-step-title text-slate-400';
-      }
-      const label = document.getElementById('wizard-progress-label');
-      if (label) label.textContent = `Step ${currentStep + 1} of ${SETUP_TOTAL_STEPS} — ${stepTitleLabel(currentStep)}`;
-      const bar = document.getElementById('wizard-progress-bar');
-      if (bar) bar.style.width = Math.max(8, Math.round(((currentStep + 1) / SETUP_TOTAL_STEPS) * 100)) + '%';
-      const progress = document.getElementById('wizard-progress');
-      if (progress) progress.setAttribute('aria-valuenow', String(currentStep + 1));
-
-      const btnPrev = document.getElementById('btn-prev');
-      const btnNext = document.getElementById('btn-next');
-      const btnSubmit = document.getElementById('btn-submit');
-      if (!btnPrev || !btnNext || !btnSubmit) return;
-      btnPrev.classList.toggle('hidden', currentStep === 0);
-      btnNext.classList.toggle('hidden', currentStep >= 6);
-      btnSubmit.classList.toggle('hidden', currentStep !== 6);
-      btnNext.disabled = false;
-      btnNext.className = 'px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
-      if (currentStep === 0 && !prerequisitesOk) {
-        btnNext.disabled = true;
-        btnNext.className = 'px-5 py-2.5 bg-slate-200 text-slate-400 font-semibold text-xs rounded-[12px] border border-slate-300 inline-flex items-center gap-1.5 cursor-not-allowed';
-      }
-      if (currentStep === 6) populateReviewSummary();
-      saveSetupDraft();
-    }
-
-    function focusActiveSetupStep() {
-      const tab = document.getElementById('step-tab-' + currentStep);
-      if (!tab) return;
-      try { tab.focus({ preventScroll: false }); } catch (_) { tab.focus(); }
-    }
-
     function populateReviewSummary() {
       const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const drv = document.querySelector('input[name="db_driver"]:checked')?.value || 'mysql';
       const host = drv === 'sqlite' ? 'SQLite' : (setupVal('db_host') || 'localhost');
       const dbName = drv === 'sqlite' ? (setupVal('sqlite_file') || 'oxyfit_manager.sqlite') : (setupVal('db_name') || '-');
-      const modeVal = document.querySelector('input[name="db_mode"]:checked')?.value || 'sync';
       setText('summary-db', `${drv.toUpperCase()} (${host} / ${dbName})`);
-      setText('summary-db-mode', 'Verified fresh installation (existing data protected; no tables are dropped)');
+      setText('summary-db-mode', 'Verified fresh installation on an empty database (existing data protected; no tables are dropped)');
       const appTitle = setupVal('app_title') || setupVal('org_name') || 'OxyFit';
       const tz = setupVal('app_timezone') || 'Default';
       const appUrlSummary = setupVal('app_url') ? (setupVal('app_url') + (document.getElementById('is_demo')?.checked ? ' (demo)' : '')) : '';
@@ -2934,7 +3274,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           `).join('');
         }
         document.getElementById('perm-warning-banner')?.classList.toggle('hidden', prerequisitesOk);
-        updateStepUI();
       } catch (e) {}
     }
 
@@ -3029,35 +3368,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       return true;
     }
 
-    function validateStep(step, showAlert = true) {
-      if (step === 0) {
-        if (!prerequisitesOk) { if (showAlert) alert('Resolve environment prerequisites and folder permissions first.'); return false; }
-        return true;
-      }
-      if (step === 1) {
-        if (!isDbTestedAndVerified) { if (showAlert) alert('Test the database connection successfully before continuing.'); return false; }
-        return true;
-      }
-      if (step === 2) return validateAppConfig(showAlert);
-      if (step === 3) return validateOrganisation(showAlert);
-      return true;
-    }
-
-    function goToStep(step) {
-      if (step < 0 || step > 6) return;
-      if (step > currentStep) {
-        for (let s = currentStep; s < step; s++) {
-          if (!validateStep(s, s === currentStep)) {
-            if (s !== currentStep) { currentStep = s; updateStepUI(); }
-            return;
-          }
-        }
-      }
-      currentStep = step;
-      updateStepUI();
-      focusActiveSetupStep();
-    }
-
     function handleSetupBrandUpload(input, slot) {
       const file = input.files && input.files[0];
       if (!file) return;
@@ -3081,6 +3391,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         if (placeholder) placeholder.classList.add('hidden');
         const urlField = document.getElementById('brand_' + slot + '_url');
         if (urlField) urlField.value = '';
+        populateReviewSummary();
       };
       reader.onerror = () => alert('Could not read the selected image.');
       reader.readAsDataURL(file);
@@ -3088,15 +3399,13 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
 
     function syncModuleDefaultsFromCategory() {
       // Only update module pre-selection when the user has not manually changed it yet.
-      const derive = () => {
-        const cat = document.getElementById('business_category')?.value || 'gym_fitness';
-        const examCats = ['martial_arts', 'self_defense', 'boxing_mma'];
-        document.getElementById('module_admissions').checked = true;
-        document.getElementById('module_exams').checked = examCats.includes(cat);
-      };
+      const cat = document.getElementById('business_category')?.value || 'gym_fitness';
+      const examCats = ['martial_arts', 'self_defense', 'boxing_mma'];
       const adm = document.getElementById('module_admissions');
-      if (adm && !adm.dataset.touched) derive();
-      saveSetupDraft();
+      const exams = document.getElementById('module_exams');
+      if (adm && !adm.dataset.touched) adm.checked = true;
+      if (exams && !exams.dataset.touched) exams.checked = examCats.includes(cat);
+      populateReviewSummary();
     }
 
     function toggleDbDriverFields() {
@@ -3113,7 +3422,83 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       if (status) status.classList.add('hidden');
       const opts = document.getElementById('db-existing-options');
       if (opts) opts.classList.add('hidden');
-      updateStepUI();
+      populateReviewSummary();
+    }
+
+    function setupShowConflictResult(box, ok, html) {
+      if (!box) return;
+      box.className = 'p-3 rounded-[10px] text-xs border ' + (ok
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+        : 'border-red-200 bg-red-50 text-red-900');
+      box.innerHTML = html;
+      box.classList.remove('hidden');
+    }
+
+    async function setupSubmitConflictAction(endpoint, fields, box, btn) {
+      if (btn) btn.disabled = true;
+      if (box) { box.classList.add('hidden'); box.textContent = ''; }
+      try {
+        const fd = new FormData();
+        Object.keys(fields).forEach(k => {
+          if (fields[k] !== undefined && fields[k] !== null) fd.append(k, fields[k]);
+        });
+        const res = await fetch('setup?action=' + endpoint, { method: 'POST', credentials: 'same-origin', body: fd });
+        const data = await res.json().catch(() => ({ success: false, error: 'Unexpected server response.' }));
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || (endpoint === 'repair_existing' ? 'Safe repair failed.' : 'Recovery failed.'));
+        }
+        setupShowConflictResult(box, true, '<strong class="block mb-1">' + (endpoint === 'repair_existing' ? 'Database safely repaired' : 'Installation recovered') + '</strong>' + escSetupHtml(data.message || '') +
+          '<div class="mt-2"><a class="font-semibold underline" href="./">Open portal sign-in</a></div>');
+        setTimeout(function () { window.location.href = data.redirectUrl || './'; }, 1600);
+      } catch (err) {
+        setupShowConflictResult(box, false, escSetupHtml(err && err.message ? err.message : 'Action failed.'));
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function setupBindConflictActions(db) {
+      const recoverBtn = document.getElementById('db-recover-submit');
+      if (recoverBtn) {
+        recoverBtn.addEventListener('click', function () {
+          const ru = setupVal('db-recover-username');
+          const rp = document.getElementById('db-recover-password')?.value || '';
+          const box = document.getElementById('db-recover-result');
+          if (!ru || !rp) {
+            setupShowConflictResult(box, false, 'Enter the username and password of an existing OxyFit administrator or ROOT account.');
+            return;
+          }
+          setupSubmitConflictAction('recover_existing', Object.assign({ csrf_token: __OxyFit_SETUP_CSRF, recover_username: ru, recover_password: rp }, db), box, recoverBtn);
+        });
+      }
+      const repairBtn = document.getElementById('db-repair-submit');
+      if (repairBtn) {
+        repairBtn.addEventListener('click', function () {
+          const ru = setupVal('db-repair-username');
+          const rp = document.getElementById('db-repair-password')?.value || '';
+          const ack = !!document.getElementById('db-repair-ack')?.checked;
+          const phrase = String(document.getElementById('db-repair-phrase')?.value || '').trim();
+          const box = document.getElementById('db-repair-result');
+          if (!ru || !rp) {
+            setupShowConflictResult(box, false, 'Enter the username and password of an existing OxyFit administrator or ROOT account.');
+            return;
+          }
+          if (!ack) {
+            setupShowConflictResult(box, false, 'Tick the authorisation checkbox confirming existing data must be preserved.');
+            return;
+          }
+          if (phrase !== 'REPAIR DATABASE') {
+            setupShowConflictResult(box, false, 'Type REPAIR DATABASE exactly to confirm safe non-destructive repair.');
+            return;
+          }
+          setupSubmitConflictAction('repair_existing', Object.assign({
+            csrf_token: __OxyFit_SETUP_CSRF,
+            repair_username: ru,
+            repair_password: rp,
+            repair_ack: '1',
+            confirm_phrase: phrase
+          }, db), box, repairBtn);
+        });
+      }
     }
 
     async function testDbConnection() {
@@ -3130,7 +3515,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
 
       if (driver === 'mysql' && (!host || !name || !user)) {
         isDbTestedAndVerified = false;
-        updateStepUI();
         status.className = 'p-3.5 rounded-[12px] text-xs font-semibold flex items-center gap-2 bg-red-50 text-red-700 border border-red-200';
         status.innerHTML = '<span class="material-symbols-outlined text-red-600 text-base">error</span><span>Enter DB Host, DB Name, and DB Username before testing.</span>';
         status.classList.remove('hidden');
@@ -3156,8 +3540,6 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         const res = await fetch('setup?action=test_db', { method: 'POST', credentials: 'same-origin', body: fd });
         const data = await res.json();
         if (data.success) {
-          isDbTestedAndVerified = true;
-          updateStepUI();
           status.className = 'p-3.5 rounded-[12px] text-xs font-semibold flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200';
           status.innerHTML = `<span class="material-symbols-outlined text-emerald-600 text-base">check_circle</span><span>${escSetupHtml(data.message)}</span>`;
 
@@ -3165,6 +3547,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           const scenarioCode = instState.scenario && instState.scenario.code ? instState.scenario.code : 'A';
           const hasExisting = !!(data.existingTables && data.existingTables > 0) || scenarioCode !== 'A' || (instState.state && instState.state !== 'not_installed');
           if (hasExisting) {
+            isDbTestedAndVerified = false;
             const missT = (data.missingTables || []).length;
             const missC = (data.missingColumns || []).length;
             const diffTxt = (missT || missC)
@@ -3178,11 +3561,37 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               <div class="text-amber-800">${escSetupHtml(stateMsg)} ${diffTxt}</div>
               ${scenarioTxt ? `<div class="text-amber-900 font-semibold">${escSetupHtml(scenarioTxt)}</div>` : ''}
               <div class="p-2.5 bg-white rounded-[12px] border border-amber-300 text-amber-900">
-                <strong>Fresh setup is blocked here to protect existing databases.</strong> Existing installations must be upgraded through the verified Deployment workflow in the administrator portal (Administration → Deployment). No tables will be dropped, reset or overwritten.
+                <strong>Fresh setup is blocked here to protect existing databases.</strong> No tables will be dropped, reset or overwritten. Choose <strong>Safe Repair</strong> to add missing tables/columns with a verified backup, or <strong>Recover &amp; Link</strong> if the schema is already complete and only config/lock files are missing.
+              </div>
+              <div class="p-3 bg-white rounded-[12px] border border-slate-200 space-y-2.5">
+                <div class="font-bold text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600 text-base">build</span><span>Safe Repair existing database (preserves all data)</span></div>
+                <p class="text-[11px] text-slate-600">Verify an existing ROOT or administrator account. A verified pre-repair backup is created first, then non-destructive migrations add only missing tables/columns. Existing customer data, configuration and uploads are preserved.</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT username
+                    <input type="text" id="db-repair-username" class="w-full font-mono mt-1" placeholder="root" autocomplete="username" />
+                  </label>
+                  <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT password
+                    <input type="password" id="db-repair-password" class="w-full font-mono mt-1" autocomplete="current-password" />
+                  </label>
+                </div>
+                <label class="flex items-start gap-2 p-2.5 rounded-[10px] bg-amber-50 border border-amber-200 text-[11px] text-amber-900 cursor-pointer">
+                  <input type="checkbox" id="db-repair-ack" class="mt-0.5 text-red-600" />
+                  <span>I authorise non-destructive Safe Repair. Existing customer data, configuration and uploads will be preserved; only missing schema objects will be added.</span>
+                </label>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-700">Type <span class="font-mono text-red-600">REPAIR DATABASE</span> to confirm
+                    <input type="text" id="db-repair-phrase" class="w-full font-mono mt-1" placeholder="REPAIR DATABASE" autocomplete="off" />
+                  </label>
+                </div>
+                <button type="button" id="db-repair-submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                  <span class="material-symbols-outlined text-sm">build</span>
+                  <span>Run Safe Repair (Preserve Data)</span>
+                </button>
+                <div id="db-repair-result" class="hidden p-3 rounded-[10px] text-xs border"></div>
               </div>
               <div class="p-3 bg-white rounded-[12px] border border-slate-200 space-y-2.5">
                 <div class="font-bold text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600 text-base">link</span><span>Recover &amp; link existing installation</span></div>
-                <p class="text-[11px] text-slate-600">If this database contains a complete OxyFit installation, verify an existing ROOT or administrator account to restore the protected config/lock files safely. No tables or records are created, dropped or modified.</p>
+                <p class="text-[11px] text-slate-600">If this database already contains a complete OxyFit installation, verify an existing ROOT or administrator account to restore the protected config/lock files safely. No tables or records are created, dropped or modified.</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label class="block text-[11px] font-semibold text-slate-700">Existing admin / ROOT username
                     <input type="text" id="db-recover-username" class="w-full font-mono mt-1" placeholder="root" autocomplete="username" />
@@ -3191,7 +3600,7 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
                     <input type="password" id="db-recover-password" class="w-full font-mono mt-1" autocomplete="current-password" />
                   </label>
                 </div>
-                <button type="button" id="db-recover-submit" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
+                <button type="button" id="db-recover-submit" class="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[10px] shadow-sm inline-flex items-center gap-2 disabled:opacity-60">
                   <span class="material-symbols-outlined text-sm">verified_user</span>
                   <span>Verify &amp; Recover Installation</span>
                 </button>
@@ -3199,68 +3608,29 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
               </div>
             `;
             optionsContainer.classList.remove('hidden');
-            const recoverBtn = document.getElementById('db-recover-submit');
-            if (recoverBtn) {
-              recoverBtn.addEventListener('click', async function () {
-                const resultBox = document.getElementById('db-recover-result');
-                const ru = setupVal('db-recover-username');
-                const rp = document.getElementById('db-recover-password')?.value || '';
-                if (!ru || !rp) {
-                  if (resultBox) {
-                    resultBox.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900';
-                    resultBox.textContent = 'Enter the username and password of an existing OxyFit administrator or ROOT account.';
-                  }
-                  return;
-                }
-                recoverBtn.disabled = true;
-                if (resultBox) { resultBox.classList.add('hidden'); resultBox.textContent = ''; }
-                try {
-                  const rfd = new FormData();
-                  rfd.append('csrf_token', __OxyFit_SETUP_CSRF);
-                  rfd.append('db_driver', driver);
-                  rfd.append('db_host', host);
-                  rfd.append('db_port', port);
-                  rfd.append('db_name', name);
-                  rfd.append('db_user', user);
-                  rfd.append('db_pass', pass);
-                  rfd.append('sqlite_file', sqliteFile);
-                  rfd.append('recover_username', ru);
-                  rfd.append('recover_password', rp);
-                  const rres = await fetch('setup?action=recover_existing', { method: 'POST', credentials: 'same-origin', body: rfd });
-                  const rdata = await rres.json().catch(() => ({ success: false, error: 'Unexpected server response.' }));
-                  if (!rres.ok || !rdata.success) {
-                    throw new Error(rdata.error || 'Recovery failed.');
-                  }
-                  if (resultBox) {
-                    resultBox.className = 'p-3 rounded-[10px] text-xs border border-emerald-200 bg-emerald-50 text-emerald-900';
-                    resultBox.innerHTML = '<strong class="block mb-1">Installation recovered</strong>' + escSetupHtml(rdata.message || '') +
-                      '<div class="mt-2"><a class="font-semibold underline" href="./">Open portal sign-in</a></div>';
-                  }
-                  setTimeout(function () { window.location.href = rdata.redirectUrl || './'; }, 1400);
-                } catch (err) {
-                  if (resultBox) {
-                    resultBox.className = 'p-3 rounded-[10px] text-xs border border-red-200 bg-red-50 text-red-900';
-                    resultBox.textContent = err && err.message ? err.message : 'Recovery failed.';
-                  }
-                  recoverBtn.disabled = false;
-                }
-              });
-            }
-            isDbTestedAndVerified = false;
-            updateStepUI();
+            setupBindConflictActions({
+              db_driver: driver,
+              db_host: host,
+              db_port: port,
+              db_name: name,
+              db_user: user,
+              db_pass: pass,
+              sqlite_file: sqliteFile
+            });
+            populateReviewSummary();
             return false;
           }
+          isDbTestedAndVerified = true;
+          populateReviewSummary();
           return true;
         } else {
           isDbTestedAndVerified = false;
-          updateStepUI();
           status.className = 'p-3.5 rounded-[12px] text-xs font-semibold flex items-center gap-2 bg-red-50 text-red-700 border border-red-200';
           status.innerHTML = `<span class="material-symbols-outlined text-red-600 text-base">cancel</span><span>${escSetupHtml(data.error || 'Connection Failed')}</span>`;
           return false;
         }
       } catch (err) {
         isDbTestedAndVerified = false;
-        updateStepUI();
         status.className = 'p-3.5 rounded-[12px] text-xs font-semibold flex items-center gap-2 bg-red-50 text-red-700 border border-red-200';
         status.innerHTML = `<span class="material-symbols-outlined text-red-600 text-base">error</span><span>Request failed: ${escSetupHtml(err && err.message ? err.message : 'Network error')}</span>`;
         return false;
@@ -3269,54 +3639,28 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       }
     }
 
-    async function nextStep() {
-      if (currentStep === 1 && !isDbTestedAndVerified) {
+    // Duplicate-submit protection for the single-page setup form.
+    document.getElementById('setup-form')?.addEventListener('submit', async (ev) => {
+      if (!prerequisitesOk) {
+        ev.preventDefault();
+        alert('Resolve environment prerequisites and folder permissions first.');
+        return;
+      }
+      if (!isDbTestedAndVerified) {
+        ev.preventDefault();
         const ok = await testDbConnection();
-        if (!ok) return;
+        if (ok) alert('Database connection verified for an empty database. Click Install & Finish to continue.');
+        return;
       }
-      if (!validateStep(currentStep, true)) return;
-      if (currentStep < 6) {
-        currentStep++;
-        updateStepUI();
-        focusActiveSetupStep();
-      }
-    }
-
-    function prevStep() {
-      if (currentStep > 0) {
-        currentStep--;
-        updateStepUI();
-        focusActiveSetupStep();
-      }
-    }
-
-    // Browsers cannot show validation bubbles on fields inside hidden steps, so jump to that step first.
-    document.getElementById('wizard-form')?.addEventListener('invalid', (ev) => {
-      const stepEl = ev.target.closest('.step-content');
-      const step = stepEl ? parseInt(stepEl.id.replace('step-content-', ''), 10) : NaN;
-      if (!Number.isNaN(step) && step !== currentStep) {
-        currentStep = step;
-        updateStepUI();
-        setTimeout(() => ev.target.reportValidity(), 50);
-      }
-    }, true);
-
-    // Duplicate-submit protection: lock the form while installing and restore on failed/invalid submissions.
-    document.getElementById('wizard-form')?.addEventListener('submit', (ev) => {
-      for (let s = 0; s < 7; s++) {
-        if (!validateStep(s, true)) {
-          ev.preventDefault();
-          currentStep = s;
-          updateStepUI();
-          return;
-        }
+      if (!validateAppConfig(true) || !validateOrganisation(true)) {
+        ev.preventDefault();
+        return;
       }
       if (isSubmitting) {
         ev.preventDefault();
         return;
       }
       isSubmitting = true;
-      saveSetupDraft();
       const btn = document.getElementById('btn-submit');
       const label = document.getElementById('btn-submit-label');
       const icon = document.getElementById('btn-submit-icon');
@@ -3341,30 +3685,10 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
         ecoInit();
         return;
       }
-      const setupTimelineEl = document.getElementById('setup-timeline');
-      if (setupTimelineEl) {
-        setupTimelineEl.addEventListener('keydown', (ev) => {
-          const tab = ev.target.closest('.step-tab');
-          if (!tab) return;
-          const tabs = Array.from(setupTimelineEl.querySelectorAll('.step-tab'));
-          const idx = tabs.indexOf(tab);
-          if (idx < 0) return;
-          let nextIdx = -1;
-          if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') nextIdx = Math.min(tabs.length - 1, idx + 1);
-          else if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') nextIdx = Math.max(0, idx - 1);
-          else if (ev.key === 'Home') nextIdx = 0;
-          else if (ev.key === 'End') nextIdx = tabs.length - 1;
-          if (nextIdx >= 0) {
-            ev.preventDefault();
-            tabs[nextIdx].focus();
-          }
-        });
-      }
-      if (!document.getElementById('wizard-form')) return;
+      if (!document.getElementById('setup-form')) return;
       if (document.getElementById('app_url') && !setupVal('app_url') && SETUP_DETECTED_URL) {
         document.getElementById('app_url').value = SETUP_DETECTED_URL;
       }
-      applySetupDraft();
       const initialDemo = document.getElementById('is_demo');
       const initialAppUrl = document.getElementById('app_url');
       if (initialDemo && initialAppUrl && initialDemo.checked) {
@@ -3374,21 +3698,17 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
       updateSetupUrlDetection();
       ['db_host', 'db_port', 'db_name', 'db_user', 'db_pass', 'sqlite_file'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) {
-          el.addEventListener('input', () => { if (id !== 'db_pass') saveSetupDraft(); });
-          el.addEventListener('change', () => { if (id !== 'db_pass') saveSetupDraft(); });
-        }
+        if (!el) return;
+        el.addEventListener('input', resetDbTestStatus);
+        el.addEventListener('change', resetDbTestStatus);
       });
-      ['db_host', 'db_port', 'db_name', 'db_user', 'db_pass', 'sqlite_file'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.addEventListener('input', resetDbTestStatus);
-          el.addEventListener('change', resetDbTestStatus);
-        }
+      document.querySelectorAll('input[name="db_driver"]').forEach(el => {
+        el.addEventListener('change', () => { toggleDbDriverFields(); populateReviewSummary(); });
       });
       ['app_title', 'app_subtitle', 'app_url', 'org_name', 'org_code', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('input', () => { if (id === 'app_url') updateSetupUrlDetection(); saveSetupDraft(); });
+        if (!el) return;
+        el.addEventListener('input', () => { if (id === 'app_url') updateSetupUrlDetection(); populateReviewSummary(); });
       });
       document.getElementById('is_demo')?.addEventListener('change', () => {
         const input = document.getElementById('app_url');
@@ -3403,20 +3723,19 @@ function setupTimelineOpen(int $i, array $wizardSteps, int $activeStep): void {
           }
         }
         updateSetupUrlDetection();
-        saveSetupDraft();
+        populateReviewSummary();
       });
       ['app_timezone', 'business_category'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('change', saveSetupDraft);
+        if (el) el.addEventListener('change', populateReviewSummary);
       });
       ['module_admissions', 'module_exams'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('change', () => { el.dataset.touched = '1'; saveSetupDraft(); });
+        if (el) el.addEventListener('change', () => { el.dataset.touched = '1'; populateReviewSummary(); });
       });
-      document.getElementById('demo_import')?.addEventListener('change', saveSetupDraft);
-      document.querySelectorAll('input[name="db_driver"]').forEach(el => el.addEventListener('change', saveSetupDraft));
+      document.getElementById('demo_import')?.addEventListener('change', populateReviewSummary);
       toggleDbDriverFields();
-      updateStepUI();
+      populateReviewSummary();
     });
 
     /* ======================================================================

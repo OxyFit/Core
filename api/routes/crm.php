@@ -144,8 +144,11 @@ function handleCrmRoutes($path, $method) {
             'markContacted' => true
         ];
         if (!empty($body['assignedTo'])) $patch['assignedTo'] = $body['assignedTo'];
-        if (!empty($body['assignedName'])) $patch['assignedName'] = $body['assignedName'];
-        $enq = updateEnquiry($db, $existing['id'], $patch, $user);
+        try {
+            $enq = updateEnquiry($db, $existing['id'], $patch, $user);
+        } catch (Throwable $e) {
+            jsonError($e->getMessage(), 400);
+        }
         jsonResponse(['success' => true, 'enquiry' => $enq, 'activities' => listEnquiryActivities($db, $enq['id'])]);
     }
 
@@ -190,9 +193,11 @@ function handleCrmRoutes($path, $method) {
         $existing = getEnquiryById($db, $m[1], isRootUser($user) ? null : $instId);
         if (!$existing) jsonError('Enquiry not found.', 404);
         assertBranchAccess($user, $existing['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
-        $db->prepare("DELETE FROM enquiry_activities WHERE enquiryId = ?")->execute([$existing['id']]);
-        $db->prepare("DELETE FROM enquiries WHERE id = ?")->execute([$existing['id']]);
-        logAudit('enquiries', 'deleted', 'enquiry', $existing['id'], "Enquiry {$existing['enquiryId']} deleted.", [], $user);
-        jsonResponse(['success' => true]);
+        // Leads are archived, never hard-deleted, so ownership, activity and commission history survive.
+        $now = date('c');
+        $db->prepare("UPDATE enquiries SET status = 'archived', archivedAt = COALESCE(archivedAt, ?), updatedAt = ? WHERE id = ?")->execute([$now, $now, $existing['id']]);
+        addEnquiryActivity($db, ['enquiryId' => $existing['id'], 'institutionId' => $existing['institutionId'], 'branchId' => $existing['branchId'] ?? 'HQ', 'activityType' => 'archived', 'statusFrom' => $existing['status'] ?? null, 'statusTo' => 'archived', 'note' => 'Enquiry archived.'], $user);
+        logAudit('enquiries', 'archived', 'enquiry', $existing['id'], "Enquiry {$existing['enquiryId']} archived.", ['previousStatus' => $existing['status'] ?? null], $user);
+        jsonResponse(['success' => true, 'archived' => true]);
     }
 }

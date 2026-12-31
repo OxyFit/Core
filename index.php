@@ -86,36 +86,16 @@ if ($isDemoHost) {
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
 
-  <!-- Tailwind CSS Engine -->
-  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  <script id="tailwind-config">
-    tailwind.config = {
-      darkMode: "class",
-      theme: {
-        extend: {
-          colors: {
-            "oxyfit-red": "#DA092D",
-            "oxyfit-red-hover": "#b90322",
-            "oxyfit-dark": "#0F172B",
-            "surface": "#f8fafc",
-            "border-light": "#e2e8f0"
-          },
-          fontFamily: {
-            sans: ["Plus Jakarta Sans", "Inter", "sans-serif"]
-          }
-        }
-      }
-    }
-  </script>
-
   <link href="styles.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <link href="assets/enterprise.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
+  <!-- Compiled Tailwind (tools/frontend). Loaded last to keep the cascade of the former Play CDN, which appended its styles after these sheets. -->
+  <link href="assets/vendor/tailwind-app.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
 
-  <!-- JS Libraries for QR, Canvas & PDF (local QR first for reliability) -->
+  <!-- Vendored libraries (pinned versions and SRI hashes in assets/vendor/manifest.json) -->
   <script src="assets/vendor/qrcode.min.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <script src="assets/vendor/jsQR.js" integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx"></script>
+  <script src="assets/vendor/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H"></script>
+  <script src="assets/vendor/html2pdf.bundle.min.js" integrity="sha384-EaWTV/aVUkLz3tfwg3+5ycX7Q/d9ET9ruOKUgUuFIRUCfzHO1eo2J62a844iWPmY"></script>
 </head>
 
 <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen" data-auth-notice="<?= htmlspecialchars($authNoticeReason, ENT_QUOTES, 'UTF-8') ?>">
@@ -307,18 +287,9 @@ if ($isDemoHost) {
       </div>
     </div>
 
-    <p class="mt-4 w-full max-w-md text-center text-[11px] font-mono font-semibold text-white/80 px-2" aria-label="Current public IP address">
-      <span id="login-public-ip" aria-live="polite">Checking…</span>
-    </p>
-
     <p id="legal-copy" class="<?= $brand['legalContent'] !== '' ? '' : 'hidden' ?> mt-2 w-full max-w-md text-center text-[10px] leading-relaxed text-white/70 px-2"><?= $esc($brand['legalContent']) ?></p>
 
-    <!-- LIVE LOCAL CLOCK (bottom-right; browser timezone auto-detected, updates on timezone change) -->
-    <div id="login-live-clock" class="oxy-login-clock" role="timer" aria-live="off" aria-label="Current local time">
-      <span class="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
-      <span id="login-live-clock-time" class="font-mono font-semibold">--:--:--</span>
-      <span id="login-live-clock-zone" class="text-white/80">—</span>
-    </div>
+    <p id="login-live-clock" class="oxy-login-clock" role="timer" aria-live="off" aria-label="Current time in UTC"><span id="login-live-clock-time">UTC <?= gmdate('Y-m-d H:i:s') ?></span></p>
   </div>
 
   <?php if ($serverAuthUser): ?>
@@ -489,10 +460,6 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">apartment</span>
               <span class="truncate">Multi-Branch Management</span>
             </a>
-            <a href="#" data-tab="admin-settings" data-admin-sec="institutions" id="nav-admin-institutions-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
-              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">domain</span>
-              <span class="truncate">Institutions &amp; Tenants</span>
-            </a>
             <a href="#" data-tab="admin-settings" data-admin-sec="branding" id="nav-admin-branding-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">palette</span>
               <span class="truncate">Core Branding & Config</span>
@@ -586,10 +553,6 @@ if ($isDemoHost) {
               <span id="nav-admin-bug-tracker-badge" class="hidden ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">0</span>
             </a>
             <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">System Administration</div>
-            <a href="#" data-tab="admin-settings" data-admin-sec="versions" id="nav-admin-versions-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
-              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">new_releases</span>
-              <span class="truncate">Version & Releases</span>
-            </a>
             <a href="#" data-tab="admin-settings" data-admin-sec="deployment" id="nav-admin-deployment-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">rocket_launch</span>
               <span class="truncate">Deployment &amp; Upgrades</span>
@@ -1803,9 +1766,10 @@ if ($isDemoHost) {
                 <button type="button" data-perm="forms:export" onclick="openCurrentFormSubmissions()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Submissions</button>
                 <button type="button" data-perm="forms:export" onclick="openCurrentFormAnalytics()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Analytics</button>
                 <button type="button" data-perm="forms:view" onclick="openCurrentFormVersions()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Versions</button>
+                <button type="button" data-perm="forms:delete" onclick="archiveCurrentForm()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-red-700 text-xs font-semibold" id="forms-archive-btn">Archive</button>
                 <button type="button" data-perm="forms:edit" onclick="toggleCurrentFormClosed()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold" id="forms-close-btn">Close Form</button>
                 <button type="button" data-perm="forms:publish" onclick="publishCurrentForm()" class="action-btn-write px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold" id="forms-publish-btn">Publish</button>
-                <button type="button" data-perm="forms:create" onclick="saveCurrentForm()" class="action-btn-write px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold" id="forms-save-btn">Save Form</button>
+                <button type="button" data-perm="forms:edit" onclick="saveCurrentForm()" class="action-btn-write px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold" id="forms-save-btn">Save Form</button>
               </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -1838,6 +1802,7 @@ if ($isDemoHost) {
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-timezone">Timezone</label><input id="fb-timezone" type="text" list="fb-tz-list" class="w-full" placeholder="UTC" /><datalist id="fb-tz-list"><option value="UTC"></option><option value="Asia/Kolkata"></option><option value="Asia/Dubai"></option><option value="Europe/London"></option><option value="Europe/Berlin"></option><option value="America/New_York"></option><option value="America/Chicago"></option><option value="America/Los_Angeles"></option><option value="Australia/Sydney"></option><option value="Asia/Singapore"></option></datalist></div>
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-max-submissions">Max submissions (0 = unlimited)</label><input id="fb-max-submissions" type="number" min="0" max="1000000" step="1" value="0" class="w-full" /></div>
                 <label class="inline-flex items-center gap-2 font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" id="fb-one-per-member" class="accent-red-600" /> One response per signed-in member (or per email for guests)</label>
+                <label class="inline-flex items-center gap-2 font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" id="fb-create-crm-lead" class="accent-red-600" /> Create a CRM enquiry from each response (uses the form's name, email and phone fields; repeat visitors are added to their existing enquiry)</label>
                 <div class="sm:col-span-4 text-[11px] text-slate-500">Forms stay available until closed/unpublished or the end date passes. When a start time is in the future, or a cap/expiry is reached, visitors see a clear message and the backend rejects late responses automatically.</div>
               </div>
             </details>
@@ -2235,7 +2200,7 @@ if ($isDemoHost) {
                   </div>
                 </div>
                 <div id="mp-pay-customer-upi-wrap" class="hidden"><label class="text-slate-700 block mb-1">Your UPI ID (optional, for records)</label><input type="text" id="mp-pay-customer-upi" placeholder="yourname@okhdfc" class="w-full font-mono" /></div>
-                <div id="mp-pay-ref-wrap" class="hidden"><label id="mp-pay-ref-label" class="text-slate-700 block mb-1">Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span></label><input type="text" id="mp-pay-ref" placeholder="Enter Bank Transfer UTR / Reference" class="w-full font-mono" autocomplete="off" /></div>
+                <div id="mp-pay-ref-wrap" class="hidden"><label id="mp-pay-ref-label" class="text-slate-700 block mb-1">Transaction / UTR Reference * <span class="font-normal text-slate-400">(Bank transfer only)</span></label><input type="text" id="mp-pay-ref" placeholder="Enter Bank Transfer UTR / Reference" class="w-full font-mono" autocomplete="off" /><label for="mp-pay-proof" class="text-slate-700 block mt-2 mb-1">Payment proof <span class="font-normal text-slate-400">(optional — screenshot or PDF receipt, max 5 MB)</span></label><input type="file" id="mp-pay-proof" accept="image/jpeg,image/png,image/webp,application/pdf" class="w-full text-xs" /></div>
                 <div id="mp-pay-no-methods" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">No online payment methods are currently enabled for this institution. Please contact the administration.</div>
                 <div class="flex gap-2">
                   <button type="submit" id="mp-btn-pay-bank" class="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl">Continue</button>
@@ -2395,24 +2360,6 @@ if ($isDemoHost) {
       <div id="view-admin-settings" class="tab-content hidden space-y-5">
         <div class="space-y-5">
           <!-- Area 0.5: Root-Only Multi-Branch Management (Single Organization) -->
-          <!-- ROOT: tenant / institution management (ROOT only) -->
-          <div id="admin-sec-institutions" class="admin-tab-area root-only-nav oxy-sec hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h3 class="font-semibold text-base text-slate-900 flex items-center gap-2">
-                  <span class="material-symbols-outlined text-teal-600">domain</span>
-                  <span>Institutions &amp; Tenants</span>
-                </h3>
-                <p class="text-xs text-slate-500">Create and manage separate organisations. Each tenant keeps its own branches, staff, members and data isolated from every other organisation.</p>
-              </div>
-              <button type="button" onclick="openAddInstitutionModal()" class="action-btn-write px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow flex items-center gap-1.5 shrink-0">
-                <span class="material-symbols-outlined text-sm">add_business</span>
-                <span>+ Create Institution</span>
-              </button>
-            </div>
-            <div id="institutions-container" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-          </div>
-
           <div id="admin-sec-branches" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
@@ -3677,7 +3624,7 @@ if ($isDemoHost) {
                 <p class="text-[11px] text-slate-500">Enable or disable each payment method independently. Disabled methods are hidden from the member portal and rejected by the server.</p>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer"><input type="checkbox" id="bank-upi-enabled" onchange="renderAdminUpiPreview()" checked /><span class="font-medium text-slate-800">UPI</span></label>
-                  <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer"><input type="checkbox" id="bank-netbanking-enabled" checked /><span class="font-medium text-slate-800">Net Banking</span></label>
+                  <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer"><input type="checkbox" id="bank-netbanking-enabled" checked /><span class="font-medium text-slate-800">Net Banking <span class="block text-[10px] font-normal text-slate-500">Shown to members only when Razorpay, Cashfree or BillDesk is configured</span></span></label>
                   <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-white cursor-pointer"><input type="checkbox" id="bank-transfer-enabled" checked /><span class="font-medium text-slate-800">Bank Transfer</span></label>
                 </div>
               </div>
@@ -3876,62 +3823,6 @@ if ($isDemoHost) {
                   </tr>
                 </thead>
                 <tbody id="admin-email-logs-table-body" class="divide-y divide-slate-100 font-medium"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- Area 6.6: Compact platform version history (Root only) -->
-          <div id="admin-sec-versions" class="admin-tab-area root-only-nav hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
-            <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 class="font-semibold text-base text-slate-900 flex items-center gap-2">
-                  <span class="material-symbols-outlined text-slate-700">new_releases</span>
-                  <span>Platform Version</span>
-                </h3>
-                <p class="text-[11px] text-slate-500">Current build and optional release notes. Not required for day-to-day operations.</p>
-              </div>
-              <span class="px-3 py-1 bg-slate-900 text-white font-mono text-xs font-extrabold rounded-full" id="ver-current-badge">v<?= htmlspecialchars(APP_VERSION) ?></span>
-            </div>
-
-            <details class="root-only-nav group rounded-xl border border-slate-200 bg-slate-50 open:bg-white">
-              <summary class="cursor-pointer list-none px-4 py-3 text-xs font-semibold text-slate-700 flex items-center justify-between gap-2">
-                <span>Publish a controlled release</span>
-                <span class="material-symbols-outlined text-base text-slate-400 group-open:rotate-180 transition">expand_more</span>
-              </summary>
-              <form id="version-release-form" class="px-4 pb-4 space-y-3 text-xs border-t border-slate-100 pt-3">
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label class="font-semibold text-slate-700 block mb-1">Increment Type</label>
-                    <select id="ver-bump-type" class="w-full font-bold">
-                      <option value="patch">Patch (→ v<?= htmlspecialchars(incrementSemanticVersion(APP_VERSION, 'patch')) ?>)</option>
-                      <option value="minor">Minor (→ v<?= htmlspecialchars(incrementSemanticVersion(APP_VERSION, 'minor')) ?>)</option>
-                      <option value="major">Major (→ v<?= htmlspecialchars(incrementSemanticVersion(APP_VERSION, 'major')) ?>)</option>
-                    </select>
-                  </div>
-                  <div class="sm:col-span-2">
-                    <label class="font-semibold text-slate-700 block mb-1">Release Title *</label>
-                    <input type="text" id="ver-release-title" required placeholder="e.g. Stability &amp; payment fixes" class="w-full" />
-                  </div>
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Release Notes</label>
-                  <textarea id="ver-release-notes" rows="2" placeholder="Summary of changes..." class="w-full"></textarea>
-                </div>
-                <button type="submit" class="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl shadow">Publish Release</button>
-              </form>
-            </details>
-
-            <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
-              <table class="w-full text-left text-xs">
-                <thead class="bg-slate-100 text-slate-600 font-bold uppercase text-[10px] border-b border-slate-200">
-                  <tr>
-                    <th class="py-2.5 px-4">Version</th>
-                    <th class="py-2.5 px-4">Release Title & Notes</th>
-                    <th class="py-2.5 px-4">Released By</th>
-                    <th class="py-2.5 px-4 text-right">Released At</th>
-                  </tr>
-                </thead>
-                <tbody id="version-history-table-body" class="divide-y divide-slate-100"></tbody>
               </table>
             </div>
           </div>
@@ -4437,38 +4328,39 @@ if ($isDemoHost) {
               <div>
                 <h3 class="font-semibold text-base text-red-700 flex items-center gap-2">
                   <span class="material-symbols-outlined text-red-600">warning</span>
-                  <span>Danger Zone — Deep Clean &amp; Factory Reset Wizard</span>
+                  <span>Danger Zone — Wipe Business Data</span>
                 </h3>
-                <p class="text-xs text-slate-600">Permanently destroy all operational data, settings, custom users, branches, logs, and reset to a fresh database.</p>
+                <p class="text-xs text-slate-600">Remove business records for a chosen scope. The database structure, users, organisations, branches, configuration, audit logs and issued invoices are always kept.</p>
               </div>
               <span class="px-2.5 py-1 bg-red-100 text-red-700 text-[11px] font-semibold rounded-xl" id="wipe-step-badge">Step 1 of 3</span>
             </div>
 
-            <!-- Wizard Step 1: Warning & Optional Backup -->
+            <!-- Wizard Step 1: Scope, organisation and impact preview -->
             <div id="wipe-wizard-step-1" class="space-y-4 text-xs">
-              <div class="p-4 bg-red-50 border border-red-200 rounded-xl space-y-2 text-red-900">
-                <strong class="block font-semibold">What will be permanently destroyed:</strong>
-                <ul class="list-disc pl-5 space-y-1 text-red-800">
-                  <li>All Members, Attendance Records, Pending Admissions, Exams, &amp; Custom Forms</li>
-                  <li>All Financials, Fee Receipts, Expenses, Vendors, Ledger Entries, &amp; Support Tickets</li>
-                  <li>All Non-Reserved Staff / Manager / Member Users &amp; Extra Branches (preserving only single <code>root</code>, default <code>admin</code>, and primary <code>HQ</code> branch)</li>
-                  <li>All SMTP, WhatsApp, Notification, Workflow, Audit &amp; Activity Logs</li>
-                </ul>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="block"><span class="font-semibold text-slate-700 block mb-1">What to wipe *</span>
+                  <select id="wipe-scope" class="w-full" onchange="loadDangerWipePreview()">
+                    <option value="crm">CRM: enquiries, follow-ups, ownership, handovers and referrals</option>
+                    <option value="members">Members: profiles, attendance, admissions, exams, BMI and PT sessions</option>
+                    <option value="finance">Finance: fee payments, ledger, expenses, vendors, salaries and coupons</option>
+                    <option value="operations">Operations: schedules, batches, assets, support tickets and form responses</option>
+                    <option value="logs">Delivery logs and notifications</option>
+                    <option value="all">All business data (every scope above)</option>
+                  </select>
+                </label>
+                <label class="block"><span class="font-semibold text-slate-700 block mb-1">Organisation *</span>
+                  <select id="wipe-institution" class="w-full" onchange="loadDangerWipePreview()"></select>
+                </label>
               </div>
-              <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <strong class="text-slate-900 block">Recommended: Download Full Backup First</strong>
-                  <span class="text-slate-500">Save an offline SQL or JSON copy before wiping.</span>
-                </div>
-                <div class="flex items-center gap-2">
+              <div id="wipe-preview" class="p-4 bg-red-50 border border-red-200 rounded-xl text-red-900">Choose a scope to see exactly what will be removed.</div>
+              <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700">
+                <strong class="text-slate-900 block">A verified server backup is created automatically before anything is removed.</strong>
+                <span class="text-slate-500">If the backup cannot be created and verified, the wipe does not run. You can also download an offline copy now.</span>
+                <div class="flex items-center gap-2 mt-2">
                   <button type="button" onclick="downloadFullDatabaseBackup('sql')" class="px-3 py-1.5 bg-slate-900 text-white rounded-xl font-medium">Download SQL</button>
                   <button type="button" onclick="downloadFullDatabaseBackup('json')" class="px-3 py-1.5 bg-indigo-600 text-white rounded-xl font-medium">Download JSON</button>
                 </div>
               </div>
-              <label class="flex items-center gap-2 text-slate-700 font-medium cursor-pointer">
-                <input type="checkbox" id="wipe-purge-backups" checked />
-                <span>Also permanently delete server backup files in <code>/backups</code></span>
-              </label>
               <div class="flex justify-end pt-2 border-t border-slate-100">
                 <button type="button" onclick="setDangerWipeStep(2)" class="px-5 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl">Continue to Confirmation &rarr;</button>
               </div>
@@ -4477,11 +4369,11 @@ if ($isDemoHost) {
             <!-- Wizard Step 2: Type Phrase -->
             <div id="wipe-wizard-step-2" class="hidden space-y-4 text-xs">
               <div class="p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-900">
-                To prevent accidental destruction, type the exact phrase <strong class="font-mono select-all">DESTROY ALL DATA</strong> below.
+                To prevent accidental removal, type the exact phrase <strong class="font-mono select-all" id="wipe-phrase-hint">WIPE CRM DATA</strong> below.
               </div>
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">Confirmation Phrase *</label>
-                <input type="text" id="wipe-confirm-phrase" placeholder="Type DESTROY ALL DATA" class="w-full font-mono uppercase" />
+                <input type="text" id="wipe-confirm-phrase" autocomplete="off" class="w-full font-mono uppercase" />
               </div>
               <div class="flex items-center justify-between pt-2 border-t border-slate-100">
                 <button type="button" onclick="setDangerWipeStep(1)" class="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded-xl">&larr; Back</button>
@@ -4492,7 +4384,7 @@ if ($isDemoHost) {
             <!-- Wizard Step 3: Verify Root Password -->
             <form id="danger-wipe-wizard-form" class="hidden space-y-4 text-xs wipe-wizard-step" data-step="3">
               <div class="p-4 bg-red-50 border border-red-200 rounded-xl text-red-900 font-medium">
-                Final Authorization Required: Enter your <strong>password</strong> to execute immediate irreversible database destruction and fresh reset.
+                Final authorisation: enter your <strong>password</strong>. A verified backup is taken, then the selected records are removed in a single transaction.
               </div>
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">Your Password *</label>
@@ -4500,7 +4392,7 @@ if ($isDemoHost) {
               </div>
               <div class="flex items-center justify-between pt-2 border-t border-slate-100">
                 <button type="button" onclick="setDangerWipeStep(2)" class="px-4 py-2 bg-slate-100 text-slate-700 font-medium rounded-xl">&larr; Back</button>
-                <button type="submit" class="px-5 py-2 bg-red-700 hover:bg-red-800 text-white font-semibold rounded-xl shadow">Permanently Wipe &amp; Reset Fresh DB</button>
+                <button type="submit" class="px-5 py-2 bg-red-700 hover:bg-red-800 text-white font-semibold rounded-xl shadow">Back Up &amp; Wipe Selected Data</button>
               </div>
             </form>
           </div>
@@ -6081,5 +5973,6 @@ if ($isDemoHost) {
   </script>
   <script src="app.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/enterprise.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
+  <script src="assets/enterprise-modules.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
 </body>
 </html>
