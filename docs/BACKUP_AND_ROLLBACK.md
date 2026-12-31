@@ -31,6 +31,10 @@
    - restore into a temporary/staging database and smoke-query key tables (users, students, invoices, payroll, audit logs).
 6. Do not deploy if backup verification fails. The built-in deployment engine also creates/verifies a pre-deployment backup and refuses to proceed on failure.
 
+### Recovery drill (SQLite)
+
+`php scripts/verify_backup_restore.php [--keep] [--json=report.json]` backs up the installation's database, configuration and uploads with the deployment engine into a temporary directory. It verifies the backup independently, checks that a tampered copy and an unauthorised restore are refused, then restores into an isolated directory. Every table's row count, the critical tables row by row, and every upload and configuration file hash are compared with the source. The source database is opened query-only and the drill's own audit writes go to a scratch file, so the live installation is not modified. It exits non-zero if any check fails. Result on 2026-12-31: 15 passed, 0 failed (`docs/FINAL_DELIVERY_REPORT.md` section 27). For MySQL/MariaDB, rehearse the ROOT backup and restore on a separate staging database.
+
 ## 3. Deploy and migrate
 
 1. Deploy updated code without overwriting runtime config/secrets or `uploads/`.

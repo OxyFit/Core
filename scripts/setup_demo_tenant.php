@@ -13,6 +13,8 @@
  *   OXYFIT_DEMO_TRAINER_PASSWORD='...' \
  *   OXYFIT_DEMO_FRONTDESK_PASSWORD='...' \
  *   OXYFIT_DEMO_MEMBER_PASSWORD='...' \
+ *   OXYFIT_DEMO_SALES_MANAGER_PASSWORD='...' OXYFIT_DEMO_SALES_EXEC_PASSWORD='...' \
+ *   OXYFIT_DEMO_PT_TRAINER_PASSWORD='...' OXYFIT_DEMO_COACH_PASSWORD='...' OXYFIT_DEMO_ACCOUNTS_PASSWORD='...' \
  *   php scripts/setup_demo_tenant.php
  *
  * Options:
@@ -141,7 +143,15 @@ $accountDefs = [
     ['username' => 'demo.trainer', 'name' => 'Demo Staff Trainer', 'role' => 'staff', 'designation' => 'Personal Trainer', 'branchId' => 'demo_kora', 'branchIds' => ['demo_hq', 'demo_kora'], 'env' => 'OXYFIT_DEMO_TRAINER_PASSWORD'],
     ['username' => 'demo.frontdesk', 'name' => 'Demo Front Desk', 'role' => 'front_desk', 'designation' => 'Front Desk', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_FRONTDESK_PASSWORD'],
     ['username' => 'demo.member', 'name' => 'Demo Member', 'role' => 'member', 'designation' => 'Member', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_MEMBER_PASSWORD'],
+    ['username' => 'demo.salesmanager', 'name' => 'Demo Sales Manager', 'role' => 'custom_sales_manager', 'designation' => 'Sales Manager', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_SALES_MANAGER_PASSWORD'],
+    ['username' => 'demo.salesexec', 'name' => 'Demo Sales Executive', 'role' => 'custom_sales_executive', 'designation' => 'Sales Executive', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_SALES_EXEC_PASSWORD'],
+    ['username' => 'demo.pttrainer', 'name' => 'Demo Personal Trainer', 'role' => 'custom_trainer', 'designation' => 'Personal Trainer', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_PT_TRAINER_PASSWORD'],
+    ['username' => 'demo.coach', 'name' => 'Demo Fitness Coach', 'role' => 'custom_fitness_coach', 'designation' => 'Fitness Coach', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_COACH_PASSWORD'],
+    ['username' => 'demo.accounts', 'name' => 'Demo Accounts', 'role' => 'custom_accounts_finance', 'designation' => 'Accounts and Finance', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq', 'demo_kora'], 'env' => 'OXYFIT_DEMO_ACCOUNTS_PASSWORD'],
 ];
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/enterprise_schema.php';
+oxyfitSeedRoleTemplates($db, $demoId);
 
 $demoStudentId = '';
 if (!$skipData) {

@@ -174,8 +174,22 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | Security review | Whitelisted dynamic sorting, public error messages, bulk `POST /api/db` retired | All suites; `tests/test_enterprise_vapt.php`, `tests/test_hardening_regressions.php` |
 | Sales sign-in within 2 km with manager exceptions | `includes/services/geo.php` (`oxyfitGeoExceptionRequest*`, coarse coordinates, 90-day purge); `/public/geo/exception-request`; `/enterprise/geo/exception-requests`; login panel (`index.php`, `app.js`), manager card (`assets/enterprise.js`); `Permissions-Policy` allows geolocation | `tests/test_enterprise.php`, `tests/run_tests.php` |
 
+## 7f. Chunk 6: testing, production data protection and delivery
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| Isolated test organisations, branches and accounts for every role | `tests/test_role_matrix.php` creates an organisation through the ROOT API with two branches and one account per role; `scripts/setup_demo_tenant.php` provisions the job role accounts for the UI audit | Role matrix (48), UI audit |
+| Job roles: Sales Manager, Sales Executive, Trainer, Fitness Coach, Accounts & Finance | `oxyfitRoleTemplates`, `oxyfitSeedRoleTemplates` (`includes/enterprise_schema.php`), seeded on migration and in `POST /institutions` | Role matrix |
+| Custom-role record scoping | `oxyfitScopeRoleKey` (`includes/auth.php`) in PT, finance, CRM and platform routes; custom trainers in the trainer list (`api/routes/platform_modules.php`) | Role matrix (PT sessions, payslips) |
+| CRM menu for custom sales roles | `crmAccess` in `sanitizeUserDto`; `userHasCrmRole` (`app.js`) | Role matrix (`crmAccess`), UI audit page lists |
+| Coupon expiry at checkout | `oxyfitCouponEvaluate` / `oxyfitCouponRedeem` | `tests/test_core_platform.php` |
+| Empty, error and loading states | `loadingHtml`, `errorHtml`, `emptyHtml` (`assets/enterprise.js`) | `tests/browser_smoke.mjs` (request held, failed with 500, retried) |
+| Backup, integrity and isolated restore of this installation | `scripts/verify_backup_restore.php` on the deployment engine | 15 checks passed |
+| Performance baseline | `tests/perf_probe.php` | 13 endpoints, 5,000-member volume |
+| Delivery report | `docs/FINAL_DELIVERY_REPORT.md` | — |
+
 ## 8. Deployment and test traceability
 
-- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/test_memberships.php`, `tests/test_operations.php`, `tests/browser_smoke.mjs`.
+- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/test_memberships.php`, `tests/test_operations.php`, `tests/test_role_matrix.php`, `tests/browser_smoke.mjs`, `tests/ui_audit.mjs`, `tests/perf_probe.php`; recovery drill `scripts/verify_backup_restore.php`.
 - Release artifacts: `scripts/package-release.sh`; combined archive `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS.zip`.
 - Full evidence and residual limits: `docs/TEST_RESULTS.md`, `docs/SECURITY_VAPT_REPORT.md`, `docs/KNOWN_LIMITATIONS.md`, `audit/enterprise/`.

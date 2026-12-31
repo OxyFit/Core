@@ -5,6 +5,13 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 
 ## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
 
+### Roles and testing
+- Five job role templates are seeded into every organisation as editable custom roles: Sales Manager, Sales Executive, Trainer, Fitness Coach and Accounts & Finance. Each is clamped to its base role, seeded only when missing, and left alone once an organisation edits or deactivates it.
+- Fixed: custom roles based on Staff (for example a Trainer) saw every PT session, payslip list and CRM follow-up in their branch instead of only their own. They are now scoped like their base role.
+- Fixed: custom trainer roles were missing from the PT trainer picker, and Sales custom roles had no CRM menu although the server allowed CRM. The session now reports CRM access, computed on the server.
+- New `tests/test_role_matrix.php` signs in one real account per role and checks 19 endpoints for each, plus isolation, escalation and scoping. The browser smoke test now covers loading, error and empty states. `tests/perf_probe.php` measures response times with 5,000 members.
+- New `scripts/verify_backup_restore.php` recovery drill: backs up the database, configuration and uploads, verifies integrity, proves tampered or unauthorised restores are refused, restores into an isolated directory and compares every table and file with the source, without writing to the live installation.
+
 ### Security
 - Sales sign-in can be limited to 2 km from the assigned work location, checked on the server from a fresh browser reading (accuracy, freshness and replay checks; IP address alone is never used). A salesperson who is refused can request an exception from the sign-in page; a manager from the same branch approves it for 1 to 72 hours or rejects it, cannot decide their own request, and every step is audited. Stored coordinates are rounded to about 100 m and cleared after 90 days.
 - Danger Zone resets keep legally required records: paid, partly paid and refunded financial rows, the ledger, expenses, salaries, coupon redemptions, invoiced PT sessions and the audit trail are never deleted. A separate demo reset removes only demo-flagged rows for one organisation.

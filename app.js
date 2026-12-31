@@ -1153,11 +1153,18 @@ new MutationObserver(() => {
   requestAnimationFrame(() => { _oxyRecSyncQueued = false; oxySyncRecordRows(); });
 }).observe(document.documentElement, { childList: true, subtree: true });
 
+// CRM capability comes from the role (custom roles inherit it from their base role); the server decides.
+function userHasCrmRole() {
+  const u = appState.currentUser || {};
+  if (typeof u.crmAccess === 'boolean') return u.crmAccess;
+  return ['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(appState.userRole || ''));
+}
+
 function canUserAccessModule(module, action = 'view') {
   const role = normalizeRoleKey(appState.userRole || 'staff');
   if (isSuperAdminRole(role)) return true;
   const crmModule = ['enquiries', 'crm', 'leads'].includes(String(module || '').toLowerCase());
-  if (crmModule && !['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(role))) return false;
+  if (crmModule && !userHasCrmRole()) return false;
   const user = appState.currentUser || {};
   const aliases = {
     students: ['students', 'members'],
@@ -1291,7 +1298,7 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
   const r = String(role || 'staff').toLowerCase();
   if (adminSec === 'pricing' && tabId === 'admin-settings' && canManagePlatformPricing()) return true;
   if (tabId === 'enterprise') return !!r && r !== 'guest';
-  if (tabId === 'enquiries' && !isSuperAdminRole(r) && !['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(r))) return false;
+  if (tabId === 'enquiries' && !isSuperAdminRole(r) && !userHasCrmRole()) return false;
   if (isSuperAdminRole(r)) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi' || tabId === 'enterprise') return true;
     if (tabId === 'admin-settings') {
@@ -15542,7 +15549,8 @@ function applyBusinessCategoryUi() {
   document.querySelectorAll('.term-branch-label').forEach(el => { el.textContent = branch; });
 
   // CRM is available only to tenant managers (and internal platform administrators).
-  const crmRoleAllowed = isSuperAdminRole(appState.userRole) || ['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(appState.userRole));
+  const crmRoleAllowed = isSuperAdminRole(appState.userRole) || (userHasCrmRole()
+    && (['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(normalizeRoleKey(appState.userRole)) || canUserAccessModule('enquiries', 'view')));
   document.querySelectorAll('[data-crm-block], #stat-enquiries-card, [data-tab="enquiries"], #nav-enquiries-link, #nav-admin-enquiries-link, #view-enquiries').forEach(el => {
     el.classList.toggle('hidden', !crmRoleAllowed);
   });

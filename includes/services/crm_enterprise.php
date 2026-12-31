@@ -133,7 +133,7 @@ function oxyfitCrmHandover(PDO $db, array $body, array $user): array {
     $fromOwnerName = (string)($ownership['currentOwnerName'] ?? '');
 
     $actorId = (string)($user['id'] ?? '');
-    $actorIsManager = isRootUser($user) || isTenantAdmin($user) || in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true);
+    $actorIsManager = isRootUser($user) || isTenantAdmin($user) || in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true);
     $actorIsSystem = in_array(strtolower((string)($user['username'] ?? '')), ['automation', 'system'], true) || $actorId === 'system';
     $actorHolds = $actorId !== '' && in_array($actorId, array_filter([$fromOwnerId, (string)($ownership['currentResponsibleId'] ?? ''), (string)($ownership['temporaryAssigneeId'] ?? '')]), true);
     if (!$actorIsManager && !$actorIsSystem && !$actorHolds && !hasPermission($user, 'enquiries', 'reassign') && !hasPermission($user, 'crm_handover', 'reassign')) {
@@ -170,7 +170,7 @@ function oxyfitCrmHandover(PDO $db, array $body, array $user): array {
         if ($tempId === $fromOwnerId) throw new InvalidArgumentException('Temporary assignee is already the current owner.');
     }
 
-    $isManager = isRootUser($user) || isTenantAdmin($user) || in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true);
+    $isManager = isRootUser($user) || isTenantAdmin($user) || in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true);
     $requiresApproval = !$isManager && in_array($type, ['manager_approved', 'leave', 'absence', 'permanent'], true) && !empty($body['requiresApproval']);
     $approvalStatus = $requiresApproval ? 'pending' : 'approved';
     $startDate = oxyfitCrmNormDate($body['startDate'] ?? '') ?? date('c');
@@ -284,7 +284,7 @@ function oxyfitCrmHandover(PDO $db, array $body, array $user): array {
 
 function oxyfitCrmApproveHandover(PDO $db, string $handoverId, string $decision, array $user): array {
     $instId = (string)($user['institutionId'] ?? 'inst_default');
-    $actorRole = normalizeRoleKey($user['role'] ?? '');
+    $actorRole = oxyfitScopeRoleKey($user);
     if (!isRootUser($user) && !isTenantAdmin($user) && !in_array($actorRole, ['global_manager', 'branch_manager'], true)) {
         throw new RuntimeException('403 Forbidden. Manager authority required to approve lead handovers.');
     }
@@ -1095,7 +1095,7 @@ function oxyfitCrmFollowupList(PDO $db, array $user, array $filters = []): array
             else { $in = implode(',', array_fill(0, count($scoped), '?')); $where[] = "f.branchId IN ($in)"; foreach ($scoped as $b) $params[] = $b; }
         }
     }
-    $role = normalizeRoleKey($user['role'] ?? '');
+    $role = oxyfitScopeRoleKey($user);
     if (!empty($filters['mine']) || in_array($role, ['staff', 'front_desk'], true)) {
         $where[] = '(f.assignedTo = ? OR f.ownerUserId = ?)';
         $params[] = (string)$user['id'];
@@ -1135,7 +1135,7 @@ function oxyfitCrmCommissionPolicy(PDO $db, string $instId, ?string $teamId = nu
 }
 
 function oxyfitCrmCanConfigureCommission(array $user): bool {
-    return isRootUser($user) || isTenantAdmin($user) || normalizeRoleKey($user['role'] ?? '') === 'global_manager' || hasPermission($user, 'crm_commissions', 'configure');
+    return isRootUser($user) || isTenantAdmin($user) || oxyfitScopeRoleKey($user) === 'global_manager' || hasPermission($user, 'crm_commissions', 'configure');
 }
 
 function oxyfitCrmSaveCommissionPolicy(PDO $db, string $instId, array $body, array $actor): array {

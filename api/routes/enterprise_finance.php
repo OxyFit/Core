@@ -36,7 +36,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             $where = ['u.institutionId = ?'];
             $params[] = $instId;
             $where[] = "LOWER(COALESCE(u.role,'')) NOT IN ('member','root','super_admin','student','candidate')";
-            if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+            if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
                 $scoped = getScopedBranchIds($user, $db);
                 if (is_array($scoped)) {
                     $clean = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
@@ -116,7 +116,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         if (!oxyfitPayrollCanManage($user, 'view')) jsonError("403 Forbidden. Missing permission 'payroll:view'.", 403);
         $period = oxyfitPayrollGetPeriod($db, $m[1], $instIdOf($user));
         if (!$period) jsonError('Payroll period not found.', 404);
-        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager' && $period['branchId'] !== 'all') {
+        if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager' && $period['branchId'] !== 'all') {
             $err = getBranchAccessError($user, (string)$period['branchId'], $instIdOf($user));
             if ($err !== null) jsonError($err, 403);
         }
@@ -178,7 +178,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
     }
     if ($path === '/enterprise/payroll/payslips' && $method === 'GET') {
         $user = requireAuth();
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         $filters = ['periodId' => trim((string)($_GET['periodId'] ?? '')), 'userId' => trim((string)($_GET['userId'] ?? '')), 'q' => trim((string)($_GET['q'] ?? ''))];
         if ($role === 'member') jsonResponse(['success' => true, 'payslips' => [], 'selfOnly' => true]);
         $canManage = oxyfitPayrollCanManage($user, 'view');
@@ -322,7 +322,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         $inv = oxyfitInvoiceGet($db, $m[1], $instIdOf($user));
         if (!$inv) jsonError('Invoice not found.', 404);
         if (!isRootUser($user)) {
-            $role = normalizeRoleKey($user['role'] ?? '');
+            $role = oxyfitScopeRoleKey($user);
             if ($role !== 'global_manager') {
                 $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
                 if ($err !== null) jsonError($err, 403);
@@ -335,7 +335,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         if (!oxyfitInvoiceCan($user, 'edit') && !oxyfitInvoiceCan($user, 'approve')) jsonError("403 Forbidden. Missing permission to record payments.", 403);
         $inv = oxyfitInvoiceGet($db, $m[1], $instIdOf($user));
         if (!$inv) jsonError('Invoice not found.', 404);
-        if (!isRootUser($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+        if (!isRootUser($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
             $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
             if ($err !== null) jsonError($err, 403);
         }
@@ -397,7 +397,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         if (!oxyfitInvoiceCan($user, 'download') && !oxyfitInvoiceCan($user, 'print')) jsonError("403 Forbidden. Missing invoice download permission.", 403);
         $inv = oxyfitInvoiceGet($db, $m[1], $instIdOf($user));
         if (!$inv) jsonError('Invoice not found.', 404);
-        if (!isRootUser($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+        if (!isRootUser($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
             $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
             if ($err !== null) jsonError($err, 403);
         }
@@ -410,7 +410,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         if (!oxyfitInvoiceCan($user, 'download') && !oxyfitInvoiceCan($user, 'print')) jsonError("403 Forbidden. Missing invoice download permission.", 403);
         $inv = oxyfitInvoiceGet($db, $m[1], $instIdOf($user));
         if (!$inv) jsonError('Invoice not found.', 404);
-        if (!isRootUser($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+        if (!isRootUser($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
             $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
             if ($err !== null) jsonError($err, 403);
         }
@@ -430,7 +430,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
         if (!oxyfitInvoiceCan($user, 'edit') && !oxyfitInvoiceCan($user, 'create')) jsonError("403 Forbidden. Missing permission to email invoices.", 403);
         $inv = oxyfitInvoiceGet($db, $m[1], $instIdOf($user));
         if (!$inv) jsonError('Invoice not found.', 404);
-        if (!isRootUser($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+        if (!isRootUser($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
             $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
             if ($err !== null) jsonError($err, 403);
         }

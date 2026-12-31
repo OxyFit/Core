@@ -65,6 +65,29 @@ function isPlatformRoleKey($role) {
     return normalizeRoleKey($role) === OXYFIT_PLATFORM_ROLE;
 }
 
+/**
+ * Role key for data-scoping rules. A custom role built on Staff, Front Desk or Member is limited to
+ * its own records exactly like its base role. Custom roles built on management roles keep their own
+ * key, so they gain nothing from hard-coded management checks and rely on their explicit permissions.
+ */
+function oxyfitScopeRoleKey(array $user): string {
+    static $cache = [];
+    $role = normalizeRoleKey($user['role'] ?? '');
+    if (!isCustomRoleKey($role)) return $role;
+    $inst = (string)($user['institutionId'] ?? 'inst_default');
+    $ck = $inst . '|' . $role;
+    if (!array_key_exists($ck, $cache)) {
+        $base = '';
+        try {
+            $db = function_exists('getDB') ? getDB() : null;
+            $def = $db ? getCustomRoleDefinition($db, $role, $inst, false) : null;
+            $base = (string)($def['baseRole'] ?? '');
+        } catch (Throwable $e) {}
+        $cache[$ck] = $base;
+    }
+    return in_array($cache[$ck], ['staff', 'front_desk', 'member'], true) ? $cache[$ck] : $role;
+}
+
 function isValidRoleKey($role) {
     $r = normalizeRoleKey($role);
     if (in_array($r, OXYFIT_ROLES, true)) return true;
@@ -710,6 +733,7 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
         'homeInstitutionId' => $userRow['institutionId'] ?? 'inst_default',
         'isRootUser' => $isRoot,
         'isTenantAdmin' => isTenantAdmin($role),
+        'crmAccess' => $isRoot || oxyfitCanUseCrmRole($userRow),
         'canManagePricing' => (function_exists('oxyfitCanManagePlatformPricing') && $db)
             ? oxyfitCanManagePlatformPricing($userRow, oxyfitGetPricingConfig($db))
             : ($isRoot || isTenantAdmin($role)),

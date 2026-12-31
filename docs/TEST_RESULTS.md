@@ -17,15 +17,18 @@
 | Deployment engine | `php tests/test_deployment_engine.php` | **243 passed, 0 failed** |
 | Setup safe recovery & repair | `php tests/test_setup_recovery.php` | **59 passed, 0 failed** |
 | Deployment API | `php tests/test_deployment_api.php` | **37 passed, 0 failed** |
-| Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **139 passed, 0 failed** |
+| Core platform (analytics, CRM board, lead codes, coupons incl. expiry and start date at checkout, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **142 passed, 0 failed** |
+| Role permission matrix (isolated organisation via the ROOT API, two branches, one real account per role: ROOT, 6 tenant roles, 5 job role templates, 1 organisation-defined custom role; 19 endpoints each; escalation, branch/organisation isolation, ROOT invisibility, PT and payslip scoping, exports, ROOT-only Danger Zone and deployment, `crmAccess`) | `php tests/test_role_matrix.php` | **48 passed, 0 failed** |
 | Refunds, gateway adapters and reconciliation (provider HTTP stubbed; no live or sandbox gateway) | `php tests/test_refunds.php` | **99 passed, 0 failed** |
 | Memberships and check-in (renewal, plan change, freeze, access decisions, reports) | `php tests/test_memberships.php` | **32 passed, 0 failed** |
 | Branch-wise GST (GSTIN checksum, per-tenant supplier identity, CGST/SGST/IGST split, invoice/PT snapshots, PDFs, payslip employer) | `php tests/test_gst.php` | **38 passed, 0 failed** |
 | Business operations (consent-gated dispatch, rate limiting, blocked jobs, expiry → renewal lead → renewal confirmation, inventory/POS/voids/transfers, equipment, export centre incl. background export over 5,000 rows and download security, role dashboards, before/after audit, demo isolation and non-zero demo dashboards) | `php tests/test_operations.php` | **110 passed, 0 failed** |
-| Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups) | `node tests/browser_smoke.mjs` | **35 passed, 0 failed** |
-| UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **843 page views, 0 issues** (includes Inventory, Equipment, Data Export Centre, Messaging Consent, Message Preferences and Logs & Activity) |
+| Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups, loading/error/empty states with a held and failed request) | `node tests/browser_smoke.mjs` | **38 passed, 0 failed** |
+| UI layout audit (headless Chrome; 12 roles (ROOT, 6 tenant roles, 5 job role templates) × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **1,134 page views, 0 issues, 0 JavaScript errors** (378 per viewport) |
+| Backup and recovery drill on this installation (database, configuration, uploads; integrity; tamper and authorisation refusal; isolated restore compared table by table and file by file; live database unchanged) | `php scripts/verify_backup_restore.php` | **15 passed, 0 failed** |
+| Response-time probe (demo organisation plus 5,000 members, 20,000 payments, 50,000 audit rows; 13 endpoints × 7 runs) | `php tests/perf_probe.php` | **13 endpoints 200, all medians under 100 ms** (payments list 12.8 MB and full data load 8.7 MB unpaginated: Known Limitations 58) |
 
-All suites exited with code `0`. **Total: 1819 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 843 page views.** No live or sandbox payment transaction was performed.
+All suites exited with code `0`. **Total: 1,870 PHP assertions plus 38 browser checks passed, 0 failed;** the UI audit reported 0 issues across 1,134 page views. No live or sandbox payment transaction was performed.
 
 ## 2. Coverage added by enterprise suites
 
@@ -57,6 +60,11 @@ All suites exited with code `0`. **Total: 1819 PHP assertions/checks plus 35 bro
 - `tests/test_core_platform.php`: no wipe scope includes the ledger, expenses, salaries, coupon redemptions or refunds; the finance wipe keeps paid, partly paid and refunded rows; the members wipe keeps invoiced PT sessions; demo reset is a separate scope previewing demo-flagged rows.
 - `tests/test_security_policy.php`: baseline written once, customised policy survives ordinary updates, migrations apply once, change only their own known keys and are recorded.
 - `tests/test_deployment_engine.php`: upgrade records cache and per-organisation steps, maintenance clears after the run, packages without an active ROOT uploader are refused, maintenance is lock-bound and expires with the lease.
+
+### Chunk 6 additions
+- `tests/test_role_matrix.php` (new) found two real defects: custom roles based on Staff saw branch-wide PT sessions, payslips and follow-ups, and custom trainers were missing from the trainer picker. A negative control (scoping helper disabled) makes the Trainer and Fitness Coach checks fail. `ROLE_MATRIX_DUMP=1` prints the observed matrix.
+- The UI audit's page lists showed that Sales custom roles had no CRM menu; after the fix they list the CRM pages and Accounts & Finance does not.
+- §36 functional areas mapped to executed tests: `docs/FINAL_DELIVERY_REPORT.md` section 24.
 
 ## 3. Static verification
 

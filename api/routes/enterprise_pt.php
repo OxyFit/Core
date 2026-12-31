@@ -23,7 +23,7 @@ function oxyfitEntPtInvoiceScope(PDO $db, array $user, array &$params, string $a
     $instId = (string)($user['institutionId'] ?? 'inst_default');
     $where = ["{$alias}.institutionId = ?"];
     $params[] = $instId;
-    $role = normalizeRoleKey($user['role'] ?? '');
+    $role = oxyfitScopeRoleKey($user);
     if ($role === 'member') {
         $ids = function_exists('oxyfitPtMemberIdentifiers') ? oxyfitPtMemberIdentifiers($db, $user) : [(string)($user['linkedStudentId'] ?? '')];
         $ids = array_values(array_filter($ids, static fn($v) => $v !== ''));
@@ -57,13 +57,13 @@ function handleEnterprisePtRoutes($path, $method) {
         $user = requireAuth();
         $instId = (string)($user['institutionId'] ?? 'inst_default');
         if ($method === 'GET') {
-            if (!in_array(normalizeRoleKey($user['role'] ?? ''), ['root', 'admin', 'global_manager', 'branch_manager', 'staff'], true) && !hasPermission($user, 'pt', 'view') && !hasPermission($user, 'pt', 'manage')) {
+            if (!in_array(oxyfitScopeRoleKey($user), ['root', 'admin', 'global_manager', 'branch_manager', 'staff'], true) && !hasPermission($user, 'pt', 'view') && !hasPermission($user, 'pt', 'manage')) {
                 jsonError('403 Forbidden. Personal Training access denied.', 403);
             }
             jsonResponse(['success' => true, 'settings' => oxyfitPtWorkflowSettings($db, $instId)]);
         }
         if ($method === 'PUT' || $method === 'PATCH') {
-            if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager'], true) && !hasPermission($user, 'pt', 'manage') && !hasPermission($user, 'pt', 'configure')) {
+            if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(oxyfitScopeRoleKey($user), ['global_manager'], true) && !hasPermission($user, 'pt', 'manage') && !hasPermission($user, 'pt', 'configure')) {
                 jsonError('403 Forbidden. Manager authority required to configure PT workflow.', 403);
             }
             $body = getJsonBody();
@@ -93,7 +93,7 @@ function handleEnterprisePtRoutes($path, $method) {
     if ($path === '/enterprise/pt/sessions' && $method === 'GET') {
         $user = requireAuth();
         $instId = (string)($user['institutionId'] ?? 'inst_default');
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         $params = [];
         $where = ['s.institutionId = ?'];
         $params[] = $instId;
@@ -147,7 +147,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $st->execute([$assignmentId, $instId]);
         $assignment = $st->fetch(PDO::FETCH_ASSOC);
         if (!$assignment) jsonError('Assignment not found.', 404);
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         $isAssignedTrainer = (string)($assignment['trainerId'] ?? '') === (string)($user['id'] ?? '');
         $isManager = isRootUser($user) || isTenantAdmin($user) || in_array($role, ['global_manager', 'branch_manager'], true) || hasPermission($user, 'pt', 'manage');
         if (!$isAssignedTrainer && !$isManager) jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can schedule this session.', 403);
@@ -169,7 +169,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $instId = (string)($user['institutionId'] ?? 'inst_default');
         $session = oxyfitPtSessionState($db, $m[1], $instId);
         if (!$session) jsonError('Session not found.', 404);
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         if ($role === 'member') {
             $ids = function_exists('oxyfitPtMemberIdentifiers') ? oxyfitPtMemberIdentifiers($db, $user) : [(string)($user['linkedStudentId'] ?? '')];
             if (!in_array((string)$session['memberId'], array_map('strval', $ids), true)) jsonError('403 Forbidden. This session does not belong to you.', 403);
@@ -207,13 +207,13 @@ function handleEnterprisePtRoutes($path, $method) {
     if ($path === '/enterprise/pt/disputes' && $method === 'GET') {
         $user = requireAuth();
         $instId = (string)($user['institutionId'] ?? 'inst_default');
-        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'approve')) {
+        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'approve')) {
             jsonError('403 Forbidden. Manager authority required to view disputes.', 403);
         }
         $params = [$instId];
         $where = ['d.institutionId = ?'];
         if (!empty($_GET['status'])) { $where[] = 'd.status = ?'; $params[] = (string)$_GET['status']; }
-        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+        if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
             $scoped = getScopedBranchIds($user, $db);
             if (is_array($scoped)) {
                 $clean = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
@@ -230,7 +230,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $user = requireAuth();
         $body = getJsonBody();
         $instId = (string)($user['institutionId'] ?? 'inst_default');
-        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'approve')) {
+        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'approve')) {
             jsonError('403 Forbidden. Manager authority required to resolve disputes.', 403);
         }
         $st = $db->prepare("SELECT * FROM pt_session_disputes WHERE id = ? AND institutionId = ? LIMIT 1");
@@ -258,7 +258,7 @@ function handleEnterprisePtRoutes($path, $method) {
     if ($path === '/enterprise/pt/workflow/process-deadlines' && $method === 'POST') {
         $user = requireAuth();
         $instId = (string)($user['institutionId'] ?? 'inst_default');
-        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'manage')) {
+        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'manage')) {
             jsonError('403 Forbidden. Manager authority required to process PT deadlines.', 403);
         }
         $result = oxyfitPtProcessDeadlines($db, $instId, trim((string)($_GET['sessionId'] ?? '')) ?: null);
@@ -267,7 +267,7 @@ function handleEnterprisePtRoutes($path, $method) {
     }
     if ($path === '/enterprise/pt/trainer-gate' && $method === 'GET') {
         $user = requireAuth();
-        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'manage')) {
+        if (!isRootUser($user) && !isTenantAdmin($user) && !in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true) && !hasPermission($user, 'pt', 'manage')) {
             jsonError('403 Forbidden.', 403);
         }
         $instId = (string)($user['institutionId'] ?? 'inst_default');
@@ -335,7 +335,7 @@ function handleEnterprisePtRoutes($path, $method) {
     if ($path === '/enterprise/pt/client-invoices' && in_array($method, ['GET', 'POST'], true)) {
         $user = requireAuth();
         $instId = (string)($user['institutionId'] ?? 'inst_default');
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         if ($method === 'GET') {
             if ($role !== 'member') oxyfitEntPtRequireFin($user, 'pt_finance', 'view');
             $params = [];
@@ -380,7 +380,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $instId = (string)($user['institutionId'] ?? 'inst_default');
         $inv = oxyfitPtGetClientInvoice($db, $m[1], $instId);
         if (!$inv) jsonError('PT invoice not found.', 404);
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         if ($role === 'member') {
             $ids = function_exists('oxyfitPtMemberIdentifiers') ? oxyfitPtMemberIdentifiers($db, $user) : [(string)($user['linkedStudentId'] ?? '')];
             if (!in_array((string)$inv['memberId'], array_map('strval', $ids), true)) jsonError('403 Forbidden. This invoice does not belong to you.', 403);
@@ -421,7 +421,7 @@ function handleEnterprisePtRoutes($path, $method) {
     // ---------------- Trainer leave ----------------
     if ($path === '/enterprise/pt/leave') {
         $user = requireAuth();
-        if (normalizeRoleKey($user['role'] ?? '') === 'member') jsonError('403 Forbidden.', 403);
+        if (oxyfitScopeRoleKey($user) === 'member') jsonError('403 Forbidden.', 403);
         try {
             if ($method === 'GET') {
                 jsonResponse(['success' => true, 'leave' => oxyfitPtLeaveList($db, $user, ['trainerId' => $_GET['trainerId'] ?? '', 'status' => $_GET['status'] ?? ''])]);
@@ -437,7 +437,7 @@ function handleEnterprisePtRoutes($path, $method) {
     }
     if (preg_match('#^/enterprise/pt/leave/([A-Za-z0-9_-]+)/(approve|reject|cancel)$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
-        if (normalizeRoleKey($user['role'] ?? '') === 'member') jsonError('403 Forbidden.', 403);
+        if (oxyfitScopeRoleKey($user) === 'member') jsonError('403 Forbidden.', 403);
         try {
             jsonResponse(['success' => true, 'leave' => oxyfitPtLeaveDecide($db, $m[1], $m[2], getJsonBody(), $user)]);
         } catch (RuntimeException $e) {
@@ -468,7 +468,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $instId = (string)($user['institutionId'] ?? 'inst_default');
         $inv = oxyfitPtGetClientInvoice($db, $m[1], $instId);
         if (!$inv) jsonError('PT invoice not found.', 404);
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         if ($role === 'member') {
             $ids = function_exists('oxyfitPtMemberIdentifiers') ? oxyfitPtMemberIdentifiers($db, $user) : [(string)($user['linkedStudentId'] ?? '')];
             if (!in_array((string)$inv['memberId'], array_map('strval', $ids), true)) jsonError('403 Forbidden. This invoice does not belong to you.', 403);
@@ -505,7 +505,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $params = [$instId];
             $where = ['r.institutionId = ?'];
             if (!empty($_GET['trainerId'])) { $where[] = 'r.trainerId = ?'; $params[] = (string)$_GET['trainerId']; }
-            if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+            if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
                 $scoped = getScopedBranchIds($user, $db);
                 if (is_array($scoped)) {
                     $clean = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
@@ -567,7 +567,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $where = ['s.institutionId = ?'];
             if (!empty($_GET['status'])) { $where[] = 's.status = ?'; $params[] = (string)$_GET['status']; }
             if (!empty($_GET['trainerId'])) { $where[] = 's.trainerId = ?'; $params[] = (string)$_GET['trainerId']; }
-            if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+            if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
                 $scoped = getScopedBranchIds($user, $db);
                 if (is_array($scoped)) {
                     $clean = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));
@@ -653,7 +653,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $user = requireAuth();
         oxyfitEntPtRequireFin($user, 'pt_finance', 'view');
         $filters = ['branch' => trim((string)($_GET['branch'] ?? 'all'))];
-        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager') {
+        if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
             $scoped = getScopedBranchIds($user, $db);
             if (is_array($scoped)) {
                 $clean = array_values(array_filter(array_map('strval', $scoped), static fn($b) => $b !== '' && $b !== 'all'));

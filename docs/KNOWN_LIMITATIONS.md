@@ -10,7 +10,7 @@
 6. **PDF font capabilities.** Pure-PHP PDF generator uses built-in Helvetica/WinAnsi fonts (no external service/Node dependency). PDF syntax escaping is implemented, but complex non-Latin scripts (e.g., Devanagari/Indic) may not render correctly; an embedded Unicode font upgrade would be needed if required.
 7. **Audit tamper evidence is application-level.** RBAC/retention/export ledger protect rows; cryptographic WORM/off-site append-only log shipping requires infrastructure setup.
 8. **Full visual/responsive UAT pending.** Headless Chrome verified login system info, admin login, sidebar navigation and role dashboard with 0 errors; complete visual click-through across every role/section and physical mobile/tablet devices remains recommended.
-9. **No production-scale load/performance benchmark.** Key lookups have indexes, but production-size tenant query performance should be monitored/benchmarked on staging.
+9. **No production-scale load/performance benchmark.** Key lookups have indexes, and `tests/perf_probe.php` measures single-user response times with 5,000 members on a development server, but concurrent load on production hardware has not been benchmarked.
 
 ## 2. Policy/business configuration dependencies
 
@@ -84,13 +84,19 @@
 56. **Upgrades were tested on fixtures, not production.** The upgrade, maintenance and rollback path is covered by the deployment-engine suite against temporary installations; no production upgrade was run.
 57. **The bulk `POST /api/db` sync is retired (410).** It had no callers. Any external script that used it must switch to the module endpoints.
 
+## 3e. Chunk 6 residuals (testing, data protection, delivery)
+
+58. **The payments list and the full data load are not paginated.** With 5,000 members and 20,000 payments, `/api/financials` returns 12.8 MB and `/api/db` 8.7 MB per load (`tests/perf_probe.php`). Response times stay under 100 ms on a development server, but transfer size will be slow on mobile networks. Members and the audit log are paginated; payments and the full data load need server-side pagination with matching front-end changes.
+59. **Job role templates are starting points.** Sales Manager, Sales Executive, Trainer, Fitness Coach and Accounts & Finance are seeded as active custom roles into every organisation (existing organisations at their next start-up) and are assigned to nobody. They are seeded only when missing: a template an organisation edited or deactivated is left as it is, and later changes to the template definitions are not pushed to organisations that already have them.
+60. **Manual testing was browser automation, not human UAT.** Manual checks were run by driving headless Chrome through the real interface and reviewing screenshots. No person has tested on physical phones or tablets, in Safari or Firefox, or with real location permission prompts.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.
 
 ## 5. Pre-production checklist
 
-- Verified backup (database + config/secrets + uploads) with restore test.
+- Verified backup (database + config/secrets + uploads) with restore test: run `php scripts/verify_backup_restore.php` on the staging copy (SQLite) or rehearse the ROOT backup and restore on a separate staging database (MySQL).
 - Staging upgrade rehearsal preserving existing users/passwords/sessions/data/invoices/payroll/audit.
 - Production host/TLS/DNS and cron configured.
 - External providers configured and tested.

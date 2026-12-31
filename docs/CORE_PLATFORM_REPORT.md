@@ -4,11 +4,13 @@
 
 **Status key:** **Done** = completed and tested · **Credentials** = awaiting external credentials · **Partial** = partially implemented · **Not done** = not implemented · **Blocked** = blocked
 
-**Overall verdict:** not production-ready yet. The automated evidence is strong (1,611 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 783 page views), but live payment gateways (no live or sandbox transaction has been made; all gateway tests use stubbed provider responses), MySQL staging rehearsal, physical-device UAT and several items below remain open.
+**Overall verdict:** not production-ready yet. The automated evidence is strong (final run: see `docs/TEST_RESULTS.md` and `docs/FINAL_DELIVERY_REPORT.md`), but live payment gateways (no live or sandbox transaction has been made; all gateway tests use stubbed provider responses), MySQL staging rehearsal, physical-device UAT and several items below remain open.
 
 ---
 
-## 1. Test evidence (final run)
+## 1. Test evidence (core platform pass)
+
+These are the results when the core platform pass closed. The current totals for all suites are in `docs/TEST_RESULTS.md`.
 
 | Suite | Result |
 |---|---|
@@ -212,9 +214,20 @@ The public IP display was removed. The live clock is plain bottom-right text `UT
 - **Security review — Done for this pass.** The retired bulk sync was the main finding; dynamic SQL sorting is whitelisted and route errors are sanitised.
 - **Sales location sign-in — Done in code.** 2 km server-side check with manager exception workflow; not field-tested on physical devices.
 
+## 32. Chunk 6: testing, production data protection and delivery
+
+- **Role testing — Done.** Five job role templates are seeded per organisation. `tests/test_role_matrix.php` checks every role against 19 endpoints, plus isolation, escalation, ROOT invisibility and scoping.
+- **Functional coverage — Done.** Every §36 area maps to an executed test (`docs/FINAL_DELIVERY_REPORT.md` section 24). Coupon expiry at checkout, and loading, error and empty states, were added.
+- **Production data protection — Done for SQLite; MySQL needs staging.** The recovery drill backed up and restored this installation into an isolated directory with every table and file matching, and the live database untouched.
+- **Performance — Baseline only.** Response times under 100 ms at 5,000 members; the payments list and full data load are unpaginated (Known Limitations 58).
+- **Delivery report — Done.** `docs/FINAL_DELIVERY_REPORT.md`.
+
 ---
 
 ## Defects found and fixed during verification
+
+- Custom roles based on Staff (Trainer, Fitness Coach) saw branch-wide PT sessions, payslips and CRM follow-ups because scope checks compared the raw `custom_*` key with built-in role names. Found by the role matrix suite.
+- Custom trainer roles were missing from the PT trainer picker, and Sales custom roles had no CRM menu because the front end hard-coded the CRM role list. Found by the role matrix suite and the UI audit page lists.
 
 - Demo ledger rows used `entryType = 'income'`, which no report reads, so demo income always showed zero.
 - CRM follow-up notifications called an email-queue function that was not loaded in that request, so the notification silently failed.

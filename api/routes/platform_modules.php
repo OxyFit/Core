@@ -50,7 +50,7 @@ function oxyfitPlatformCleanArray($value, int $depth = 0, int $maxDepth = 4, int
 }
 
 function oxyfitPlatformUserRole(array $user): string {
-    return normalizeRoleKey($user['role'] ?? 'staff');
+    return oxyfitScopeRoleKey($user + ['role' => 'staff']);
 }
 
 function oxyfitPlatformIsTenantWide(array $user): bool {
@@ -2062,8 +2062,8 @@ function oxyfitHandlePtRoutes(PDO $db, string $path, string $method): void {
             $selfRow = $selfStmt->fetch(PDO::FETCH_ASSOC);
             if ($selfRow) $trainers[] = oxyfitPtTrainerDto($selfRow, oxyfitPtLoadTrainerProfile($db, $instForLists, (string)$selfRow['id']), true);
         } else {
-            $trainerWhere = "institutionId = ? AND LOWER(role) IN ('staff','branch_manager') AND LOWER(COALESCE(status,'active')) = 'active'";
-            $tParams = [$instForLists];
+            $trainerWhere = "institutionId = ? AND (LOWER(role) IN ('staff','branch_manager') OR LOWER(role) IN (SELECT roleKey FROM custom_roles WHERE institutionId = ? AND baseRole = 'staff' AND status = 'active')) AND LOWER(COALESCE(status,'active')) = 'active'";
+            $tParams = [$instForLists, $instForLists];
             if (!isRootUser($user) && !oxyfitPlatformIsTenantWide($user)) {
                 $allowed = getScopedBranchIds($user, $db);
                 if ($allowed !== null) {

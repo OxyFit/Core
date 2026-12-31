@@ -1262,6 +1262,8 @@ function handleCoreRoutes($path, $method) {
                 $placeholders = implode(', ', array_fill(0, count($cols), '?'));
                 $db->prepare("INSERT INTO institutions (" . implode(', ', $cols) . ") VALUES ({$placeholders})")->execute(array_values($fields));
             }
+            require_once __DIR__ . '/../../includes/enterprise_schema.php';
+            oxyfitSeedRoleTemplates($db, $id);
             logAudit('institutions', 'institution_saved', 'institution', $id, "Saved institution {$name} ({$code}).", $body, $user);
             $all = $db->query("SELECT * FROM institutions ORDER BY name ASC")->fetchAll();
             jsonResponse(['success' => true, 'institutions' => $all, 'message' => "Institution '{$name}' saved."]);

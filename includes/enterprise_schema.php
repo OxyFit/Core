@@ -402,6 +402,7 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
     }
     oxyfitEnterpriseEnsureColumns($pdo, $driver);
     oxyfitSeedLifecycleAutomations($pdo);
+    oxyfitSeedRoleTemplates($pdo);
     try {
         require_once __DIR__ . '/security_policy.php';
         oxyfitSecurityPolicyRunMigrations($pdo);
@@ -513,6 +514,63 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
     }
 }
 
+
+/**
+ * Job-specific roles every gym needs, provided as editable custom roles on top of the six standard
+ * roles. Each is clamped to its base role's ceiling and added per organisation only when missing,
+ * so an organisation's edits or deactivation are never overwritten.
+ */
+function oxyfitRoleTemplates(): array {
+    return [
+        'custom_sales_manager' => ['Sales Manager', 'Leads a sales team: all team leads, handovers, CRM reports and geo exceptions.', 'branch_manager', 'team', [
+            'dashboard' => ['view'], 'enquiries' => ['view', 'create', 'edit', 'approve', 'reject', 'export'],
+            'crm_teams' => ['view', 'manage'], 'crm_handover' => ['view', 'create', 'approve'], 'crm_reports' => ['view', 'export'],
+            'students' => ['view'], 'members' => ['view'], 'coupons' => ['view'], 'reports' => ['view'], 'geolocation' => ['view', 'override'],
+        ]],
+        'custom_sales_executive' => ['Sales Executive', 'Works own leads and follow-ups, registers new members; can be location-restricted.', 'front_desk', 'assigned', [
+            'dashboard' => ['view'], 'enquiries' => ['view', 'create', 'edit'], 'students' => ['view', 'create'], 'members' => ['view', 'create'],
+            'coupons' => ['view'], 'communications' => ['view', 'create'],
+        ]],
+        'custom_trainer' => ['Trainer', 'Runs PT sessions and classes for assigned members; records attendance and progress.', 'staff', 'assigned', [
+            'dashboard' => ['view'], 'students' => ['view'], 'members' => ['view'], 'attendance' => ['view', 'create'], 'schedules' => ['view'],
+            'batches' => ['view'], 'pt' => ['view', 'create', 'edit'], 'bmi' => ['view', 'create', 'edit'], 'support' => ['view', 'create'],
+        ]],
+        'custom_fitness_coach' => ['Fitness Coach', 'Guides members on fitness and body composition; views PT plans without managing sessions.', 'staff', 'assigned', [
+            'dashboard' => ['view'], 'students' => ['view'], 'members' => ['view'], 'bmi' => ['view', 'create', 'edit'], 'pt' => ['view'],
+            'schedules' => ['view'], 'support' => ['view', 'create'],
+        ]],
+        'custom_accounts_finance' => ['Accounts and Finance', 'Payments, invoices, expenses, ledger, payroll and trainer settlements; no member or CRM editing.', 'global_manager', 'branch', [
+            'dashboard' => ['view'], 'financials' => ['view', 'view_income', 'create', 'edit', 'approve', 'export', 'verify'],
+            'expenses' => ['view', 'create', 'edit', 'approve', 'reject', 'export'], 'ledger' => ['view', 'export'],
+            'payroll' => ['view', 'view_financial', 'create', 'edit', 'export', 'print'], 'payslips' => ['view', 'view_financial', 'download', 'print', 'export'],
+            'pt_finance' => ['view', 'view_financial', 'export', 'print'], 'pt_settlements' => ['view', 'view_financial', 'approve', 'export', 'print'],
+            'customer_invoices' => ['view', 'view_financial', 'create', 'edit', 'export', 'print', 'download'],
+            'coupons' => ['view'], 'reports' => ['view', 'export'], 'students' => ['view'], 'members' => ['view'],
+        ]],
+    ];
+}
+
+function oxyfitSeedRoleTemplates(PDO $pdo, ?string $onlyInstitution = null): void {
+    try {
+        $insts = $onlyInstitution !== null ? [$onlyInstitution] : ($pdo->query("SELECT id FROM institutions")->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        if ($onlyInstitution === null && !in_array('inst_default', $insts, true)) $insts[] = 'inst_default';
+        $global = function_exists('getGlobalRbacMatrix') ? getGlobalRbacMatrix($pdo) : [];
+        $has = $pdo->prepare("SELECT COUNT(*) FROM custom_roles WHERE institutionId = ? AND roleKey = ?");
+        $ins = $pdo->prepare("INSERT INTO custom_roles (id, institutionId, roleKey, label, description, baseRole, permissionsJson, branchScopeJson, tenantScope, dataVisibility, version, status, createdBy, createdByName, createdAt, updatedAt, activatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 'tenant', ?, 1, 'active', 'system', 'System template', ?, ?, ?)");
+        $now = date('c');
+        foreach ($insts as $inst) {
+            foreach (oxyfitRoleTemplates() as $key => [$label, $desc, $base, $visibility, $perms]) {
+                $has->execute([$inst, $key]);
+                if ((int)$has->fetchColumn() > 0) continue;
+                if (!empty($global[$base]) && function_exists('clampTenantRolePermissions')) $perms = clampTenantRolePermissions($perms, $global[$base]);
+                $id = 'cr_tpl_' . substr($key, 7) . ($inst === 'inst_default' ? '' : '_' . substr(hash('sha1', $inst), 0, 8));
+                $ins->execute([$id, $inst, $key, $label, $desc, $base, json_encode($perms), $visibility, $now, $now, $now]);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Role Templates] ' . $e->getMessage());
+    }
+}
 
 /**
  * Templates and (inactive) workflows for member lifecycle messaging. Added per organisation only when

@@ -101,7 +101,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
     }
     if ($path === '/enterprise/crm/stages' && in_array($method, ['POST', 'PUT'], true)) {
         $user = requireAuth();
-        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager' && !hasPermission($user, 'enquiries', 'configure')) {
+        if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager' && !hasPermission($user, 'enquiries', 'configure')) {
             jsonError("403 Forbidden. Missing permission 'enquiries:configure'.", 403);
         }
         $body = getJsonBody();
@@ -119,7 +119,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
     }
     if (preg_match('#^/enterprise/crm/stages/([A-Za-z0-9_-]+)$#', $path, $m) && $method === 'DELETE') {
         $user = requireAuth();
-        if (!isRootUser($user) && !isTenantAdmin($user) && normalizeRoleKey($user['role'] ?? '') !== 'global_manager' && !hasPermission($user, 'enquiries', 'configure')) {
+        if (!isRootUser($user) && !isTenantAdmin($user) && oxyfitScopeRoleKey($user) !== 'global_manager' && !hasPermission($user, 'enquiries', 'configure')) {
             jsonError("403 Forbidden. Missing permission 'enquiries:configure'.", 403);
         }
         try {
@@ -381,7 +381,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $fStmt->execute([$instId, $enq['id']]);
         $aStmt = $db->prepare("SELECT * FROM enquiry_activities WHERE institutionId = ? AND enquiryId = ? ORDER BY createdAt DESC LIMIT 300");
         $aStmt->execute([$instId, $enq['id']]);
-        $isManager = isRootUser($user) || isTenantAdmin($user) || in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true);
+        $isManager = isRootUser($user) || isTenantAdmin($user) || in_array(oxyfitScopeRoleKey($user), ['global_manager', 'branch_manager'], true);
         $activities = [];
         foreach ($aStmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $act) {
             if (($act['visibility'] ?? 'team') === 'private' && !$isManager && (string)($act['actorId'] ?? '') !== (string)($user['id'] ?? '')) continue;
@@ -487,7 +487,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $where[] = "(f.dueAt >= ? AND f.dueAt <= ?)";
         $params[] = $from;
         $params[] = $to . 'T23:59:59+23:59';
-        $role = normalizeRoleKey($user['role'] ?? '');
+        $role = oxyfitScopeRoleKey($user);
         if (!empty($_GET['mine']) || in_array($role, ['staff', 'front_desk'], true)) {
             $where[] = '(f.assignedTo = ? OR f.ownerUserId = ?)';
             $params[] = (string)($user['id'] ?? '');
