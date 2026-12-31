@@ -4,6 +4,9 @@
   "private": true,
   "description": "Multi-tenant Experimental WhatsApp Web Multi-Device QR Bridge for OxyFit",
   "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js"
   },

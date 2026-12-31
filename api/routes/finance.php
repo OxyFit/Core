@@ -89,6 +89,28 @@ function handleFinanceRoutes($path, $method) {
                 }
             }
 
+            $couponClaim = null;
+            $couponCode = trim((string)($body['couponCode'] ?? ''));
+            if ($couponCode !== '') {
+                require_once __DIR__ . '/../../includes/services/coupons.php';
+                if ((float)($body['discount'] ?? 0) > 0) jsonError('Use either a coupon or a manual discount, not both.', 400);
+                $feeType = strtolower((string)($body['feeType'] ?? ''));
+                $isMembershipFee = in_array($feeType, ['admission', 'membership_renewal', 'monthly', 'quarterly', 'half_yearly', 'halfyearly', 'yearly', 'annual', 'tuition'], true);
+                try {
+                    $couponClaim = oxyfitCouponClaim($db, $user, $couponCode, [
+                        'amount' => (float)($body['origAmount'] ?? $body['amount'] ?? 0), 'branchId' => $branchId,
+                        'appliesTo' => $isMembershipFee ? 'membership' : 'any',
+                        'audience' => $feeType === 'admission' ? 'new_member' : ($feeType === 'membership_renewal' ? 'renewal' : ''),
+                        'customerId' => $studentId, 'customerName' => $body['studentName'] ?? ($studentLookup['name'] ?? ''),
+                    ]);
+                } catch (InvalidArgumentException $ce) {
+                    jsonError(oxyfitPublicErrorMessage($ce), 400);
+                }
+                $body['discount'] = $couponClaim['discountAmount'];
+                $body['finalPaid'] = null;
+                $body['notes'] = trim((string)($body['notes'] ?? '') . ' Coupon ' . $couponClaim['code'] . ' applied.');
+            }
+
             try {
                 $res = recordFeePaymentTransaction([
                     'institutionId' => $instId,
@@ -107,6 +129,7 @@ function handleFinanceRoutes($path, $method) {
                     'dueDate' => $dueDate,
                     'status' => $status
                 ], $user);
+                if ($couponClaim) oxyfitCouponFinalizeClaim($db, $couponClaim, 'receipt', (string)$res['invoiceId']);
 
                 $membershipResult = null;
                 if (($body['feeType'] ?? '') === 'membership_renewal' && $studentLookup && strcasecmp($status, 'Paid') === 0) {
@@ -142,8 +165,9 @@ function handleFinanceRoutes($path, $method) {
                     }
                 } catch (Throwable $we) {}
 
-                jsonResponse(['success' => true, 'invoice' => $res, 'membership' => $membershipResult, 'message' => "Payment recorded: Invoice #{$res['invoiceId']}" . (!empty($membershipResult['membership']['expiresAt']) ? "; membership valid until {$membershipResult['membership']['expiresAt']}" : '')]);
+                jsonResponse(['success' => true, 'invoice' => $res, 'membership' => $membershipResult, 'coupon' => $couponClaim, 'message' => "Payment recorded: Invoice #{$res['invoiceId']}" . ($couponClaim ? " (coupon {$couponClaim['code']}: −" . number_format($couponClaim['discountAmount'], 2) . ')' : '') . (!empty($membershipResult['membership']['expiresAt']) ? "; membership valid until {$membershipResult['membership']['expiresAt']}" : '')]);
             } catch (Exception $e) {
+                if ($couponClaim && empty($res['invoiceId'])) oxyfitCouponReleaseClaim($db, $user, $couponClaim);
                 jsonError(oxyfitPublicErrorMessage($e), 400);
             }
         }

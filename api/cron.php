@@ -51,6 +51,12 @@ if ($db) {
     try {
         $wfStats = runScheduledWorkflows($db);
         $jobStats = processPendingJobs($db, 50);
+        try {
+            require_once __DIR__ . '/../includes/services/export_centre.php';
+            oxyfitExportPurgeExpired($db);
+        } catch (Throwable $t) {
+            error_log('[Cron Export Purge] ' . $t->getMessage());
+        }
         // Hourly idempotent demo dataset restoration (respects enable/disable + 1h interval).
         $demoStats = oxyfitDemoCronTick($db);
         try {

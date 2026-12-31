@@ -1390,7 +1390,9 @@ function handlePublicRoutes($path, $method) {
                     'status' => 'new',
                     'notes' => $description,
                     'confirmDuplicate' => true,
-                    'custom' => $customMeta
+                    'custom' => $customMeta,
+                    'consentWhatsapp' => $body['consentWhatsapp'] ?? null,
+                    'consentMarketing' => $body['consentMarketing'] ?? null
                 ], ['id' => '', 'name' => $name, 'username' => 'website', 'role' => 'website']);
                 $ticketId = $enq['enquiryId'] ?? ($enq['id'] ?? '');
                 logAudit('enquiries', 'public_enquiry_submitted', 'enquiry', $enq['id'] ?? $ticketId, "Website CRM enquiry {$ticketId}: {$subject}", ['type' => $typeLabel, 'businessCategory' => $businessType, 'approximateUsers' => $approximateUsers], null, $instId, $branchId);

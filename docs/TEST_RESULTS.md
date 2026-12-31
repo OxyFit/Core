@@ -7,9 +7,9 @@
 
 | Suite | Command | Result |
 |---|---|---|
-| Enterprise functional (adds PT arrival/substitution/leave/session balance/invoice cancellation, receipts, credit notes, refund vouchers, branch legal entities, tax-inclusive pricing, invoice snapshots, GST report) | `php tests/test_enterprise.php` | **327 passed, 0 failed** |
+| Enterprise functional (adds PT arrival/substitution/leave/session balance/invoice cancellation, receipts, credit notes, refund vouchers, branch legal entities, tax-inclusive pricing, invoice snapshots, GST report, coupons on PT and customer invoices) | `php tests/test_enterprise.php` | **339 passed, 0 failed** |
 | Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **107 passed, 0 failed** |
-| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes) | `php tests/run_tests.php` | **346 passed, 0 failed** |
+| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes, coupon checkout, consent/unsubscribe/opt-out, Meta webhook signature, inventory, equipment, export centre, 20-category demo data) | `php tests/run_tests.php` | **371 passed, 0 failed** |
 | Migration/RBAC compatibility | `php tests/test_migration_rbac.php` | **26 passed, 0 failed** |
 | Security policy | `php tests/test_security_policy.php` | **16 passed, 0 failed** |
 | Hardening regressions | `php tests/test_hardening_regressions.php` | **129 passed, 0 failed** |
@@ -21,10 +21,11 @@
 | Refunds, gateway adapters and reconciliation (provider HTTP stubbed; no live or sandbox gateway) | `php tests/test_refunds.php` | **99 passed, 0 failed** |
 | Memberships and check-in (renewal, plan change, freeze, access decisions, reports) | `php tests/test_memberships.php` | **32 passed, 0 failed** |
 | Branch-wise GST (GSTIN checksum, per-tenant supplier identity, CGST/SGST/IGST split, invoice/PT snapshots, PDFs, payslip employer) | `php tests/test_gst.php` | **38 passed, 0 failed** |
+| Business operations (consent-gated dispatch, rate limiting, blocked jobs, expiry → renewal lead → renewal confirmation, inventory/POS/voids/transfers, equipment, export centre incl. background export over 5,000 rows and download security, role dashboards, before/after audit, demo isolation and non-zero demo dashboards) | `php tests/test_operations.php` | **110 passed, 0 failed** |
 | Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups) | `node tests/browser_smoke.mjs` | **35 passed, 0 failed** |
-| UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **783 page views, 0 issues** |
+| UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **843 page views, 0 issues** (includes Inventory, Equipment, Data Export Centre, Messaging Consent, Message Preferences and Logs & Activity) |
 
-All suites exited with code `0`. **Total: 1611 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 783 page views.** No live or sandbox payment transaction was performed.
+All suites exited with code `0`. **Total: 1758 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 843 page views.** No live or sandbox payment transaction was performed.
 
 ## 2. Coverage added by enterprise suites
 

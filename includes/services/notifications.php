@@ -116,6 +116,7 @@ function dispatchCentralNotification(PDO $db, array $opts) {
             'templateName' => $waTemplateName,
             'messageText' => $renderedWaText,
             'consentObtained' => $consentObtained,
+            'purpose' => $opts['purpose'] ?? null,
             'triggeredBy' => $triggeredBy
         ]);
         if (!empty($waRes['success'])) {
@@ -138,6 +139,7 @@ function dispatchCentralNotification(PDO $db, array $opts) {
             'subject' => $renderedSubject,
             'subtitle' => $vars['institutionName'] ?? 'Portal Notification',
             'contentHtml' => $renderedEmailHtml,
+            'purpose' => $opts['purpose'] ?? null,
             'triggeredBy' => $triggeredBy
         ]);
         if (!empty($emRes['success'])) {

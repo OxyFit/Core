@@ -4,6 +4,7 @@
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/identifiers.php';
+require_once __DIR__ . '/messaging_consent.php';
 
 function getEffectiveSmtpProfile(PDO $db, $institutionId = 'inst_default', $branchId = null) {
     // 1. Branch-specific active profile
@@ -255,6 +256,27 @@ function dispatchAutomatedEmail(array $opts) {
         return ['success' => false, 'error' => 'Invalid recipient email address.'];
     }
 
+    $purpose = oxyfitMessagePurpose((string)$category, $opts['purpose'] ?? null);
+    if ($db) {
+        $consent = oxyfitConsentCheck($db, (string)$institutionId, 'email', $targetEmail, $purpose, false);
+        if (!$consent['allowed']) {
+            $blockedId = $existingLogId ?: generateUuid('eml');
+            try {
+                if ($existingLogId) {
+                    $db->prepare("UPDATE email_logs SET status = 'blocked', error = ?, timestamp = ? WHERE id = ?")->execute([$consent['reason'], date('c'), $existingLogId]);
+                } else {
+                    $db->prepare("INSERT INTO email_logs (id, institutionId, branchId, profileId, category, targetEmail, targetName, subject, subtitle, contentHtml, triggeredBy, status, retryCount, error, timestamp, metaJson) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'blocked', 0, ?, ?, ?)")
+                       ->execute([$blockedId, $institutionId, $branchId, $category, $targetEmail, $targetName, $subject, $subtitle, $rawBody, $triggeredBy, $consent['reason'], date('c'), json_encode($opts['meta'] ?? [])]);
+                }
+            } catch (Throwable $e) {}
+            return ['success' => false, 'logId' => $blockedId, 'status' => 'blocked', 'consentBlocked' => true, 'error' => $consent['reason'], 'message' => $consent['reason']];
+        }
+    }
+    if ($purpose === 'marketing') {
+        $unsub = htmlspecialchars(oxyfitUnsubscribeUrl((string)$institutionId, $targetEmail), ENT_QUOTES, 'UTF-8');
+        $rawBody .= '<p style="font-size:11px;color:#64748b;margin-top:24px">You are receiving this because you opted in to updates. <a href="' . $unsub . '">Unsubscribe</a></p>';
+    }
+
     $htmlBody = renderBrandedEmailHtml($subject, $subtitle, $targetName, $rawBody);
     $profile = null;
     if ($db) {
@@ -270,6 +292,10 @@ function dispatchAutomatedEmail(array $opts) {
 
     $sent = false;
     $errorMsg = null;
+
+    if ($db && oxyfitMessagingRateLimited($db, (string)$institutionId, 'email', (int)($profile['rateLimitPerMinute'] ?? 60))) {
+        return ['success' => false, 'status' => 'rate_limited', 'rateLimited' => true, 'error' => 'Outbound email rate limit reached for this organisation. Retry shortly.', 'message' => 'Outbound email rate limit reached.'];
+    }
 
     if ($profile && !empty($profile['host'])) {
         try {

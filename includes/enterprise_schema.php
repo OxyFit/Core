@@ -98,6 +98,24 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['attendance_access_log'] = "CREATE TABLE IF NOT EXISTS attendance_access_log (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', studentId {$v()} NULL, method {$v(20)} NOT NULL DEFAULT 'manual', decision {$v(20)} NOT NULL, reasonCode {$v(40)} NULL, overrideBy {$v()} NULL, overrideReason TEXT NULL, attendanceId {$v()} NULL, actorId {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
     $tables['payment_webhook_events'] = "CREATE TABLE IF NOT EXISTS payment_webhook_events (id {$pk}, provider {$v(30)} NOT NULL, eventKey {$v(190)} NOT NULL, eventType {$v(80)} NULL, orderId {$v()} NULL, outcome {$v(20)} NOT NULL DEFAULT 'processing', note {$v(300)} NULL, attempts {$int} DEFAULT 1, receivedAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
 
+    // ---- Messaging consent and opt-out ----
+    $tables['communication_consents'] = "CREATE TABLE IF NOT EXISTS communication_consents (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', channel {$v(20)} NOT NULL, address {$v(190)} NOT NULL, purpose {$v(20)} NOT NULL DEFAULT 'service', status {$v(20)} NOT NULL DEFAULT 'granted', subjectType {$v(30)} NULL, subjectId {$v()} NULL, subjectName {$v(180)} NULL, source {$v(40)} NULL, evidence TEXT NULL, recordedBy {$v()} NULL, recordedByName {$v(160)} NULL, grantedAt {$v(40)} NULL, revokedAt {$v(40)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+
+    // ---- Inventory, retail and equipment ----
+    $tables['inventory_products'] = "CREATE TABLE IF NOT EXISTS inventory_products (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', sku {$v(80)} NOT NULL, name {$v(190)} NOT NULL, category {$v(40)} NOT NULL DEFAULT 'merchandise', unit {$v(20)} NOT NULL DEFAULT 'pcs', salePrice {$dec} NOT NULL DEFAULT 0, costPrice {$dec} NOT NULL DEFAULT 0, taxRate {$dec} NOT NULL DEFAULT 0, hsnCode {$v(20)} NULL, reorderLevel {$dec} NOT NULL DEFAULT 0, vendorId {$v()} NULL, description TEXT NULL, status {$v(20)} NOT NULL DEFAULT 'active', isDemo {$int} DEFAULT 0, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['inventory_stock'] = "CREATE TABLE IF NOT EXISTS inventory_stock (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', productId {$v()} NOT NULL, quantity {$dec} NOT NULL DEFAULT 0, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['inventory_movements'] = "CREATE TABLE IF NOT EXISTS inventory_movements (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', productId {$v()} NOT NULL, movementType {$v(20)} NOT NULL, quantity {$dec} NOT NULL, unitCost {$dec} DEFAULT 0, balanceAfter {$dec} NOT NULL DEFAULT 0, referenceType {$v(30)} NULL, referenceId {$v()} NULL, note TEXT NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['inventory_purchases'] = "CREATE TABLE IF NOT EXISTS inventory_purchases (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', purchaseNo {$v(60)} NOT NULL, vendorId {$v()} NULL, vendorName {$v(190)} NULL, supplierInvoiceRef {$v(80)} NULL, purchaseDate {$v(20)} NOT NULL, status {$v(20)} NOT NULL DEFAULT 'received', subtotal {$dec} NOT NULL DEFAULT 0, taxAmount {$dec} NOT NULL DEFAULT 0, total {$dec} NOT NULL DEFAULT 0, notes TEXT NULL, cancelReason TEXT NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['inventory_purchase_items'] = "CREATE TABLE IF NOT EXISTS inventory_purchase_items (id {$pk}, purchaseId {$v()} NOT NULL, productId {$v()} NOT NULL, productName {$v(190)} NULL, quantity {$dec} NOT NULL, unitCost {$dec} NOT NULL DEFAULT 0, taxRate {$dec} NOT NULL DEFAULT 0, lineTotal {$dec} NOT NULL DEFAULT 0){$suffix}";
+    $tables['inventory_transfers'] = "CREATE TABLE IF NOT EXISTS inventory_transfers (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', transferNo {$v(60)} NOT NULL, fromBranchId {$v()} NOT NULL, toBranchId {$v()} NOT NULL, status {$v(20)} NOT NULL DEFAULT 'completed', itemsJson {$txt} NULL, notes TEXT NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['inventory_sales'] = "CREATE TABLE IF NOT EXISTS inventory_sales (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', saleNo {$v(60)} NOT NULL, customerName {$v(190)} NULL, studentId {$v()} NULL, paymentMethod {$v(30)} NOT NULL DEFAULT 'Cash', subtotal {$dec} NOT NULL DEFAULT 0, discount {$dec} NOT NULL DEFAULT 0, taxAmount {$dec} NOT NULL DEFAULT 0, total {$dec} NOT NULL DEFAULT 0, costTotal {$dec} NOT NULL DEFAULT 0, status {$v(20)} NOT NULL DEFAULT 'completed', ledgerEntryId {$v()} NULL, voidReason TEXT NULL, voidedBy {$v()} NULL, voidedAt {$v(40)} NULL, notes TEXT NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['inventory_sale_items'] = "CREATE TABLE IF NOT EXISTS inventory_sale_items (id {$pk}, saleId {$v()} NOT NULL, productId {$v()} NOT NULL, productName {$v(190)} NULL, quantity {$dec} NOT NULL, unitPrice {$dec} NOT NULL DEFAULT 0, unitCost {$dec} NOT NULL DEFAULT 0, taxRate {$dec} NOT NULL DEFAULT 0, lineTotal {$dec} NOT NULL DEFAULT 0){$suffix}";
+    $tables['equipment_maintenance'] = "CREATE TABLE IF NOT EXISTS equipment_maintenance (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', assetId {$v()} NOT NULL, maintenanceType {$v(20)} NOT NULL DEFAULT 'preventive', scheduledFor {$v(20)} NULL, completedAt {$v(40)} NULL, status {$v(20)} NOT NULL DEFAULT 'scheduled', cost {$dec} DEFAULT 0, vendorId {$v()} NULL, performedBy {$v(160)} NULL, notes TEXT NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['equipment_allocations'] = "CREATE TABLE IF NOT EXISTS equipment_allocations (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', assetId {$v()} NOT NULL, fromBranchId {$v()} NULL, toBranchId {$v()} NULL, fromLocation {$v(120)} NULL, toLocation {$v(120)} NULL, note TEXT NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+
+    // ---- Data export centre ----
+    $tables['data_export_jobs'] = "CREATE TABLE IF NOT EXISTS data_export_jobs (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NULL, userId {$v()} NOT NULL, userName {$v(160)} NULL, dataset {$v(40)} NOT NULL, format {$v(10)} NOT NULL DEFAULT 'csv', fieldsJson {$txt} NULL, filtersJson {$txt} NULL, status {$v(20)} NOT NULL DEFAULT 'queued', rowCount {$int} DEFAULT 0, fileName {$v(190)} NULL, filePath {$v(255)} NULL, fileSize {$int} DEFAULT 0, sha256 {$v(64)} NULL, error TEXT NULL, downloadCount {$int} DEFAULT 0, expiresAt {$v(40)} NULL, createdAt {$v(40)} NULL, startedAt {$v(40)} NULL, completedAt {$v(40)} NULL){$suffix}";
+
     return $tables;
 }
 
@@ -151,6 +169,19 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $idx['idx_payment_refunds_inst'] = ['payment_refunds', ['institutionId', 'status', 'createdAt']];
     $idx['idx_payment_refunds_provider_ref'] = ['payment_refunds', ['provider', 'providerRefundId'], true];
     $idx['idx_payment_recon_items_run'] = ['payment_reconciliation_items', ['runId', 'outcome']];
+    $idx['idx_comm_consents_addr'] = ['communication_consents', ['institutionId', 'channel', 'address', 'purpose'], true];
+    $idx['idx_comm_consents_subject'] = ['communication_consents', ['institutionId', 'subjectId']];
+    $idx['idx_inventory_products_sku'] = ['inventory_products', ['institutionId', 'sku'], true];
+    $idx['idx_inventory_stock_key'] = ['inventory_stock', ['institutionId', 'branchId', 'productId'], true];
+    $idx['idx_inventory_movements_product'] = ['inventory_movements', ['institutionId', 'productId', 'createdAt']];
+    $idx['idx_inventory_purchases_no'] = ['inventory_purchases', ['institutionId', 'purchaseNo'], true];
+    $idx['idx_inventory_purchase_items'] = ['inventory_purchase_items', ['purchaseId']];
+    $idx['idx_inventory_transfers_no'] = ['inventory_transfers', ['institutionId', 'transferNo'], true];
+    $idx['idx_inventory_sales_no'] = ['inventory_sales', ['institutionId', 'saleNo'], true];
+    $idx['idx_inventory_sale_items'] = ['inventory_sale_items', ['saleId']];
+    $idx['idx_equipment_maintenance_asset'] = ['equipment_maintenance', ['institutionId', 'assetId', 'status']];
+    $idx['idx_equipment_allocations_asset'] = ['equipment_allocations', ['assetId', 'createdAt']];
+    $idx['idx_data_export_jobs_user'] = ['data_export_jobs', ['institutionId', 'userId', 'createdAt']];
     unset($mysql);
     return $idx;
 }
@@ -158,6 +189,36 @@ function oxyfitEnterpriseIndexes(string $driver): array {
 function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
     $columns = [
         ['audit_logs', 'actorName', 'VARCHAR(160) NULL'],
+        ['audit_logs', 'beforeJson', 'LONGTEXT NULL'],
+        ['crm_followups', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['crm_followups', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['membership_events', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['membership_events', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['customer_invoices', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['customer_invoices', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['pt_assignments', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['pt_assignments', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['pt_sessions', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['pt_sessions', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['inventory_products', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['inventory_stock', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['inventory_stock', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['equipment_assets', 'isDemo', 'TINYINT(1) DEFAULT 0'],
+        ['equipment_assets', 'demoBatchId', 'VARCHAR(80) NULL'],
+        ['audit_logs', 'afterJson', 'LONGTEXT NULL'],
+        ['whatsapp_configs', 'rateLimitPerMinute', 'INT DEFAULT 30'],
+        ['whatsapp_configs', 'appSecretEnc', 'TEXT NULL'],
+        ['smtp_profiles', 'rateLimitPerMinute', 'INT DEFAULT 60'],
+        ['equipment_assets', 'serialNo', 'VARCHAR(120) NULL'],
+        ['equipment_assets', 'location', 'VARCHAR(120) NULL'],
+        ['equipment_assets', 'vendorId', 'VARCHAR(80) NULL'],
+        ['equipment_assets', 'purchaseDate', 'VARCHAR(20) NULL'],
+        ['equipment_assets', 'purchaseCost', 'DECIMAL(14,2) DEFAULT 0'],
+        ['equipment_assets', 'warrantyUntil', 'VARCHAR(20) NULL'],
+        ['equipment_assets', 'maintenanceIntervalDays', 'INT DEFAULT 0'],
+        ['equipment_assets', 'lastMaintenanceAt', 'VARCHAR(40) NULL'],
+        ['equipment_assets', 'nextMaintenanceAt', 'VARCHAR(20) NULL'],
+        ['equipment_assets', 'createdBy', 'VARCHAR(80) NULL'],
         ['audit_logs', 'status', "VARCHAR(30) DEFAULT 'success'"],
         ['audit_logs', 'timezone', 'VARCHAR(64) NULL'],
         ['audit_logs', 'sessionHash', 'VARCHAR(80) NULL'],
@@ -186,6 +247,7 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
         ['enquiries', 'archivedAt', 'VARCHAR(40) NULL'],
         ['enquiries', 'estimatedValue', 'DECIMAL(14,2) DEFAULT 0'],
         ['enquiries', 'leadCode', 'VARCHAR(80) NULL'],
+        ['enquiries', 'memberStudentId', 'VARCHAR(80) NULL'],
         ['payment_orders', 'proofJson', 'TEXT NULL'],
         ['payment_orders', 'reconciledAt', 'VARCHAR(40) NULL'],
         ['branches', 'gstin', 'VARCHAR(20) NULL'],
@@ -336,6 +398,7 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
         }
     }
     oxyfitEnterpriseEnsureColumns($pdo, $driver);
+    oxyfitSeedLifecycleAutomations($pdo);
 
     // Existing leads keep their already-issued human-readable code as their lead code.
     try {
@@ -382,6 +445,7 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
             'customer_invoices' => ['admin' => ['view','view_financial','create','edit','approve','reject','export','print','download','manage'], 'global_manager' => ['view','view_financial','create','edit','approve','reject','export','print','download'], 'branch_manager' => ['view','view_financial','create','export','print','download']],
             'custom_roles' => ['admin' => ['view','create','edit','delete','assign','manage'], 'global_manager' => ['view']],
             'enterprise_audit' => ['admin' => ['view','export','configure'], 'global_manager' => ['view','export']],
+            'inventory' => ['admin' => ['view','create','edit','delete','export','manage'], 'global_manager' => ['view','create','edit','export','manage'], 'branch_manager' => ['view','create','edit','export'], 'front_desk' => ['view','create']],
             'coupons' => ['admin' => ['view','create','edit','delete','export','manage'], 'global_manager' => ['view','create','edit','delete','export'], 'branch_manager' => ['view','create','edit','export'], 'front_desk' => ['view','create']],
         ];
         $startedOwnTx = false;
@@ -437,5 +501,58 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
         try {
             $pdo->prepare("INSERT IGNORE INTO pt_workflow_settings (id, institutionId) VALUES ('pt_wf_default', 'inst_default')")->execute();
         } catch (Throwable $e2) {}
+    }
+}
+
+
+/**
+ * Templates and (inactive) workflows for member lifecycle messaging. Added per organisation only when
+ * missing, so tenant edits are never overwritten and nothing starts sending until an admin enables it.
+ */
+function oxyfitSeedLifecycleAutomations(PDO $pdo): void {
+    $templates = [
+        ['membership_expiry_reminder', 'Membership Expiry Reminder', 'Your membership expires on {expiryDate} - {institutionName}', '<p>Dear <strong>{studentName}</strong>,</p><p>Your {membershipPlan} membership at {branchName} expires on <strong>{expiryDate}</strong>. Our team will contact you about renewal, or you can renew at the front desk.</p>', "Hi {studentName}, your {membershipPlan} membership at {institutionName} ({branchName}) expires on {expiryDate}. Reply or visit us to renew. Reply STOP to opt out."],
+        ['membership_renewed', 'Membership Renewal Confirmation', 'Membership renewed until {expiryDate} - {institutionName}', '<p>Dear <strong>{studentName}</strong>,</p><p>Thank you for renewing. Your membership is now valid until <strong>{expiryDate}</strong>.</p>', "Hi {studentName}, thank you for renewing with {institutionName}. Your membership is valid until {expiryDate}."],
+        ['birthday_greeting', 'Birthday Greeting', 'Happy birthday from {institutionName}!', '<p>Dear <strong>{studentName}</strong>,</p><p>Everyone at {branchName} wishes you a very happy birthday!</p>', "Happy birthday {studentName}! Best wishes from everyone at {institutionName}. Reply STOP to opt out."],
+        ['pt_session_reminder', 'PT Session Reminder', 'Reminder: {examDetails}', '<p>Dear <strong>{studentName}</strong>,</p><p>Reminder: {examDetails} at {branchName}.</p>', "Reminder from {institutionName}: {examDetails}. Reply STOP to opt out."],
+        ['workout_reminder', 'Workout Reminder', 'Keep up your training - {institutionName}', '<p>Dear <strong>{studentName}</strong>,</p><p>We have not seen you at {branchName} for a few days. Your plan is ready: {examDetails}.</p>', "Hi {studentName}, we miss you at {branchName}! {examDetails}. Reply STOP to opt out."],
+        ['feedback_request', 'PT Feedback Request', 'How was your session? - {institutionName}', '<p>Dear <strong>{studentName}</strong>,</p><p>Please rate your recent {examDetails} in the member portal.</p>', "Hi {studentName}, how was your {examDetails}? Please rate it in the member portal. Reply STOP to opt out."],
+        ['satisfaction_survey', 'Member Satisfaction Survey', 'Tell us about your first month - {institutionName}', '<p>Dear <strong>{studentName}</strong>,</p><p>You have been with {branchName} for a month. We would value your feedback.</p>', "Hi {studentName}, you have been with {institutionName} for a month. Tell us how we are doing! Reply STOP to opt out."],
+        ['enquiry_received', 'New Enquiry Acknowledgement', 'Thank you for your enquiry - {institutionName}', '<p>Dear <strong>{studentName}</strong>,</p><p>Thank you for your interest in {branchName}. A member of our team will contact you shortly.</p>', "Hi {studentName}, thank you for contacting {institutionName} ({branchName}). Our team will reach out shortly."],
+        ['fee_due_reminder', 'Payment Due Reminder', 'Payment due today: {paymentAmount} - {institutionName}', '<p>Dear <strong>{parentName}</strong>,</p><p>Your payment of <strong>{paymentAmount}</strong> for {studentName} is due today.</p>', "Reminder from {institutionName}: payment of {paymentAmount} for {studentName} is due today."],
+    ];
+    $workflows = [
+        ['membership_expiry_reminder', 'Membership Expiry Reminder (7 days before)', 'membership', '0 9 * * *', 7, 'membership_expiry_reminder', 'whatsapp'],
+        ['membership_renewed', 'Membership Renewal Confirmation', 'membership', 'immediate', 0, 'membership_renewed', 'both'],
+        ['birthday_greeting', 'Birthday Greeting', 'engagement', '0 9 * * *', 0, 'birthday_greeting', 'both'],
+        ['pt_session_reminder', 'PT Session Reminder (day before)', 'pt', '0 18 * * *', 0, 'pt_session_reminder', 'whatsapp'],
+        ['workout_reminder', 'Workout Reminder (3 days without a visit)', 'engagement', '0 10 * * *', 3, 'workout_reminder', 'whatsapp'],
+        ['feedback_request', 'PT Feedback Request (day after)', 'engagement', '0 11 * * *', 0, 'feedback_request', 'both'],
+        ['satisfaction_survey', 'Satisfaction Survey (30 days after joining)', 'engagement', '0 11 * * *', 30, 'satisfaction_survey', 'email'],
+        ['enquiry_received', 'New Enquiry Acknowledgement', 'crm', 'immediate', 0, 'enquiry_received', 'both'],
+        ['fee_on_due', 'Payment Due Reminder', 'fee_collection', '0 9 * * *', 30, 'fee_due_reminder', 'both'],
+    ];
+    try {
+        $insts = $pdo->query("SELECT id FROM institutions")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        if (!in_array('inst_default', $insts, true)) $insts[] = 'inst_default';
+        $now = date('c');
+        $vars = json_encode(['studentName', 'parentName', 'branchName', 'institutionName', 'membershipPlan', 'expiryDate', 'paymentAmount', 'examDetails', 'trainerName']);
+        $hasT = $pdo->prepare("SELECT COUNT(*) FROM message_templates WHERE institutionId = ? AND code = ?");
+        $insT = $pdo->prepare("INSERT INTO message_templates (id, institutionId, code, name, channel, whatsappTemplateName, subject, emailBodyHtml, whatsappBodyText, variablesJson, isActive, updatedBy, updatedAt) VALUES (?, ?, ?, ?, 'both', '', ?, ?, ?, ?, 1, 'system', ?)");
+        $hasW = $pdo->prepare("SELECT COUNT(*) FROM automation_workflows WHERE institutionId = ? AND triggerEvent = ?");
+        $insW = $pdo->prepare("INSERT INTO automation_workflows (id, institutionId, branchId, name, category, triggerEvent, scheduleCron, delayMinutes, offsetDays, templateCode, channel, targetAudience, isActive, maxRetries, createdBy, createdAt, updatedAt) VALUES (?, ?, 'all', ?, ?, ?, ?, 0, ?, ?, ?, 'member', 0, 3, 'system', ?, ?)");
+        foreach ($insts as $inst) {
+            $suffix = $inst === 'inst_default' ? '' : '_' . substr(hash('sha1', $inst), 0, 8);
+            foreach ($templates as $t) {
+                $hasT->execute([$inst, $t[0]]);
+                if ((int)$hasT->fetchColumn() === 0) $insT->execute(['mt_' . $t[0] . $suffix, $inst, $t[0], $t[1], $t[2], $t[3], $t[4], $vars, $now]);
+            }
+            foreach ($workflows as $w) {
+                $hasW->execute([$inst, $w[0]]);
+                if ((int)$hasW->fetchColumn() === 0) $insW->execute(['wf_' . $w[0] . $suffix, $inst, $w[1], $w[2], $w[0], $w[3], $w[4], $w[5], $w[6], $now, $now]);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Lifecycle automation seed] ' . $e->getMessage());
     }
 }

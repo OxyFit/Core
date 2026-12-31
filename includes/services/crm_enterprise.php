@@ -672,6 +672,7 @@ function oxyfitCrmAutomationApply(PDO $db, string $type, array $params, array $e
                 $owner = $enq['currentOwnerId'] ?? null;
                 $recipient = $owner ? oxyfitCrmUserSummary($db, (string)$owner, $instId) : null;
                 if ($recipient && !empty($recipient['email'])) {
+                    require_once __DIR__ . '/queue.php';
                     if (function_exists('oxyfitQueueEmail')) {
                         oxyfitQueueEmail($db, $instId, $enq['branchId'] ?? 'HQ', (string)$recipient['email'], (string)$recipient['name'], trim((string)($params['subject'] ?? 'CRM automation alert')) . ' - OxyFit', '<p>' . htmlspecialchars((string)($params['message'] ?? 'A CRM automation rule was triggered.'), ENT_QUOTES, 'UTF-8') . '</p>', 'crm_automation', ['enquiryId' => $enqId]);
                     }

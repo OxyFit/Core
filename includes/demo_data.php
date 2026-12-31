@@ -13,6 +13,14 @@ require_once __DIR__ . '/functions.php';
 /** Applicable demo tables in dependency-safe cleanup order. */
 function oxyfitDemoTables(): array {
     return [
+        'pt_sessions' => ['label' => 'PT Sessions', 'icon' => 'fitness_center', 'group' => 'Personal Training'],
+        'pt_assignments' => ['label' => 'PT Assignments', 'icon' => 'person_pin', 'group' => 'Personal Training'],
+        'crm_followups' => ['label' => 'CRM Follow-ups', 'icon' => 'event_note', 'group' => 'CRM'],
+        'membership_events' => ['label' => 'Membership Events', 'icon' => 'card_membership', 'group' => 'Members'],
+        'customer_invoices' => ['label' => 'Customer Invoices', 'icon' => 'receipt', 'group' => 'Finance'],
+        'inventory_stock' => ['label' => 'Inventory Stock', 'icon' => 'warehouse', 'group' => 'Inventory'],
+        'inventory_products' => ['label' => 'Inventory Products', 'icon' => 'inventory_2', 'group' => 'Inventory'],
+        'equipment_assets' => ['label' => 'Equipment', 'icon' => 'handyman', 'group' => 'Inventory'],
         'batch_members' => ['label' => 'Batch Members', 'icon' => 'groups', 'group' => 'Training'],
         'attendance' => ['label' => 'Attendance', 'icon' => 'fact_check', 'group' => 'Members'],
         'belt_exams' => ['label' => 'Belt Exams', 'icon' => 'sports_martial_arts', 'group' => 'Exams'],
@@ -302,6 +310,10 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'feeStatus' => $n % 2 === 0 ? 'current' : 'due',
                 'status' => 'present',
                 'membershipPlan' => $m[3],
+                'membershipStartsAt' => date('Y-m-d', strtotime('-' . (30 * ($n - 1) + 2) . ' days')),
+                // One expiring within the 7-day reminder window, one already expired, the rest active.
+                'membershipExpiresAt' => date('Y-m-d', strtotime([5, -3, 40, 90, 300][$i] . ' days')),
+                'membershipStatus' => $n === 2 ? 'expired' : 'active',
                 'notes' => 'Demo record — safe to delete from System → Demo Data Management.',
                 'isDemo' => 1,
                 'demoBatchId' => $batchId,
@@ -483,6 +495,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
             if ($hasLeadCode) $extra['leadCode'] = "DEMO-{$short}-ENQ-{$n}";
             if ($hasStage) $extra['stage'] = $enquiryStages[$i];
             if ($hasConvertedAt && $status === 'converted') $extra['convertedAt'] = $now;
+            if (oxyfitDemoColumnExists($db, 'enquiries', 'estimatedValue')) $extra['estimatedValue'] = [3000, 7500, 12000, 9000, 15000][$i];
             oxyfitDemoInsertRow($db, 'enquiries', array_merge($base, $extra, [
                 'id' => "demo_{$short}_enq_{$n}",
                 'enquiryId' => "DEMO-{$short}-ENQ-{$n}",
@@ -573,7 +586,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'branchId' => $branchId,
                 'entryNo' => "DEMO-{$short}-LED-{$n}",
                 'txnDate' => date('Y-m-d', strtotime('-' . $i . ' days')),
-                'entryType' => 'income',
+                'entryType' => 'credit',
                 'category' => 'Tuition Fee',
                 'sourceType' => 'fee',
                 'sourceId' => $fid,
@@ -587,6 +600,158 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'createdAt' => $now,
             ]));
             $counts['financial_ledger']++;
+        }
+
+        $seedOk = static fn(string $t): bool => oxyfitDemoTableExists($db, $t) && oxyfitDemoColumnExists($db, $t, 'demoBatchId');
+
+        // 13. CRM follow-ups (5) — linked to demo enquiries, one overdue and one due today
+        if ($seedOk('crm_followups')) foreach ([1, 2, 3, 4, 1] as $i => $enqN) {
+            $n = $i + 1;
+            oxyfitDemoInsertRow($db, 'crm_followups', array_merge($base, [
+                'id' => "demo_{$short}_fup_{$n}",
+                'branchId' => $branchId,
+                'enquiryId' => "demo_{$short}_enq_{$enqN}",
+                'assignedName' => 'Demo Staff ' . $enqN,
+                'dueAt' => date('c', strtotime(['-1 day', 'today 18:00', '+1 day', '+3 days', '-5 days'][$i])),
+                'status' => $n === 5 ? 'completed' : 'pending',
+                'priority' => $n === 1 ? 'high' : 'normal',
+                'channel' => ['call', 'whatsapp', 'call', 'visit', 'call'][$i],
+                'notes' => 'Demo follow-up ' . $n,
+                'outcome' => $n === 5 ? 'Interested, booked a trial.' : null,
+                'completedAt' => $n === 5 ? $now : null,
+                'createdBy' => 'demo_manager',
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]));
+            $counts['crm_followups']++;
+        }
+
+        // 14. Membership events (5) — activation history for the demo members
+        if ($seedOk('membership_events')) foreach ($studentCodes as $i => $scode) {
+            $n = $i + 1;
+            oxyfitDemoInsertRow($db, 'membership_events', array_merge($base, [
+                'id' => "demo_{$short}_mev_{$n}",
+                'branchId' => $branchId,
+                'studentId' => $scode,
+                'action' => $n === 4 ? 'renewed' : 'activated',
+                'toPlan' => $memberSeed[$i][3],
+                'toExpiresAt' => date('Y-m-d', strtotime([5, -3, 40, 90, 300][$i] . ' days')),
+                'amount' => 2500.00,
+                'reason' => 'Demo membership event',
+                'sourceRef' => "DEMO-{$short}-INV-{$n}",
+                'actorName' => 'Demo Manager',
+                'createdAt' => $now,
+            ]));
+            $counts['membership_events']++;
+        }
+
+        // 15. Customer invoices (5) — paid, part-paid and unpaid, 18% GST
+        if ($seedOk('customer_invoices')) foreach ($studentCodes as $i => $scode) {
+            $n = $i + 1;
+            $sub = 2000.00 + 500 * $i;
+            $tax = round($sub * 0.18, 2);
+            $tot = round($sub + $tax, 2);
+            $paid = [$tot, $tot, round($tot / 2, 2), 0.0, $tot][$i];
+            oxyfitDemoInsertRow($db, 'customer_invoices', array_merge($base, [
+                'id' => "demo_{$short}_cinv_{$n}",
+                'branchId' => $branchId,
+                'invoiceNo' => "DEMO-{$short}-CI-{$n}",
+                'customerId' => $scode,
+                'customerName' => $studentNames[$i],
+                'customerEmail' => "demo.member{$n}@example.test",
+                'invoiceDate' => date('Y-m-d', strtotime('-' . ($i * 3) . ' days')),
+                'dueDate' => date('Y-m-d', strtotime('+' . (7 - $i * 3) . ' days')),
+                'subtotal' => $sub,
+                'taxRate' => 18,
+                'taxAmount' => $tax,
+                'total' => $tot,
+                'paidAmount' => $paid,
+                'balance' => round($tot - $paid, 2),
+                'status' => 'issued',
+                'paymentStatus' => $paid >= $tot ? 'paid' : ($paid > 0 ? 'partial' : 'unpaid'),
+                'notes' => 'Demo customer invoice.',
+                'issuedBy' => 'demo_manager',
+                'issuedAt' => $now,
+                'createdBy' => 'demo_manager',
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]));
+            $counts['customer_invoices']++;
+        }
+
+        // 16. PT assignments (5) and sessions (5) with a demo trainer placeholder (no real staff account is touched)
+        $demoTrainer = "demo_{$short}_trainer";
+        if ($seedOk('pt_assignments') && $seedOk('pt_sessions')) foreach ($studentCodes as $i => $scode) {
+            $n = $i + 1;
+            oxyfitDemoInsertRow($db, 'pt_assignments', array_merge($base, [
+                'id' => "demo_{$short}_pta_{$n}",
+                'branchId' => $branchId,
+                'memberId' => $scode,
+                'memberName' => $studentNames[$i],
+                'trainerId' => $demoTrainer,
+                'trainerName' => 'Demo Coach',
+                'assignmentType' => 'individual',
+                'startDate' => date('Y-m-d', strtotime('-' . (10 * $n) . ' days')),
+                'status' => 'active',
+                'assignedBy' => 'demo_manager',
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]));
+            $counts['pt_assignments']++;
+            $past = $i < 3;
+            $sess = [
+                'id' => "demo_{$short}_pts_{$n}",
+                'branchId' => $branchId,
+                'assignmentId' => "demo_{$short}_pta_{$n}",
+                'memberId' => $scode,
+                'trainerId' => $demoTrainer,
+                'sessionDate' => date('Y-m-d', strtotime(($past ? '-' . ($i + 1) : '+' . ($i - 2)) . ' days')),
+                'startTime' => '07:00',
+                'endTime' => '08:00',
+                'status' => $past ? 'completed' : 'scheduled',
+                'notes' => 'Demo PT session',
+                'createdBy' => 'demo_manager',
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ];
+            if (oxyfitDemoColumnExists($db, 'pt_sessions', 'confirmationStatus')) $sess['confirmationStatus'] = $past ? ($i === 2 ? 'awaiting_client_confirmation' : 'completed') : 'scheduled';
+            oxyfitDemoInsertRow($db, 'pt_sessions', array_merge($base, $sess));
+            $counts['pt_sessions']++;
+        }
+
+        // 17. Inventory products (5) with branch stock (5); the shaker bottle is below its reorder level
+        $productSeed = [
+            ['Demo Whey Protein 1kg', 'supplement', 2499, 1800, 18, 6, 24],
+            ['Demo BCAA 300g', 'supplement', 1299, 850, 18, 5, 12],
+            ['Demo Gym T-Shirt', 'merchandise', 599, 280, 5, 10, 30],
+            ['Demo Shaker Bottle', 'accessory', 349, 150, 18, 10, 3],
+            ['Demo Energy Drink', 'beverage', 120, 70, 12, 24, 48],
+        ];
+        if ($seedOk('inventory_products') && $seedOk('inventory_stock')) foreach ($productSeed as $i => $p) {
+            $n = $i + 1;
+            $pid = "demo_{$short}_prd_{$n}";
+            oxyfitDemoInsertRow($db, 'inventory_products', array_merge($base, [
+                'id' => $pid, 'sku' => "DEMO-{$short}-P{$n}", 'name' => $p[0], 'category' => $p[1], 'unit' => 'pcs',
+                'salePrice' => $p[2], 'costPrice' => $p[3], 'taxRate' => $p[4], 'reorderLevel' => $p[5], 'vendorId' => $vendorIds[$i] ?? null,
+                'description' => 'Demo product', 'status' => 'active', 'createdBy' => 'demo_manager', 'createdAt' => $now, 'updatedAt' => $now,
+            ]));
+            $counts['inventory_products']++;
+            oxyfitDemoInsertRow($db, 'inventory_stock', array_merge($base, [
+                'id' => "demo_{$short}_stk_{$n}", 'branchId' => $branchId, 'productId' => $pid, 'quantity' => $p[6], 'updatedAt' => $now,
+            ]));
+            $counts['inventory_stock']++;
+        }
+
+        // 18. Equipment (5); one service overdue, one due this week
+        $equipSeed = [['Demo Treadmill', 'Cardio', -4], ['Demo Rowing Machine', 'Cardio', 5], ['Demo Power Rack', 'Strength', 45], ['Demo Cable Crossover', 'Strength', 80], ['Demo Spin Bike', 'Cardio', 20]];
+        $eqHasSchedule = oxyfitDemoColumnExists($db, 'equipment_assets', 'nextMaintenanceAt');
+        if ($seedOk('equipment_assets')) foreach ($equipSeed as $i => $e) {
+            $n = $i + 1;
+            $row = ['id' => "demo_{$short}_eq_{$n}", 'branchId' => $branchId, 'name' => $e[0], 'category' => $e[1], 'assetCode' => "DEMO-{$short}-EQ{$n}", 'quantity' => 1,
+                'conditionStatus' => $n === 1 ? 'needs_repair' : 'good', 'notes' => 'Demo equipment', 'status' => 'active', 'createdAt' => $now, 'updatedAt' => $now];
+            if ($eqHasSchedule) $row += ['maintenanceIntervalDays' => 90, 'nextMaintenanceAt' => date('Y-m-d', strtotime($e[2] . ' days')), 'serialNo' => "DEMO-SN-{$short}-{$n}"];
+            oxyfitDemoInsertRow($db, 'equipment_assets', array_merge($base, $row));
+            $counts['equipment_assets']++;
         }
 
         $total = array_sum($counts);

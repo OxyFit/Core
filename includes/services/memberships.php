@@ -107,6 +107,8 @@ function oxyfitMembershipRenew(PDO $db, array $student, array $input, ?array $ac
     $db->prepare("UPDATE students SET membershipPlan = ?, membershipExpiresAt = ?, membershipStatus = 'active', membershipStartsAt = COALESCE(NULLIF(membershipStartsAt, ''), ?), updatedAt = ? WHERE id = ? AND institutionId = ?")
         ->execute([$plan !== '' ? $plan : ($student['membershipPlan'] ?? 'Monthly'), $newExpiry, $base, date('c'), $student['id'], $student['institutionId']]);
     oxyfitMembershipRecordEvent($db, $student, $action, ['fromPlan' => $student['membershipPlan'] ?? null, 'toPlan' => $plan, 'fromExpiresAt' => $state['expiresAt'], 'toExpiresAt' => $newExpiry, 'amount' => $input['amount'] ?? 0, 'sourceRef' => $sourceRef ?: null, 'reason' => $input['reason'] ?? null], $actor);
+    require_once __DIR__ . '/workflows.php';
+    oxyfitMembershipAfterRenewal($db, $student, $newExpiry, $sourceRef);
     return ['alreadyApplied' => false, 'membership' => oxyfitMembershipState(oxyfitMembershipLoad($db, $student['institutionId'], $student['id']))];
 }
 

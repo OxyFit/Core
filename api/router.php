@@ -221,7 +221,9 @@ getOrCreateCsrfToken();
 // Payment gateway webhooks/return callbacks are cross-site POSTs authenticated by signatures
 // (HMAC/JWS) or server-side verification, never by ambient session cookies.
 $isPaymentCallbackPath = (bool)preg_match('#^/public/payment-(webhook|return)/#', $path);
-if (!$isPaymentCallbackPath && !verifyCsrfRequest()) {
+// Unsubscribe links (signed token) and WhatsApp opt-out callbacks (HMAC / bridge bearer) never rely on cookies.
+$isSignedMessagingCallback = $path === '/public/unsubscribe' || (bool)preg_match('#^/public/whatsapp-(webhook|optout)/[A-Za-z0-9_-]+$#', $path);
+if (!$isPaymentCallbackPath && !$isSignedMessagingCallback && !verifyCsrfRequest()) {
     jsonError('CSRF validation failed. Refresh the page and try again.', 403);
 }
 
@@ -247,7 +249,7 @@ $publicExactPaths = [
     '/auth/oidc/start', '/auth/oidc/callback', '/auth/oidc/exchange',
 ];
 $publicPrefixes = ['/public/verify-athlete', '/public/candidate-details'];
-$isPublicApiPath = in_array($path, $publicExactPaths, true) || $isPaymentCallbackPath;
+$isPublicApiPath = in_array($path, $publicExactPaths, true) || $isPaymentCallbackPath || $isSignedMessagingCallback;
 if (!$isPublicApiPath) {
     foreach ($publicPrefixes as $prefix) {
         if (strpos($path, $prefix) === 0) { $isPublicApiPath = true; break; }
@@ -284,6 +286,9 @@ require_once __DIR__ . '/routes/demo_data.php';
 require_once __DIR__ . '/routes/deployment.php';
 require_once __DIR__ . '/routes/platform_modules.php';
 require_once __DIR__ . '/routes/enterprise.php';
+require_once __DIR__ . '/routes/messaging.php';
+require_once __DIR__ . '/routes/inventory.php';
+require_once __DIR__ . '/routes/exports.php';
 
 try {
     handlePublicRoutes($path, $method);
@@ -298,6 +303,9 @@ try {
     handleCrmRoutes($path, $method);
     handlePlatformModuleRoutes($path, $method);
     handleEnterpriseRoutes($path, $method);
+    handleMessagingRoutes($path, $method);
+    handleInventoryRoutes($path, $method);
+    handleExportCentreRoutes($path, $method);
 } catch (Throwable $e) {
     error_log('[API Exception] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     jsonError('A server error occurred. Please try again later.', 500);

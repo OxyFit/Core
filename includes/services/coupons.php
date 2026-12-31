@@ -124,6 +124,16 @@ function oxyfitCouponInsert(PDO $db, array $user, string $code, string $branchId
 
 function oxyfitCouponCreate(PDO $db, array $user, array $body): array {
     $rules = oxyfitCouponRules($body);
+    if (!empty($body['isReferral'])) {
+        $ref = trim((string)($body['referrerStudentId'] ?? ''));
+        if ($ref === '') throw new InvalidArgumentException('A referral coupon needs the referring member ID.');
+        $chk = $db->prepare("SELECT studentId FROM students WHERE institutionId = ? AND (studentId = ? OR id = ?) LIMIT 1");
+        $chk->execute([(string)($user['institutionId'] ?? 'inst_default'), $ref, $ref]);
+        $found = $chk->fetchColumn();
+        if (!$found) throw new InvalidArgumentException('The referring member was not found.');
+        $body['referrerStudentId'] = (string)$found;
+        if ($rules['audience'] === 'any') $rules['audience'] = 'referral';
+    }
     $branchId = oxyfitCouponBranch($db, $user, $body['branchId'] ?? 'all');
     $custom = oxyfitCouponNormalizeCode((string)($body['code'] ?? ''));
     $instId = (string)($user['institutionId'] ?? 'inst_default');
@@ -226,6 +236,11 @@ function oxyfitCouponList(PDO $db, array $user, array $f): array {
     if (!empty($f['discountType'])) { $where[] = 'c.discountType = ?'; $params[] = (string)$f['discountType']; }
     if (!empty($f['branchId']) && $f['branchId'] !== 'any') { $where[] = 'c.branchId = ?'; $params[] = (string)$f['branchId']; }
     if (!empty($f['batchId'])) { $where[] = 'c.batchId = ?'; $params[] = (string)$f['batchId']; }
+    if (!empty($f['appliesTo'])) { $where[] = 'c.appliesTo = ?'; $params[] = (string)$f['appliesTo']; }
+    if (!empty($f['kind'])) {
+        if ($f['kind'] === 'referral') $where[] = 'c.isReferral = 1';
+        elseif ($f['kind'] === 'campaign') $where[] = "c.campaign IS NOT NULL AND c.campaign <> ''";
+    }
     $state = (string)($f['state'] ?? '');
     switch ($state) {
         case 'active':
@@ -240,7 +255,7 @@ function oxyfitCouponList(PDO $db, array $user, array $f): array {
         case 'lifetime': $where[] = "c.expiresAt IS NULL AND c.status <> 'archived'"; break;
         default: $where[] = "c.status <> 'archived'";
     }
-    $sortable = ['code' => 'c.code', 'createdAt' => 'c.createdAt', 'expiresAt' => 'c.expiresAt', 'usedCount' => 'c.usedCount', 'discountValue' => 'c.discountValue'];
+    $sortable = ['code' => 'c.code', 'createdAt' => 'c.createdAt', 'startsAt' => 'c.startsAt', 'expiresAt' => 'c.expiresAt', 'usedCount' => 'c.usedCount', 'discountValue' => 'c.discountValue', 'usageLimit' => 'c.usageLimit', 'branchId' => 'c.branchId'];
     $sort = $sortable[(string)($f['sort'] ?? 'createdAt')] ?? 'c.createdAt';
     $dir = strtolower((string)($f['dir'] ?? 'desc')) === 'asc' ? 'ASC' : 'DESC';
     $page = max(1, (int)($f['page'] ?? 1));
@@ -394,4 +409,41 @@ function oxyfitCouponRedemptions(PDO $db, array $user, string $couponId): array 
     $st = $db->prepare("SELECT * FROM coupon_redemptions WHERE institutionId = ? AND couponId = ? ORDER BY createdAt DESC LIMIT 500");
     $st->execute([$instId, $couponId]);
     return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
+
+/**
+ * Reserve a coupon for a purchase that is about to be created. The redemption is recorded
+ * against a temporary reference, then pointed at the real document by oxyfitCouponFinalizeClaim
+ * or reversed by oxyfitCouponReleaseClaim if creating the document fails.
+ */
+function oxyfitCouponClaim(PDO $db, array $user, string $code, array $ctx): array {
+    $code = oxyfitCouponNormalizeCode($code);
+    if ($code === '') throw new InvalidArgumentException('Enter a coupon code.');
+    $res = oxyfitCouponRedeem($db, $user, $ctx + ['code' => $code, 'referenceType' => 'pending', 'referenceId' => generateUuid('cpclaim')]);
+    $r = $res['redemption'];
+    return ['redemptionId' => $r['id'], 'couponId' => $r['couponId'], 'code' => $r['code'], 'discountAmount' => (float)$r['discountAmount']];
+}
+
+function oxyfitCouponFinalizeClaim(PDO $db, array $claim, string $refType, string $refId): void {
+    $db->prepare("UPDATE coupon_redemptions SET referenceType = ?, referenceId = ? WHERE id = ?")->execute([$refType, $refId, $claim['redemptionId']]);
+}
+
+function oxyfitCouponReleaseClaim(PDO $db, array $user, array $claim): void {
+    try {
+        oxyfitCouponReverse($db, $user, $claim['redemptionId'], 'Purchase was not completed.');
+    } catch (Throwable $e) {
+        error_log('Coupon claim release failed: ' . $e->getMessage());
+    }
+}
+
+/** Split a discount across lines in proportion to their amounts; the rounding remainder goes to the largest line. */
+function oxyfitCouponDistribute(array $bases, float $discount): array {
+    $total = array_sum($bases);
+    $out = array_fill_keys(array_keys($bases), 0.0);
+    if ($total <= 0 || $discount <= 0) return $out;
+    $given = 0.0;
+    foreach ($bases as $k => $b) { $out[$k] = round($discount * $b / $total, 2); $given += $out[$k]; }
+    $big = array_search(max($bases), $bases, true);
+    $out[$big] = round($out[$big] + ($discount - $given), 2);
+    return $out;
 }

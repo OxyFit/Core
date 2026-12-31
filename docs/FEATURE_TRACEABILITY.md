@@ -144,8 +144,23 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | Historical invoices keep supplier details | `oxyfitSupplierAddressSnapshot`, `oxyfitInvoiceSupplierBlock` | `tests/test_enterprise.php` |
 | GST report | `includes/services/gst_report.php`; `/enterprise/tax/gst-report`; `renderGstReport` | `tests/test_enterprise.php`, `tests/run_tests.php` |
 
+## 7d. Chunk 4: business operations
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| Coupons applied at checkout (fees, PT, invoices, retail) | `oxyfitCouponClaim`, `oxyfitCouponFinalizeClaim`, `oxyfitCouponReleaseClaim` in `api/routes/finance.php`, `includes/services/pt_finance.php`, `includes/services/invoices.php`, `oxyfitInvSaleCreate` | `tests/run_tests.php`, `tests/test_enterprise.php`, `tests/test_operations.php` |
+| Consent before messaging; opt-out; unsubscribe | `includes/services/messaging_consent.php`; checks in `dispatchWhatsAppMessage`, `dispatchAutomatedEmail`; `api/routes/messaging.php` | `tests/test_operations.php`, `tests/run_tests.php` |
+| Templates, scheduling, delivery status, retries, failure logs, rate limiting | `includes/services/queue.php` (`blocked`, rate-limit requeue), `oxyfitMessagingRateLimited`, seeded templates in `includes/enterprise_schema.php` | `tests/test_operations.php` |
+| Expiry → reminder → CRM task → renewal → confirmation | `oxyfitRenewalFollowupEnsure`, `oxyfitMembershipAfterRenewal` (`includes/services/workflows.php`), `oxyfitMembershipRenew` | `tests/test_operations.php` |
+| WhatsApp bridge lockfile and audit | `whatsapp-bridge/package.json` engines, `package-lock.json`; STOP relay in `server.js` | `npm audit` (0 vulnerabilities), `npm ls` |
+| Role dashboards (ROOT, admin, sales, trainer, member) | `includes/services/role_dashboards.php`; `/enterprise/dashboard`; `renderDashboard` | `tests/test_operations.php`, UI audit |
+| Inventory, retail, equipment | `includes/services/inventory.php`; `api/routes/inventory.php`; `assets/enterprise-operations.js` | `tests/test_operations.php`, `tests/run_tests.php` |
+| Data export centre | `includes/services/export_centre.php`; `api/routes/exports.php`; export job type in `queue.php`; purge in `api/cron.php` | `tests/test_operations.php`, `tests/run_tests.php` |
+| One log experience with before/after, UTC | `renderAudit` view switcher, `auditDetail` (`assets/enterprise.js`); `audit_logs.beforeJson/afterJson`; legacy nav redirect | `tests/test_operations.php`, UI audit |
+| Demo data in dashboards, isolated from genuine data | `includes/demo_data.php` (20 categories, marker-scoped cleanup); demo excluded from automations | `tests/test_operations.php`, `tests/run_tests.php` |
+
 ## 8. Deployment and test traceability
 
-- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/test_memberships.php`, `tests/browser_smoke.mjs`.
+- Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/test_memberships.php`, `tests/test_operations.php`, `tests/browser_smoke.mjs`.
 - Release artifacts: `scripts/package-release.sh`; combined archive `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS.zip`.
 - Full evidence and residual limits: `docs/TEST_RESULTS.md`, `docs/SECURITY_VAPT_REPORT.md`, `docs/KNOWN_LIMITATIONS.md`, `audit/enterprise/`.

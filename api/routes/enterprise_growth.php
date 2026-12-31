@@ -79,13 +79,13 @@ function handleEnterpriseGrowthRoutes($path, $method) {
             $filters['page'] = $page;
             $chunk = oxyfitCouponList($db, $user, $filters);
             foreach ($chunk['coupons'] as $c) {
-                $rows[] = [$c['code'], $c['discountType'], $c['discountValue'], $c['maxDiscount'], $c['appliesTo'], $c['audience'], $c['branchId'], $c['startsAt'], $c['expiresAt'] ?: 'Lifetime', $c['usageLimit'] ?? 'Unlimited', $c['usedCount'], $c['remaining'] ?? 'Unlimited', $c['state'], $c['campaign'], $c['createdByName'], $c['createdAt']];
+                $rows[] = [$c['code'], $c['discountType'], $c['discountValue'], $c['maxDiscount'], $c['minPurchase'], $c['appliesTo'], $c['audience'], (int)$c['isReferral'] ? 'Referral' : ($c['campaign'] ? 'Campaign' : 'Standard'), $c['branchId'], $c['startsAt'], $c['expiresAt'] ?: '', $c['expiresAt'] ? 'No' : 'Yes', $c['usageLimit'] ?? 'Unlimited', $c['perCustomerLimit'] ?? 'Unlimited', $c['usedCount'], $c['remaining'] ?? 'Unlimited', $c['state'], $c['campaign'], $c['createdByName'], $c['createdAt']];
             }
             if (count($chunk['coupons']) < 200) break;
         }
         logAudit('coupons', 'export', 'coupon', '', 'Coupons exported to CSV (' . count($rows) . ' rows).', ['rows' => count($rows)], $user);
         oxyfitEntAuditExportRecord($db, $user, 'csv', ['module' => 'coupons'] + $filters, count($rows));
-        oxyfitEntCsvResponse('oxyfit_coupons.csv', ['Code', 'Type', 'Value', 'Max Discount', 'Applies To', 'Audience', 'Branch', 'Starts', 'Expires', 'Usage Limit', 'Used', 'Remaining', 'State', 'Campaign', 'Created By', 'Created At'], $rows);
+        oxyfitEntCsvResponse('oxyfit_coupons.csv', ['Code', 'Type', 'Value', 'Max Discount', 'Min Purchase', 'Applies To', 'Audience', 'Kind', 'Branch', 'Starts', 'Expires', 'Lifetime', 'Usage Limit', 'Per Customer', 'Used', 'Remaining', 'State', 'Campaign', 'Created By', 'Created At'], $rows);
     }
     if (preg_match('#^/enterprise/coupons/([A-Za-z0-9_-]+)$#', $path, $m)) {
         $user = requireAuth();

@@ -140,6 +140,37 @@ function oxyfitInvoiceCreate(PDO $db, array $body, array $user): array {
     $items = is_array($body['items'] ?? null) ? $body['items'] : [];
     if (empty($items)) throw new InvalidArgumentException('At least one invoice line item is required.');
     if (count($items) > 200) throw new InvalidArgumentException('Invoice cannot contain more than 200 line items.');
+    $couponClaim = null;
+    if (trim((string)($body['couponCode'] ?? '')) !== '') {
+        require_once __DIR__ . '/coupons.php';
+        $bases = [];
+        foreach ($items as $k => $it) {
+            if (!is_array($it)) continue;
+            $gross = (float)($it['quantity'] ?? 1) * (float)($it['rate'] ?? ($it['unitRate'] ?? 0));
+            $d = isset($it['discountAmount']) && is_numeric($it['discountAmount']) ? (float)$it['discountAmount'] : $gross * (float)($it['discountPct'] ?? 0) / 100;
+            $bases[$k] = max(0.0, round($gross - $d, 2));
+        }
+        $couponClaim = oxyfitCouponClaim($db, $user, (string)$body['couponCode'], [
+            'amount' => array_sum($bases), 'branchId' => (string)($body['branchId'] ?? ($user['branchId'] ?? 'HQ')),
+            'appliesTo' => (string)($body['couponScope'] ?? 'any'), 'customerId' => $customerId, 'customerName' => $customerName,
+        ]);
+        foreach (oxyfitCouponDistribute($bases, $couponClaim['discountAmount']) as $k => $extra) {
+            $gross = (float)($items[$k]['quantity'] ?? 1) * (float)($items[$k]['rate'] ?? ($items[$k]['unitRate'] ?? 0));
+            $items[$k]['discountAmount'] = round($gross - $bases[$k] + $extra, 2);
+        }
+        $body['notes'] = trim((string)($body['notes'] ?? '') . "\nCoupon {$couponClaim['code']} applied: discount " . number_format($couponClaim['discountAmount'], 2) . '.');
+    }
+    try {
+        $inv = oxyfitInvoiceCreateInner($db, $body, $user, $items, $instId, $customerId, $customerName);
+    } catch (Throwable $e) {
+        if ($couponClaim) oxyfitCouponReleaseClaim($db, $user, $couponClaim);
+        throw $e;
+    }
+    if ($couponClaim) oxyfitCouponFinalizeClaim($db, $couponClaim, 'customer_invoice', (string)$inv['id']);
+    return $inv;
+}
+
+function oxyfitInvoiceCreateInner(PDO $db, array $body, array $user, array $items, string $instId, string $customerId, string $customerName): array {
     $priceMode = strtolower(trim((string)($body['priceMode'] ?? 'exclusive')));
     if (!in_array($priceMode, ['exclusive', 'inclusive'], true)) throw new InvalidArgumentException('Price mode must be exclusive or inclusive of tax.');
     $subtotal = 0.0; $discountAmountTotal = 0.0; $taxTotal = 0.0;

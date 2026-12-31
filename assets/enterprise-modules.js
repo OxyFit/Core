@@ -686,7 +686,9 @@
   /* =====================================================================
    * Coupons
    * ===================================================================== */
-  var CP = { q: '', state: '', discountType: '', page: 1, sort: 'createdAt', dir: 'desc' };
+  var CP = { q: '', state: '', discountType: '', branchId: '', appliesTo: '', kind: '', page: 1, sort: 'createdAt', dir: 'desc' };
+  var couponFilterParams = function () { return { q: CP.q, state: CP.state, discountType: CP.discountType, branchId: CP.branchId, appliesTo: CP.appliesTo, kind: CP.kind }; };
+  var COUPON_SCOPES = [{ value: 'any', label: 'Any purchase' }, { value: 'membership', label: 'Memberships' }, { value: 'plan', label: 'A specific plan' }, { value: 'pt', label: 'Personal training' }, { value: 'product', label: 'Products' }];
   var COUPON_STATES = [
     { value: '', label: 'All (not archived)' }, { value: 'active', label: 'Active' }, { value: 'scheduled', label: 'Scheduled' },
     { value: 'expired', label: 'Expired' }, { value: 'exhausted', label: 'Fully used' }, { value: 'lifetime', label: 'Lifetime' },
@@ -702,7 +704,7 @@
   }
 
   async function renderCoupons() {
-    var res = await API.api('/enterprise/coupons' + H.qs({ q: CP.q, state: CP.state, discountType: CP.discountType, page: CP.page, limit: 25, sort: CP.sort, dir: CP.dir }));
+    var res = await API.api('/enterprise/coupons' + H.qs(Object.assign(couponFilterParams(), { page: CP.page, limit: 25, sort: CP.sort, dir: CP.dir })));
     var rows = res.coupons || [];
     var total = res.total || 0, pages = Math.max(1, Math.ceil(total / (res.limit || 25)));
     var sortTh = function (label, key) {
@@ -717,19 +719,24 @@
       H.field('Search', H.inputHtml('q', CP.q, { placeholder: 'Code, campaign or description' })) +
       H.field('Status', H.selectHtml('state', COUPON_STATES, CP.state)) +
       H.field('Type', H.selectHtml('discountType', [{ value: '', label: 'Any type' }, { value: 'percent', label: 'Percentage' }, { value: 'fixed', label: 'Fixed amount' }], CP.discountType)) +
+      H.field('Applies to', H.selectHtml('appliesTo', [{ value: '', label: 'Anything' }].concat(COUPON_SCOPES.slice(1)), CP.appliesTo)) +
+      H.field('Kind', H.selectHtml('kind', [{ value: '', label: 'All coupons' }, { value: 'referral', label: 'Referral' }, { value: 'campaign', label: 'Campaign' }], CP.kind)) +
+      H.field('Branch', H.selectHtml('branchId', [{ value: '', label: 'Any branch' }, { value: 'all', label: 'All-branch coupons' }].concat(H.branchOptions('', { all: false })), CP.branchId)) +
       '<div class="oxy-row-actions"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Apply</button></div></form>');
     var body = rows.length ? '<div class="oxy-table-wrap oxy-scroll-y"><table class="oxy-table oxy-table-nowrap"><thead><tr>' +
-      sortTh('Code', 'code') + '<th>Discount</th><th>Applies To</th><th>Starts</th>' + sortTh('Expires', 'expiresAt') + '<th>Limit</th>' + sortTh('Used', 'usedCount') + '<th>Remaining</th><th>Branch</th><th>Status</th><th>Created By</th><th></th></tr></thead><tbody>' +
+      sortTh('Code', 'code') + '<th>Type</th>' + sortTh('Value', 'discountValue') + '<th>Applies To</th>' + sortTh('Branch', 'branchId') + sortTh('Starts', 'startsAt') + sortTh('Expires', 'expiresAt') + '<th>Lifetime</th>' + sortTh('Limit', 'usageLimit') + sortTh('Used', 'usedCount') + '<th>Remaining</th><th>Status</th><th>Created By</th><th></th></tr></thead><tbody>' +
       rows.map(function (c) {
-        return '<tr><td class="font-mono font-semibold">' + H.esc(c.code) + (c.campaign ? '<div class="text-[10px] text-slate-500 font-sans">' + H.esc(c.campaign) + '</div>' : '') + '</td>' +
+        return '<tr><td class="font-mono font-semibold">' + H.esc(c.code) + (Number(c.isReferral) ? ' ' + H.badge('Referral', 'blue') : '') + (c.campaign ? '<div class="text-[10px] text-slate-500 font-sans">' + H.esc(c.campaign) + '</div>' : '') + '</td>' +
+          '<td>' + H.esc(c.discountType === 'percent' ? 'Percentage' : 'Fixed') + '</td>' +
           '<td>' + H.esc(couponValueLabel(c)) + (Number(c.minPurchase) ? '<div class="text-[10px] text-slate-500">Min ' + H.esc(H.fmtMoney(c.minPurchase, CURRENCY)) + '</div>' : '') + '</td>' +
-          '<td>' + H.esc(H.prettyLabel(c.appliesTo)) + (c.audience !== 'any' ? '<div class="text-[10px] text-slate-500">' + H.esc(H.prettyLabel(c.audience)) + '</div>' : '') + '</td>' +
+          '<td>' + H.esc(H.prettyLabel(c.appliesTo)) + (c.planId ? ': ' + H.esc(c.planId) : '') + (c.audience !== 'any' ? '<div class="text-[10px] text-slate-500">' + H.esc(H.prettyLabel(c.audience)) + '</div>' : '') + '</td>' +
+          '<td>' + H.esc(c.branchId === 'all' ? 'All branches' : c.branchId) + '</td>' +
           '<td>' + H.esc(c.startsAt ? H.fmtDate(c.startsAt, false) : 'Immediately') + '</td>' +
-          '<td>' + (c.expiresAt ? H.esc(H.fmtDate(c.expiresAt, false)) : H.badge('Lifetime', 'purple')) + '</td>' +
+          '<td>' + H.esc(c.expiresAt ? H.fmtDate(c.expiresAt, false) : '—') + '</td>' +
+          '<td>' + (c.expiresAt ? 'No' : H.badge('Lifetime', 'purple')) + '</td>' +
           '<td>' + H.esc(c.usageLimit === null ? 'Unlimited' : c.usageLimit) + '</td>' +
           '<td>' + H.esc(c.usedCount) + '</td>' +
           '<td>' + H.esc(c.remaining === null ? 'Unlimited' : c.remaining) + '</td>' +
-          '<td>' + H.esc(c.branchId === 'all' ? 'All branches' : c.branchId) + '</td>' +
           '<td>' + H.statusBadge(c.state) + '</td>' +
           '<td>' + H.esc(c.createdByName || '—') + '<div class="text-[10px] text-slate-500">' + H.esc(H.fmtDate(c.createdAt, false)) + '</div></td>' +
           '<td><div class="oxy-row-actions"><button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="couponView" data-id="' + H.esc(c.id) + '">View</button>' +
@@ -751,7 +758,8 @@
       H.field('Discount value', H.inputHtml('discountValue', '', { type: 'number', min: 0, step: '0.01', required: true })) +
       H.field('Maximum discount', H.inputHtml('maxDiscount', '', { type: 'number', min: 0, step: '0.01', placeholder: 'No cap' })) +
       H.field('Minimum purchase', H.inputHtml('minPurchase', 0, { type: 'number', min: 0, step: '0.01' })) +
-      H.field('Applies to', H.selectHtml('appliesTo', [{ value: 'any', label: 'Any purchase' }, { value: 'membership', label: 'Memberships' }, { value: 'pt', label: 'Personal training' }, { value: 'product', label: 'Products' }], 'any')) +
+      H.field('Applies to', H.selectHtml('appliesTo', COUPON_SCOPES, 'any')) +
+      H.field('Plan (when applying to a specific plan)', H.inputHtml('planId', '', { placeholder: 'e.g. Monthly, Quarterly, Yearly' })) +
       H.field('Customer type', H.selectHtml('audience', [{ value: 'any', label: 'Anyone' }, { value: 'new_member', label: 'New members' }, { value: 'renewal', label: 'Renewals' }, { value: 'referral', label: 'Referrals' }], 'any')) +
       H.field('Branch', H.selectHtml('branchId', H.branchOptions('all', { all: true }), (API.isAdmin() || API.isRoot() || API.role() === 'global_manager') ? 'all' : H.activeBranchFilter())) +
       H.field('Starts', H.inputHtml('startsAt', '', { type: 'date' })) +
@@ -760,6 +768,8 @@
       H.field('Total usage limit', H.inputHtml('usageLimit', '', { type: 'number', min: 1, placeholder: 'Unlimited' })) +
       H.field('Uses per customer', H.inputHtml('perCustomerLimit', 1, { type: 'number', min: 0, placeholder: '0 = unlimited' })) +
       H.field('Campaign', H.inputHtml('campaign', '', { placeholder: 'Optional campaign name' })) +
+      (isBulk ? '' : '<div class="flex items-end">' + H.checkboxHtml('isReferral', false, 'Referral coupon') + '</div>' +
+        H.field('Referring member ID', H.inputHtml('referrerStudentId', '', { placeholder: 'Required for referral coupons; they cannot use it themselves' }))) +
     '</div>';
   }
 
@@ -845,7 +855,7 @@
   });
 
   API_ACTION('couponExport', function () {
-    return API.download('/enterprise/coupons/export' + H.qs({ q: CP.q, state: CP.state, discountType: CP.discountType }), 'oxyfit_coupons.csv').then(function (name) { API.notify('Exported ' + name); });
+    return API.download('/enterprise/coupons/export' + H.qs(couponFilterParams()), 'oxyfit_coupons.csv').then(function (name) { API.notify('Exported ' + name); });
   });
 
   API_ACTION('couponPage', function (ds) { CP.page = Math.max(1, parseInt(ds.page, 10) || 1); return API.loadSection('coupons'); });
@@ -856,7 +866,7 @@
   });
   API_FORM('couponFilter', function (form) {
     var v = H.formValues(form);
-    CP.q = v.q || ''; CP.state = v.state || ''; CP.discountType = v.discountType || ''; CP.page = 1;
+    CP.q = v.q || ''; CP.state = v.state || ''; CP.discountType = v.discountType || ''; CP.branchId = v.branchId || ''; CP.appliesTo = v.appliesTo || ''; CP.kind = v.kind || ''; CP.page = 1;
     return API.loadSection('coupons');
   });
 

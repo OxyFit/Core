@@ -60,6 +60,18 @@
 38. **Fee receipts do not store a CGST/SGST/IGST split.** The GST report shows receipt tax as a total. Credit-note tax is apportioned using the original invoice's tax ratio.
 39. **Receipt, credit-note and refund PDFs are generated on request.** They are rebuilt from the stored record each time (so they always show the recorded values) rather than archived as files; there is no separate regeneration history.
 
+## 3c. Chunk 4 residuals (coupons, messaging, dashboards, inventory, exports, logs, demo)
+
+40. **No live WhatsApp or email was sent.** Consent checks, opt-out handling, unsubscribe links, rate limits and queue behaviour were tested against an isolated database with no provider configured. Delivery through Meta Cloud API, the WhatsApp bridge and SMTP must be verified with real credentials. The Meta webhook rejects every call until an app secret is saved.
+41. **The WhatsApp bridge uses an unofficial library.** `whatsapp-bridge/` is built on Baileys (WhatsApp Web), which is not an official WhatsApp API and may breach WhatsApp's terms or stop working without notice. Its dependencies install cleanly with 0 known vulnerabilities (`npm audit`), but the Meta Cloud API is the supported route for production.
+42. **Message automations are seeded inactive.** The lifecycle workflows and templates exist for every organisation but do nothing until an administrator reviews and activates them. Existing members have no recorded consent, so WhatsApp service messages stay blocked until consent is recorded (or the organisation switches off the opt-in requirement).
+43. **Sales targets are team targets.** The sales dashboard compares a salesperson's conversions with their team's target; there is no individual target setting.
+44. **Retail sales have no printed bill yet.** Sales are recorded, taxed and posted to the ledger and can be viewed on screen, but there is no PDF retail receipt.
+45. **Supplier records for purchases are by name.** Purchases accept a supplier name or an existing vendor; there is no purchase order, goods-received note or supplier payment tracking beyond the expense entry.
+46. **Export PDFs are limited** to 2,000 rows and 8 fields; larger exports should use CSV or XLSX. Background exports need the cron job to be running.
+47. **Older log rows keep their original timestamps.** Activity feed rows written before this change may carry local server time; audit rows are UTC.
+48. **Demo retail sales are not seeded.** Sale line items have no organisation column, so they could not be removed safely by the marker-scoped demo cleanup; demo retail revenue is therefore zero until a real sale is recorded.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.

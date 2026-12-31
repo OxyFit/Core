@@ -224,6 +224,8 @@ function handleStudentsAttendanceRoutes($path, $method) {
             }
 
             logAudit('students', 'student_created', 'student', $studentId, "Registered student {$name} ({$studentId}) on branch {$branchId}.", [], $user, $instId, $branchId);
+            require_once __DIR__ . '/../../includes/services/messaging_consent.php';
+            oxyfitConsentCaptureFromForm($db, $instId, $body, ['studentId' => $studentId, 'name' => $name, 'phone' => $phone, 'email' => $emailCheck['email'] ?? ''], $user, 'staff_form');
             jsonResponse(['success' => true, 'id' => $id, 'studentId' => $studentId, 'joinDate' => $admissionDate, 'message' => "Student {$name} registered with ID {$studentId}."]);
         } else {
             $id = trim((string)($body['id'] ?? $body['studentId'] ?? ''));

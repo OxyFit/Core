@@ -51,6 +51,7 @@ function processPendingJobs(PDO $db, $limit = 20) {
 
         $ok = false;
         $err = null;
+        $res = [];
         try {
             if ($job['jobType'] === 'email') {
                 $res = dispatchAutomatedEmail($payload);
@@ -58,6 +59,11 @@ function processPendingJobs(PDO $db, $limit = 20) {
                 $err = $res['error'] ?? null;
             } elseif ($job['jobType'] === 'whatsapp') {
                 $res = dispatchWhatsAppMessage($db, $payload);
+                $ok = !empty($res['success']);
+                $err = $res['error'] ?? null;
+            } elseif ($job['jobType'] === 'export') {
+                require_once __DIR__ . '/export_centre.php';
+                $res = oxyfitExportRun($db, (string)($payload['exportJobId'] ?? ''));
                 $ok = !empty($res['success']);
                 $err = $res['error'] ?? null;
             } elseif ($job['jobType'] === 'notification') {
@@ -72,6 +78,16 @@ function processPendingJobs(PDO $db, $limit = 20) {
             $err = $e->getMessage();
         }
 
+        if (!$ok && !empty($res['rateLimited'])) {
+            $db->prepare("UPDATE job_queue SET status = 'pending', attempts = attempts - 1, runAt = ?, lastError = ? WHERE id = ?")
+               ->execute([date('c', time() + 60), $err, $job['id']]);
+            continue;
+        }
+        if (!$ok && !empty($res['consentBlocked'])) {
+            $failed++;
+            $db->prepare("UPDATE job_queue SET status = 'blocked', lastError = ? WHERE id = ?")->execute([$err, $job['id']]);
+            continue;
+        }
         if ($ok) {
             $succeeded++;
             $db->prepare("UPDATE job_queue SET status = 'completed', completedAt = ?, lastError = NULL WHERE id = ?")
@@ -90,4 +106,12 @@ function processPendingJobs(PDO $db, $limit = 20) {
     }
 
     return ['processed' => $processed, 'succeeded' => $succeeded, 'failed' => $failed];
+}
+
+/** Queue a transactional email for background delivery (consent and rate limits apply at send time). */
+function oxyfitQueueEmail(PDO $db, string $institutionId, string $branchId, string $toEmail, string $toName, string $subject, string $html, string $category = 'general', array $meta = []): string {
+    return enqueueJob($db, 'email', [
+        'institutionId' => $institutionId, 'branchId' => $branchId, 'targetEmail' => $toEmail, 'targetName' => $toName,
+        'subject' => $subject, 'contentHtml' => $html, 'category' => $category, 'meta' => $meta, 'triggeredBy' => 'Automation',
+    ], $institutionId, $branchId, 3);
 }

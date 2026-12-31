@@ -1238,6 +1238,47 @@
     return { label: rawLabel, value: raw ? value : (value === undefined || value === null ? '—' : value) };
   }
 
+  function barListHtml(rows, labelFn, valueFn, fmt) {
+    if (!rows || !rows.length) return emptyHtml('No data yet.');
+    var max = Math.max.apply(null, rows.map(function (r) { return Number(valueFn(r)) || 0; }).concat([0]));
+    return '<div class="space-y-2">' + rows.map(function (r) {
+      var v = Number(valueFn(r)) || 0;
+      var pct = max > 0 ? Math.max(2, Math.round(v * 100 / max)) : 0;
+      return '<div><div class="flex justify-between text-[12px]"><span class="font-medium text-slate-700">' + esc(labelFn(r)) + '</span><span class="font-mono text-slate-600">' + esc(fmt ? fmt(v) : String(v)) + '</span></div>' +
+        '<div class="h-2 rounded bg-slate-100 overflow-hidden" role="img" aria-label="' + esc(labelFn(r) + ': ' + (fmt ? fmt(v) : v)) + '"><div class="h-2 rounded bg-red-600" style="width:' + pct + '%"></div></div></div>';
+    }).join('') + '</div>';
+  }
+
+  function salesDashHtml(sl) {
+    if (!sl) return '';
+    var t = sl.target;
+    var html = card('My Sales', metricGrid([
+      dashMetric('My Open Leads', sl.openLeads),
+      dashMetric('New This Month', sl.newLeadsThisMonth),
+      dashMetric('Won This Month', sl.wonThisMonth),
+      dashMetric('Conversion Rate', sl.conversionRate === null ? '—' : sl.conversionRate + '%'),
+      dashMetric('My Pipeline Value', fmtMoney(sl.pipelineValue, 'INR')),
+      dashMetric('Follow-ups Due Today', sl.followupsDueToday),
+      dashMetric('Overdue Follow-ups', sl.overdueFollowups),
+      dashMetric('Commission This Month', fmtMoney(sl.commissionThisMonth, 'INR'))
+    ]), '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="goto" data-section="crm-leads">My Leads</button>' +
+      '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="crm-followups">Follow-ups</button>');
+    if (t) {
+      var wonPct = t.targetWon > 0 ? Math.min(100, Math.round(t.myWon * 100 / t.targetWon)) : null;
+      html += card('Team Target · ' + esc(t.teamName) + ' (' + esc(prettyLabel(t.period)) + ')', metricGrid([
+        dashMetric('My Conversions', t.myWon + (t.targetWon ? ' of ' + t.targetWon + ' team target' : '')),
+        dashMetric('My Won Value', fmtMoney(t.myWonValue, 'INR') + (t.targetValue ? ' of ' + fmtMoney(t.targetValue, 'INR') : '')),
+        dashMetric('Progress to Team Target', wonPct === null ? 'No target set' : wonPct + '%')
+      ]));
+    }
+    html += '<div class="grid gap-4 lg:grid-cols-2">' +
+      card('My Pipeline by Stage', barListHtml(sl.pipeline, function (r) { return prettyLabel(r.stage); }, function (r) { return r.leads; })) +
+      card('My Recent Leads', tableHtml(['Lead', 'Status', 'Source', 'Next Follow-up'], (sl.recentLeads || []).map(function (l) {
+        return [esc(l.name) + '<div class="text-[10px] text-slate-500">' + esc(l.enquiryId || '') + '</div>', statusBadge(l.status || 'new'), esc(prettyLabel(l.source || '')), esc(l.nextFollowUpAt ? fmtDate(l.nextFollowUpAt) : '—')];
+      }), { empty: 'No leads assigned to you yet.' })) + '</div>';
+    return html;
+  }
+
   async function renderDashboard() {
     var res = await entApi('/enterprise/dashboard');
     var d = res.dashboard || {};
@@ -1267,6 +1308,43 @@
           '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="pt-invoice-view" data-id="' + esc(inv.id) + '">View</button>'
         ];
       });
+      if (m.linked) {
+        var ms = m.membership || {};
+        var lp = m.latestProgress, pp = m.previousProgress;
+        var delta = function (k, unit) {
+          if (!lp || lp[k] === null || lp[k] === undefined) return '—';
+          var v = Number(lp[k]).toFixed(1) + (unit || '');
+          if (pp && pp[k] !== null && pp[k] !== undefined) { var d = Number(lp[k]) - Number(pp[k]); v += ' (' + (d >= 0 ? '+' : '') + d.toFixed(1) + ')'; }
+          return v;
+        };
+        html += card('My Membership', metricGrid([
+          dashMetric('Plan', ms.plan || '—'),
+          dashMetric('Status', prettyLabel(ms.status || '')),
+          dashMetric('Expires', ms.expiresAt ? fmtDate(ms.expiresAt, false) : 'No expiry recorded'),
+          dashMetric('Days Left', ms.daysLeft === null || ms.daysLeft === undefined ? '—' : ms.daysLeft),
+          dashMetric('Amount Due', fmtMoney(ms.dueAmount, 'INR')),
+          dashMetric('Visits This Month', m.attendanceThisMonth)
+        ]));
+        if (ms.daysLeft !== null && ms.daysLeft !== undefined && ms.daysLeft <= 7) {
+          html += '<div class="oxy-state ' + (ms.daysLeft < 0 ? 'oxy-state-error' : 'oxy-state-denied') + '">' + (ms.daysLeft < 0 ? 'Your membership has expired.' : 'Your membership expires in ' + ms.daysLeft + ' day' + (ms.daysLeft === 1 ? '' : 's') + '.') + ' Please renew at the front desk or contact your branch.</div>';
+        }
+        var wp = m.workoutPlan;
+        html += '<div class="grid gap-4 lg:grid-cols-2">' +
+          card('My Workout Plan', wp ? detailList([['Plan', wp.title], ['Goal', wp.goal || '—'], ['Trainer', wp.trainerName || '—'], ['Runs', (wp.startDate ? fmtDate(wp.startDate, false) : '—') + ' to ' + (wp.endDate ? fmtDate(wp.endDate, false) : 'ongoing')]]) : emptyHtml('No active workout plan yet. Ask your trainer to set one up.')) +
+          card('My Progress', lp ? metricGrid([
+            dashMetric('Last Measured', fmtDate(lp.measuredDate, false)),
+            dashMetric('Weight (kg)', delta('weightKg')),
+            dashMetric('BMI', delta('bmi')),
+            dashMetric('Body Fat', delta('bodyFatPct', '%'))
+          ]) : emptyHtml('No body measurements recorded yet.')) + '</div>';
+        html += '<div class="grid gap-4 lg:grid-cols-2">' +
+          card('Recent Payments', tableHtml(['Date', 'For', 'Amount', 'Method', 'Status'], (m.payments || []).map(function (p) {
+            return [esc(fmtDate(p.date, false)), esc(p.category || ''), esc(fmtMoney(p.finalPaid, 'INR')), esc(p.paymentMethod || ''), statusBadge(String(p.status || '').toLowerCase())];
+          }), { empty: 'No payments recorded.' })) +
+          card('Recent Visits', tableHtml(['Date', 'Time', 'Status'], (m.recentAttendance || []).map(function (a) {
+            return [esc(fmtDate(a.date, false)), esc(a.time || '—'), statusBadge(String(a.status || 'present').toLowerCase())];
+          }), { empty: 'No visits recorded yet.' })) + '</div>';
+      }
       html += card('Recent PT Invoices', tableHtml(['Invoice', 'Issued', 'Total', 'Balance', 'Status', ''], invRows, { empty: 'No PT invoices yet.' }),
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="pt-invoices">All Invoices</button>');
       return html;
@@ -1290,6 +1368,18 @@
       if (s.blockedFromNewClients) {
         html += '<div class="oxy-state oxy-state-denied">You have PT sessions awaiting confirmation or in dispute. Per business rules, new active client assignments are blocked until those confirmations are resolved or a manager records an approved override.</div>';
       }
+      html += card('My Performance This Month', metricGrid([
+        dashMetric('Sessions Scheduled', s.sessionsScheduledThisMonth),
+        dashMetric('Sessions Completed', s.sessionsCompletedThisMonth),
+        dashMetric('Completion Rate', s.completionRate === null || s.completionRate === undefined ? '—' : s.completionRate + '%'),
+        dashMetric('Active Workout Plans', s.activeWorkoutPlans),
+        dashMetric('Members Without a Plan', s.membersWithoutPlan),
+        dashMetric('Progress Records Logged', s.progressRecordsThisMonth)
+      ]));
+      html += card('My Assigned Members', tableHtml(['Member', 'Since', 'Workout Plan', 'Last Session', 'Last Progress Check'], (s.assignedMembers || []).map(function (a) {
+        return [esc(a.memberName || a.memberId), esc(a.startDate ? fmtDate(a.startDate, false) : '—'), Number(a.activePlans) ? badge('Active', 'green') : badge('No plan', 'amber'), esc(a.lastSession ? fmtDate(a.lastSession, false) : '—'), esc(a.lastProgress ? fmtDate(a.lastProgress, false) : '—')];
+      }), { empty: 'No members are assigned to you yet.' }));
+      html += salesDashHtml(d.sales);
       return html;
     }
 
@@ -1307,7 +1397,40 @@
       ]), '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="goto" data-section="crm-leads">Open CRM Leads</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="crm-followups">Follow-ups &amp; Calendar</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="pt-sessions">PT Sessions</button>');
+      html += salesDashHtml(d.sales);
       return html;
+    }
+
+    if (d.platform) {
+      var pf = d.platform, tn = pf.tenants || {}, us = pf.usage || {}, jb = pf.jobs || {}, er = pf.errors24h || {}, sec = pf.security24h || {}, ig = pf.integrations || {}, ver = pf.version || {};
+      html += card('Platform Health', metricGrid([
+        dashMetric('Organisations', (tn.active || 0) + ' active / ' + (tn.total || 0)),
+        dashMetric('Suspended', tn.suspended),
+        dashMetric('Users', us.users),
+        dashMetric('Members', us.members),
+        dashMetric('Branches', us.branches),
+        dashMetric('Check-ins (24h)', us.checkIns24h),
+        dashMetric('Running Version', ver.running || '—'),
+        dashMetric('Last Recorded Release', ver.latestRecorded ? ver.latestRecorded.version + ' · ' + fmtDate(ver.latestRecorded.releasedAt, false) : '—')
+      ]), '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="audit">Logs &amp; Activity</button>');
+      html += '<div class="grid gap-4 lg:grid-cols-2">' +
+        card('Background Jobs', metricGrid([
+          dashMetric('Pending', jb.pending), dashMetric('Failed (all time)', jb.failed), dashMetric('Failed (24h)', jb.failed24h),
+          dashMetric('Oldest Pending', jb.oldestPending ? fmtDate(jb.oldestPending) : 'None')
+        ])) +
+        card('Errors (24h)', metricGrid([
+          dashMetric('Audit Failures', er.auditFailures), dashMetric('Email Failures', er.emailFailures),
+          dashMetric('WhatsApp Failures', er.whatsappFailures), dashMetric('Workflow Failures', er.workflowFailures)
+        ])) +
+        card('Security (24h)', metricGrid([
+          dashMetric('Failed Sign-ins', sec.failedLogins), dashMetric('Permission Denials', sec.permissionDenied), dashMetric('ROOT Actions', sec.rootActions)
+        ])) +
+        card('Backup, Demo & Integrations', metricGrid([
+          dashMetric('Last Backup', pf.backup ? fmtDate(pf.backup.createdAt) + ' · ' + prettyLabel(pf.backup.status) : 'None recorded'),
+          dashMetric('Organisations with Demo Data', (pf.demo || {}).tenantsWithDemoData),
+          dashMetric('WhatsApp Configured', ig.whatsappConfigured), dashMetric('Email (SMTP) Configured', ig.smtpConfigured),
+          dashMetric('Validated Payment Gateways', ig.paymentGatewaysValidated)
+        ])) + '</div>';
     }
 
     var ov = d.overview || {};
@@ -1318,6 +1441,41 @@
       dashMetric('Active PT Assignments', ov.activeAssignments),
       dashMetric('Sessions Today', ov.sessionsToday)
     ]));
+
+    if (d.admin) {
+      var ad = d.admin, am = ad.memberships || {}, rv = ad.revenue || {};
+      html += card('Memberships & Attendance', metricGrid([
+        dashMetric('Active Memberships', am.active),
+        dashMetric('Expiring in 7 Days', am.expiringIn7Days),
+        dashMetric('Expired', am.expired),
+        dashMetric('New Members This Month', am.newThisMonth),
+        dashMetric('Check-ins Today', ad.attendanceToday),
+        dashMetric('Check-ins This Month', ad.attendanceThisMonth)
+      ]), '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="memberships">Memberships</button>');
+      html += card('Revenue & Profitability (this month)', metricGrid([
+        dashMetric('Membership & Fee Collections', fmtMoney(rv.feesThisMonth, 'INR')),
+        dashMetric('Retail Sales', fmtMoney(rv.retailThisMonth, 'INR')),
+        dashMetric('Ledger Income', fmtMoney(rv.ledgerIncomeThisMonth, 'INR')),
+        dashMetric('Ledger Outgoing', fmtMoney(rv.ledgerOutgoingThisMonth, 'INR')),
+        dashMetric('Approved Expenses', fmtMoney(rv.expensesThisMonth, 'INR')),
+        dashMetric('Net (Ledger)', fmtMoney(rv.netThisMonth, 'INR')),
+        dashMetric('Outstanding Member Dues', fmtMoney(rv.outstandingFees, 'INR'))
+      ]));
+      var bp = ad.branchPerformance || [];
+      html += '<div class="grid gap-4 lg:grid-cols-2">' +
+        card('Branch Revenue This Month', barListHtml(bp, function (b) { return b.name; }, function (b) { return b.revenue; }, function (v) { return fmtMoney(v, 'INR'); })) +
+        card('Branch Performance', tableHtml(['Branch', 'Members', 'New Leads', 'Conversions', 'Check-ins'], bp.map(function (b) {
+          return [esc(b.name), esc(b.members), esc(b.newLeads), esc(b.conversions), esc(b.checkIns)];
+        }), { empty: 'No branches in scope.' })) + '</div>';
+      html += '<div class="grid gap-4 lg:grid-cols-2">' +
+        card('Recent Leads', tableHtml(['Lead', 'Status', 'Owner', 'Created'], (ad.recentLeads || []).map(function (l) {
+          return [esc(l.name) + '<div class="text-[10px] text-slate-500">' + esc(l.enquiryId || '') + ' · ' + esc(l.branchId || '') + '</div>', statusBadge(l.status || 'new'), esc(l.assignedName || '—'), esc(fmtDate(l.createdAt))];
+        }), { empty: 'No leads yet.' })) +
+        card('Recent Activity', tableHtml(['When', 'Who', 'What'], (ad.recentActivity || []).map(function (a) {
+          return [esc(fmtDate(a.createdAt)), esc(a.actorName || a.actorUsername || 'system'), esc(a.summary || a.action)];
+        }), { empty: 'No recent activity.' }), '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="audit">All logs</button>') + '</div>';
+    }
+    if (d.sales) html += salesDashHtml(d.sales);
 
     if (d.crm) {
       var c = d.crm;
@@ -3469,6 +3627,7 @@
         field('Due date', inputHtml('dueDate', shiftDays(15), { type: 'date' })) +
         field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
         field('Currency', selectHtml('currency', ['INR', 'USD', 'AED', 'GBP', 'EUR'], 'INR')) +
+        field('Coupon code', inputHtml('couponCode', '', { placeholder: 'Optional PT coupon' })) +
         field('Notes', textareaHtml('notes', '', { rows: 2 }), true) +
       '</div>' +
       '<div class="mt-3"><div class="flex items-center justify-between"><div class="text-[11px] font-bold text-slate-600">Line items</div>' +
@@ -3508,6 +3667,7 @@
             dueDate: vals.dueDate || undefined,
             currency: vals.currency || 'INR',
             notes: (vals.notes || '').trim(),
+            couponCode: (vals.couponCode || '').trim().toUpperCase() || undefined,
             items: items
           }
         }).then(function (res) {
@@ -4738,6 +4898,7 @@
         field('Prices entered', selectHtml('priceMode', [{ value: 'exclusive', label: 'Before tax (tax added on top)' }, { value: 'inclusive', label: 'Including tax (tax backed out)' }], 'exclusive')) +
         field('Default tax %', inputHtml('taxRate', '0', { type: 'number', min: 0, max: 100, step: '0.01' })) +
         field('Bill-level discount', inputHtml('discountAmount', '0', { type: 'number', min: 0, step: '0.01' })) +
+        field('Coupon code', inputHtml('couponCode', '', { placeholder: 'Optional; applied before tax' })) +
         field('Billing address', textareaHtml('billingAddress', '', { rows: 2 }), true) +
         field('Notes', textareaHtml('notes', '', { rows: 2 })) +
         field('Terms', textareaHtml('terms', '', { rows: 2 })) +
@@ -4771,7 +4932,7 @@
             placeOfSupply: (vals.placeOfSupply || '').trim() || undefined,
             branchId: vals.branchId || undefined, legalEntityId: (vals.legalEntityId || 'default').trim(),
             invoiceDate: vals.invoiceDate || todayStr(), dueDate: vals.dueDate || shiftDays(7),
-            currency: vals.currency || 'INR', items: items, priceMode: vals.priceMode === 'inclusive' ? 'inclusive' : 'exclusive',
+            currency: vals.currency || 'INR', items: items, couponCode: (vals.couponCode || '').trim().toUpperCase() || undefined, priceMode: vals.priceMode === 'inclusive' ? 'inclusive' : 'exclusive',
             discountAmount: n(vals.discountAmount, 0), taxRate: n(vals.taxRate, 0),
             notes: (vals.notes || '').trim(), terms: (vals.terms || '').trim(),
             prefix: (vals.prefix || 'INV').trim() || 'INV'
@@ -5346,7 +5507,65 @@
     return false;
   }
 
+  var LOG_VIEWS = [
+    { value: 'audit', label: 'Audit trail' },
+    { value: 'auth_login', label: 'Sign-in & sessions' },
+    { value: 'security_access', label: 'Security & access' },
+    { value: 'user_activity', label: 'User activity' },
+    { value: 'financial_transactions', label: 'Financial transactions' },
+    { value: 'config_changes', label: 'Configuration changes' },
+    { value: 'email_logs', label: 'Email delivery' },
+    { value: 'whatsapp_logs', label: 'WhatsApp delivery' },
+    { value: 'notification_logs', label: 'Notifications' },
+    { value: 'background_jobs', label: 'Background jobs' },
+    { value: 'system_events', label: 'System events' }
+  ];
+  var AUDIT_ROWS = [];
+  var SYSLOG_ROWS = [];
+
+  function logViewTabs(active) {
+    return '<div class="oxy-row-actions flex-wrap mb-3" role="tablist">' + LOG_VIEWS.map(function (v) {
+      return '<button type="button" role="tab" aria-selected="' + (v.value === active) + '" class="oxy-btn oxy-btn-sm ' + (v.value === active ? 'oxy-btn-primary' : 'oxy-btn-secondary') + '" data-ent-action="logView" data-view="' + v.value + '">' + esc(v.label) + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function utcStamp(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d) ? String(iso) : d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  }
+
+  async function renderSystemLogView(view) {
+    var f = getFilter('syslog', { q: '', status: 'all', dateFrom: '', dateTo: '' });
+    var res = await entApi('/api/system-logs' + qs({ tab: view, q: f.q, status: f.status, dateFrom: f.dateFrom, dateTo: f.dateTo, branch: activeBranchFilter() || 'all' }));
+    SYSLOG_ROWS = res.logs || [];
+    var label = (LOG_VIEWS.filter(function (v) { return v.value === view; })[0] || {}).label || 'Logs';
+    var html = pageHeader('Logs & Activity', isRootUserJs() ? 'Platform view: events across organisations you administer.' : 'Events within your organisation. Timestamps are shown in UTC.',
+      '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="refresh"><span class="material-symbols-outlined text-sm">refresh</span> Refresh</button>');
+    html += logViewTabs(view);
+    html += card('Filters', '<form data-ent-form="syslogFilter" class="oxy-form-grid">' +
+      field('Search', inputHtml('q', f.q, { placeholder: 'Summary, user, recipient or reference' })) +
+      field('Status', selectHtml('status', [{ value: 'all', label: 'All' }, { value: 'success', label: 'Success' }, { value: 'failed', label: 'Failed' }, { value: 'pending', label: 'Pending' }], f.status)) +
+      field('From date', inputHtml('dateFrom', f.dateFrom, { type: 'date' })) +
+      field('To date', inputHtml('dateTo', f.dateTo, { type: 'date' })) +
+      '<div class="flex items-end"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Apply filters</button></div></form>');
+    var rows = SYSLOG_ROWS.map(function (l, i) {
+      return [
+        '<span class="font-mono text-[11px] whitespace-nowrap">' + esc(l.timestamp || '') + '</span>',
+        '<div>' + esc(l.actorName || l.actorUsername || l.actor || 'system') + '</div><div class="text-[10px] text-slate-500">' + esc(l.actorRole || '') + (l.branchId ? ' · ' + esc(l.branchId) : '') + '</div>',
+        '<span class="font-mono text-[11px]">' + esc(l.category || '') + '</span>',
+        esc(l.summary || '') + (l.entityId ? '<div class="text-[10px] text-slate-500">' + esc(l.entityType || 'record') + ' · ' + esc(shortId(l.entityId)) + '</div>' : ''),
+        statusBadge(String(l.status || 'success').toLowerCase()),
+        '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="syslogDetail" data-idx="' + i + '">Details</button>'
+      ];
+    });
+    html += card(label + ' (' + SYSLOG_ROWS.length + ')', tableHtml(['Time', 'Actor', 'Category', 'Summary', 'Status', ''], rows, { empty: 'No entries match the selected filters.' }));
+    return html;
+  }
+
   async function renderAudit() {
+    var view = getFilter('logView', { view: 'audit' }).view || 'audit';
+    if (view !== 'audit') return renderSystemLogView(view);
     var f = getFilter('audit', {
       q: '', module: '', action: '', status: '', role: '', user: '', ip: '',
       dateFrom: '', dateTo: '', page: 1, limit: 100
@@ -5357,6 +5576,7 @@
       branch: activeBranchFilter() || 'all', page: f.page || 1, limit: f.limit || 100
     }));
     var logs = res.auditLogs || [];
+    AUDIT_ROWS = logs;
     var total = n(res.total, logs.length);
     var page = n(res.page, f.page || 1);
     var limit = n(res.limit, f.limit || 100);
@@ -5368,12 +5588,13 @@
     var policy = null;
     try { var pr = await entApi('/api/audit-logs/retention'); policy = pr.policy || null; } catch (e) {}
 
-    var html = pageHeader('Enterprise Audit Log',
-      'Tamper-resistant, UTC-timestamped audit trail: authentication, access, CRM, PT, invoices, payroll, approvals, role/permission changes, exports and overrides. Ordinary users cannot modify or delete entries.',
+    var html = pageHeader('Logs & Activity',
+      'One place for every log. The audit trail is tamper-resistant and UTC-timestamped: sign-ins, access, CRM, PT, invoices, payroll, approvals, role and permission changes, exports and overrides. Ordinary users cannot modify or delete entries.',
       (canExport ? '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="auditExport" data-format="csv">Export CSV</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="auditExport" data-format="json">Export JSON</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="auditExport" data-format="xlsx">Export XLSX</button>' : '') +
       '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="refresh"><span class="material-symbols-outlined text-sm">refresh</span> Refresh</button>');
+    html += logViewTabs('audit');
 
     html += card('Search & filters', '<form data-ent-form="auditFilter" class="oxy-form-grid">' +
       field('Search', inputHtml('q', f.q, { placeholder: 'Summary, action, entity, user, IP, request ID' })) +
@@ -5389,20 +5610,21 @@
       '<div class="flex items-end gap-2"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Apply filters</button>' +
       '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="auditReset">Reset</button></div></form>');
 
-    var rows = logs.map(function (r) {
+    var rows = logs.map(function (r, i) {
       return [
-        '<span class="font-mono text-[11px] whitespace-nowrap">' + esc(fmtDate(r.createdAt)) + '</span><div class="text-[10px] text-slate-400">' + esc((r.createdAt || '').replace('T', ' ').slice(11, 19)) + ' UTC/loc</div>',
+        '<span class="font-mono text-[11px] whitespace-nowrap">' + esc(utcStamp(r.createdAt)) + '</span><div class="text-[10px] text-slate-400">' + esc(fmtDate(r.createdAt)) + ' local</div>',
         '<span class="font-semibold">' + esc(r.module || '') + '</span>',
         '<span class="font-mono text-[11px]">' + esc(r.action || '') + '</span>',
         '<div>' + esc(r.actorName || r.actorUsername || 'system') + '</div><div class="text-[10px] text-slate-500">' + esc(r.actorUsername || '') + ' · ' + esc(r.actorRole || '') + '</div>',
         esc(r.summary || ''),
         '<div class="text-[10px] text-slate-500">' + esc(r.entityType || '') + (r.entityId ? ' · ' + esc(shortId(r.entityId)) : '') + '</div>',
         '<span class="font-mono text-[11px]">' + esc(r.ipAddress || '—') + '</span>' + (r.authMethod ? '<div class="text-[10px] text-slate-500">' + esc(prettyLabel(r.authMethod)) + '</div>' : '') + (r.gpsVerified ? ' ' + badge('GPS verified', 'green') : '') + (r.ipLocation ? '<div class="text-[10px] text-slate-500">' + esc(r.ipLocation) + '</div>' : ''),
-        statusBadge(r.status || 'success') + (r.branchId ? '<div class="text-[10px] text-slate-500">' + esc(r.branchId) + '</div>' : '')
+        statusBadge(r.status || 'success') + (r.branchId ? '<div class="text-[10px] text-slate-500">' + esc(r.branchId) + '</div>' : ''),
+        '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="auditDetail" data-idx="' + i + '">Details</button>'
       ];
     });
     html += card('Audit events (' + logs.length + ' of ' + total + ' · page ' + page + ' / ' + totalPages + ')',
-      tableHtml(['Timestamp (server UTC → local)', 'Module', 'Action', 'Actor', 'Summary', 'Entity', 'IP / method / GPS', 'Outcome'], rows, { empty: 'No audit events match the selected filters.' }),
+      tableHtml(['Timestamp (UTC)', 'Module', 'Action', 'Actor', 'Summary', 'Entity', 'IP / method / GPS', 'Outcome', ''], rows, { empty: 'No audit events match the selected filters.' }),
       '<div class="oxy-row-actions">' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm"' + (page <= 1 ? ' disabled' : '') + ' data-ent-action="auditPage" data-page="' + (page - 1) + '">Previous</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm"' + (page >= totalPages ? ' disabled' : '') + ' data-ent-action="auditPage" data-page="' + (page + 1) + '">Next</button>' +
@@ -5419,6 +5641,66 @@
     }
     return html;
   }
+
+  function parseJsonSafe(v) {
+    if (!v) return null;
+    if (typeof v === 'object') return v;
+    try { return JSON.parse(v); } catch (e) { return null; }
+  }
+
+  function changeTableHtml(before, after) {
+    var keys = {};
+    Object.keys(before || {}).forEach(function (k) { keys[k] = 1; });
+    Object.keys(after || {}).forEach(function (k) { keys[k] = 1; });
+    var show = function (v) { return v === undefined || v === null || v === '' ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v)); };
+    var rows = Object.keys(keys).map(function (k) {
+      var b = (before || {})[k], a = (after || {})[k];
+      var changed = JSON.stringify(b) !== JSON.stringify(a);
+      return ['<span class="font-mono text-[11px]">' + esc(k) + '</span>', esc(show(b)), (changed ? '<strong>' : '') + esc(show(a)) + (changed ? '</strong>' : '')];
+    });
+    return tableHtml(['Field', 'Before', 'After'], rows, { empty: 'No field changes were recorded for this event.' });
+  }
+
+  ACTIONS.logView = function (ds) {
+    ENT.filters.logView = { view: ds.view || 'audit' };
+    return loadSection('audit');
+  };
+
+  FORMS.syslogFilter = function (form) {
+    var v = formValues(form);
+    ENT.filters.syslog = { q: (v.q || '').trim(), status: v.status || 'all', dateFrom: v.dateFrom || '', dateTo: v.dateTo || '' };
+    return loadSection('audit');
+  };
+
+  ACTIONS.auditDetail = function (ds) {
+    var r = AUDIT_ROWS[parseInt(ds.idx, 10)];
+    if (!r) return;
+    var details = parseJsonSafe(r.detailsJson) || {};
+    var before = parseJsonSafe(r.beforeJson) || details.before || null;
+    var after = parseJsonSafe(r.afterJson) || details.after || null;
+    entOpenModal({
+      title: (r.module || '') + ' · ' + (r.action || ''), wide: true, hideSubmit: true, cancelText: 'Close',
+      html: detailList([
+        ['When (UTC)', utcStamp(r.createdAt)], ['Actor', (r.actorName || r.actorUsername || 'system') + (r.actorRole ? ' (' + r.actorRole + ')' : '')],
+        ['Action', r.action || ''], ['Result', prettyLabel(r.status || 'success')], ['Organisation', r.institutionId || ''], ['Branch', r.branchId || '—'],
+        ['Target', (r.entityType || '') + (r.entityId ? ' ' + r.entityId : '')], ['Request reference', r.requestId || '—'],
+        ['IP address', r.ipAddress || '—'], ['Device', [r.browser, r.os, r.deviceClass].filter(Boolean).join(' · ') || '—'], ['Summary', r.summary || '']
+      ]) + '<h4 class="oxy-card-title mt-3">Changes</h4>' + (before || after ? changeTableHtml(before, after) : emptyHtml('This event did not record before and after values.'))
+    });
+  };
+
+  ACTIONS.syslogDetail = function (ds) {
+    var l = SYSLOG_ROWS[parseInt(ds.idx, 10)];
+    if (!l) return;
+    var details = parseJsonSafe(l.details);
+    entOpenModal({
+      title: l.category || 'Log entry', wide: true, hideSubmit: true, cancelText: 'Close',
+      html: detailList([
+        ['When', (l.timestamp || '') + (l.timezone ? ' (' + l.timezone + ')' : '')], ['Actor', (l.actorName || l.actorUsername || l.actor || 'system') + (l.actorRole ? ' (' + l.actorRole + ')' : '')],
+        ['Organisation', l.institutionId || ''], ['Branch', l.branchId || '—'], ['Status', prettyLabel(l.status || 'success')], ['IP address', l.ipAddress || '—'], ['Summary', l.summary || '']
+      ]) + (details ? '<h4 class="oxy-card-title mt-3">Details</h4><pre class="oxy-pre text-[11px] whitespace-pre-wrap break-all">' + esc(JSON.stringify(details, null, 2)) + '</pre>' : '')
+    });
+  };
 
   FORMS.auditFilter = function (form) {
     var v = formValues(form);
@@ -5890,7 +6172,7 @@
 
       { key: 'geo', label: 'Geolocation Access', icon: 'my_location', group: 'Access & Security', allowed: canSeeGeo, render: renderGeoAdmin },
       { key: 'custom-roles', label: 'Custom Roles & RBAC', icon: 'admin_panel_settings', group: 'Access & Security', allowed: canSeeCustomRoles, render: renderCustomRoles },
-      { key: 'audit', label: 'Audit Explorer', icon: 'policy', group: 'Access & Security', allowed: canSeeAudit, render: renderAudit }
+      { key: 'audit', label: 'Logs & Activity', icon: 'policy', group: 'Access & Security', allowed: canSeeAudit, render: renderAudit }
     );
     EXTRA_SECTIONS.forEach(function (s) {
       var idx = -1;

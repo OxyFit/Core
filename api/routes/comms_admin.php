@@ -342,6 +342,8 @@ function handleCommsAdminRoutes($path, $method) {
                 // the stored token when the masked placeholder or blank is submitted.
                 $cfg['apiToken'] = !empty($cfg['apiToken']) ? '••••••••' : '';
                 if (!empty($cfg['webhookVerifyToken'])) $cfg['webhookVerifyToken'] = '••••••••';
+                $cfg['appSecretConfigured'] = !empty($cfg['appSecretEnc']);
+                unset($cfg['appSecretEnc']);
             }
             jsonResponse(['success' => true, 'config' => $cfg, 'providers' => getWhatsAppProvidersMetadata()]);
         }
@@ -423,6 +425,15 @@ function handleCommsAdminRoutes($path, $method) {
                 $db->prepare("INSERT INTO whatsapp_configs (id, institutionId, branchId, provider, phoneNumberId, businessAccountId, apiToken, webhookVerifyToken, apiBaseUrl, senderName, senderPhone, messageSignature, consentRequired, notificationPrefsJson, qrPairingData, connectionStatus, connectedDevice, connectedAccount, connectedPhone, lastCheckedAt, status, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")->execute($rowValues);
             }
 
+            if (isset($body['rateLimitPerMinute']) && is_numeric($body['rateLimitPerMinute'])) {
+                $db->prepare("UPDATE whatsapp_configs SET rateLimitPerMinute = ? WHERE id = ? AND institutionId = ?")
+                   ->execute([max(1, min(600, (int)$body['rateLimitPerMinute'])), $id, $instId]);
+            }
+            $appSecret = trim((string)($body['appSecret'] ?? ''));
+            if ($appSecret !== '' && $appSecret !== '••••••••') {
+                $db->prepare("UPDATE whatsapp_configs SET appSecretEnc = ? WHERE id = ? AND institutionId = ?")
+                   ->execute([oxyfitEncryptSecret($appSecret), $id, $instId]);
+            }
             logAudit('communications', 'whatsapp_config_saved', 'whatsapp_config', $id, 'Saved WhatsApp configuration.', ['provider' => $body['provider'] ?? 'meta_cloud_api'], $user);
             jsonResponse(['success' => true, 'id' => $id, 'message' => 'WhatsApp configuration saved successfully.']);
         }
@@ -523,6 +534,8 @@ function handleCommsAdminRoutes($path, $method) {
         $messageText = trim($body['messageText'] ?? '');
         $branch = trim($body['branchId'] ?? 'all');
         if ($messageText === '') jsonError('Message text is required.');
+        // Broadcasts are promotional unless the sender marks them as a service notice (e.g. closure).
+        $purpose = ($body['purpose'] ?? '') === 'service' ? 'service' : 'marketing';
 
         $params = [];
         $where = buildScopeWhere($user, '', $params, $branch);
@@ -538,13 +551,14 @@ function handleCommsAdminRoutes($path, $method) {
                     'recipientName' => $st['name'],
                     'recipientPhone' => $phone,
                     'category' => 'bulk_notice',
+                    'purpose' => $purpose,
                     'messageText' => str_replace('{name}', $st['name'], $messageText),
                     'triggeredBy' => $user['username']
                 ], $user['institutionId'] ?? 'inst_default', $st['branchId']);
                 $queued++;
             }
         }
-        logAudit('communications', 'whatsapp_bulk_queued', 'whatsapp', $branch, "Queued bulk WhatsApp broadcast to {$queued} athletes.", [], $user);
+        logAudit('communications', 'whatsapp_bulk_queued', 'whatsapp', $branch, "Queued bulk WhatsApp broadcast to {$queued} athletes.", ['purpose' => $purpose], $user);
         jsonResponse(['success' => true, 'queued' => $queued, 'message' => "Queued WhatsApp message for {$queued} active students."]);
     }
 
@@ -748,6 +762,7 @@ function handleCommsAdminRoutes($path, $method) {
         if ($messageText === '' && $templateCode === 'announcement') {
             jsonError('Notification message text is required.');
         }
+        $purpose = in_array($audience, ['fee_defaulters', 'exam_candidates'], true) || ($body['purpose'] ?? '') === 'service' ? 'service' : 'marketing';
 
         $targets = [];
         $params = [];
@@ -792,6 +807,7 @@ function handleCommsAdminRoutes($path, $method) {
                 'templateCode' => $templateCode,
                 'subject' => $subject ?: null,
                 'messageText' => $messageText ?: null,
+                'purpose' => $purpose,
                 'variables' => [
                     'studentName' => $t['name'] ?? '',
                     'parentName' => $t['parentName'] ?? ($t['name'] ?? ''),
@@ -931,6 +947,19 @@ function handleCommsAdminRoutes($path, $method) {
         $instId = $user['institutionId'] ?? 'inst_default';
         $cleared = 0;
         $purgeAudit = !empty($body['purgeAudit']) || !empty($body['includeAudit']);
+        if ($purgeAudit) {
+            if (!isRootUser($user)) jsonError('403 Forbidden. Only ROOT can purge the audit trail.', 403);
+            $scopeInst = ($reqInst === 'all' || $reqInst === '') ? null : $reqInst;
+            $instRows = $scopeInst !== null ? [$scopeInst] : $db->query("SELECT id FROM institutions")->fetchAll(PDO::FETCH_COLUMN);
+            $polSt = $db->prepare("SELECT immutable FROM audit_retention_policy WHERE institutionId = ? LIMIT 1");
+            foreach ($instRows as $iid) {
+                $polSt->execute([$iid]);
+                $imm = $polSt->fetchColumn();
+                if ($imm === false || (int)$imm === 1) {
+                    jsonError('The audit trail for ' . $iid . ' is immutable under its retention policy. Disable immutability in the Audit Explorer first; nothing was deleted.', 409);
+                }
+            }
+        }
 
         // Ordinary users may clear operational logs for their tenant; audit_logs are ROOT-only.
         if (isRootUser($user) && ($reqInst === 'all' || $reqInst === '')) {

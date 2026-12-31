@@ -9867,7 +9867,7 @@ window.exportSystemLogs = async function (format = 'csv') {
 window.clearAllAdminLogs = async function () {
   const confirmed = await showCustomConfirm({
     title: 'Clear Activity — Deep System Clean',
-    message: 'This permanently deletes ALL system logs: activity feed, audit trail, email delivery logs, WhatsApp logs and notification records for the selected scope. This action cannot be undone.',
+    message: 'This permanently deletes the activity feed, email delivery logs, WhatsApp logs and notification records for the selected scope. The compliance audit trail is kept. This action cannot be undone.',
     confirmText: 'Purge All Logs',
     type: 'error'
   });
@@ -9903,6 +9903,7 @@ function setupGlobalNotificationsCenterHandlers() {
         branchId: document.getElementById('gnt-bulk-branch')?.value || 'all',
         channel: document.getElementById('gnt-bulk-channel')?.value || 'both',
         templateCode: 'announcement',
+        purpose: document.getElementById('gnt-bulk-purpose')?.value || 'marketing',
         subject: document.getElementById('gnt-bulk-subject')?.value.trim() || '',
         messageText: document.getElementById('gnt-bulk-message')?.value.trim() || ''
       })
@@ -10413,7 +10414,9 @@ function setupFormsAndCalculators() {
         referralCode: document.getElementById('new-student-referral-code')?.value.trim() || '',
         referredByName: document.getElementById('new-student-referrer-name')?.value.trim() || '',
         referredByPhone: document.getElementById('new-student-referrer-phone')?.value.trim() || '',
-        salespersonId: document.getElementById('new-student-salesperson')?.value || ''
+        salespersonId: document.getElementById('new-student-salesperson')?.value || '',
+        consentWhatsapp: !!document.getElementById('new-student-consent-whatsapp')?.checked,
+        consentMarketing: !!document.getElementById('new-student-consent-marketing')?.checked
       })
     });
     const data = await res.json();
@@ -10506,7 +10509,8 @@ function setupFormsAndCalculators() {
         feeType: document.getElementById('pay-fee-type').value,
         category: ({ tuition: 'Tuition Fee', admission: 'Admission Fee', membership_renewal: 'Membership Renewal', exam: 'Examination Fee', other: 'Other Income' })[document.getElementById('pay-fee-type').value] || 'Tuition Fee',
         origAmount: parseFloat(payOrig.value || 0),
-        discount: parseFloat(payDisc.value || 0),
+        discount: document.getElementById('pay-coupon-code')?.value.trim() ? 0 : parseFloat(payDisc.value || 0),
+        couponCode: (document.getElementById('pay-coupon-code')?.value || '').trim().toUpperCase() || undefined,
         paymentMethod: document.getElementById('pay-method').value,
         transactionRef: document.getElementById('pay-txn-ref').value.trim()
       })

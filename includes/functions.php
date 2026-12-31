@@ -777,7 +777,7 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
         ];
         // Prefer enriched columns when migration has added them.
         try {
-            $db->prepare("INSERT INTO audit_logs (id, institutionId, branchId, actorUserId, actorUsername, actorName, actorRole, module, action, entityType, entityId, summary, detailsJson, status, timezone, sessionHash, browser, os, deviceClass, authMethod, ipLocation, gpsVerified, geoValidationId, requestId, entityRef, ipAddress, userAgent, isPrivateRoot, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            $db->prepare("INSERT INTO audit_logs (id, institutionId, branchId, actorUserId, actorUsername, actorName, actorRole, module, action, entityType, entityId, summary, detailsJson, status, timezone, sessionHash, browser, os, deviceClass, authMethod, ipLocation, gpsVerified, geoValidationId, requestId, entityRef, ipAddress, userAgent, isPrivateRoot, createdAt, beforeJson, afterJson) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 ->execute([
                     $id, $instId, $brId, $actorId, $actorUsername, $actorName, $actorRole,
                     $module, $action, $entityType, (string)$entityId, $cleanSummary,
@@ -786,7 +786,9 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
                     $authMethod ?: null, $detailsArr['ipLocation'] ?? null, $gpsVerified,
                     $detailsArr['geoValidationId'] ?? ($GLOBALS['OXYFIT_LOGIN_GEO_RESULT']['validationId'] ?? null),
                     $requestId, $detailsArr['entityRef'] ?? null,
-                    $meta['ip'], $meta['userAgent'], $isPrivateRoot, gmdate('c')
+                    $meta['ip'], $meta['userAgent'], $isPrivateRoot, gmdate('c'),
+                    isset($detailsArr['before']) ? json_encode($detailsArr['before'], JSON_UNESCAPED_UNICODE) : null,
+                    isset($detailsArr['after']) ? json_encode($detailsArr['after'], JSON_UNESCAPED_UNICODE) : null
                 ]);
             return;
         } catch (Throwable $colErr) {

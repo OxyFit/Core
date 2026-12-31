@@ -4592,6 +4592,13 @@ if ($isDemoHost) {
           </div>
         </div>
         <div>
+          <label class="font-semibold text-slate-700 block mb-1">Message Type</label>
+          <select id="gnt-bulk-purpose" class="w-full font-semibold">
+            <option value="marketing">Promotion or offer (only members who opted in to promotions)</option>
+            <option value="service">Service notice about memberships, timings or closures (excludes members who opted out)</option>
+          </select>
+        </div>
+        <div>
           <label class="font-semibold text-slate-700 block mb-1">Insert Dynamic Tag (Email &amp; WhatsApp)</label>
           <div id="gnt-dynamic-tags-bar" class="flex flex-wrap gap-1.5"></div>
         </div>
@@ -5257,6 +5264,8 @@ if ($isDemoHost) {
             <input type="text" id="new-student-contact-name" placeholder="Contact Person Name" class="w-full" />
             <input type="text" id="new-student-contact-phone" required placeholder="Primary Phone *" class="w-full font-bold" />
             <input type="email" id="new-student-contact-email" required placeholder="Primary Email *" class="w-full font-bold" />
+            <label class="flex items-start gap-2 text-[11px] text-slate-700"><input type="checkbox" id="new-student-consent-whatsapp" class="mt-0.5" /><span>Member agrees to WhatsApp messages about membership, payments and sessions</span></label>
+            <label class="flex items-start gap-2 text-[11px] text-slate-700"><input type="checkbox" id="new-student-consent-marketing" class="mt-0.5" /><span>Member agrees to receive offers and promotions (WhatsApp and email)</span></label>
           </div>
           <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
             <label class="font-semibold text-slate-800 block text-[11px] uppercase">Emergency Contact</label>
@@ -5346,6 +5355,7 @@ if ($isDemoHost) {
           </div>
           <div><label class="font-semibold text-slate-700 block mb-1">Original Fee</label><input type="number" id="pay-orig-amount" min="0" step="0.01" placeholder="0.00" class="w-full font-bold" /></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Discount</label><input type="number" id="pay-discount-amount" value="0" min="0" class="w-full font-bold" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1">Coupon code <span class="font-normal text-slate-400">(optional, replaces the manual discount)</span></label><input type="text" id="pay-coupon-code" class="w-full font-mono uppercase" autocomplete="off" maxlength="40" /></div>
         </div>
         <div><label class="font-semibold text-slate-700 block mb-1">Transaction Reference (Optional)</label><input type="text" id="pay-txn-ref" placeholder="UTR / Cheque / Receipt Ref" class="w-full font-mono" /></div>
         <div class="p-3.5 bg-emerald-50 rounded-xl border border-emerald-200 flex justify-between items-center">
@@ -5983,5 +5993,6 @@ if ($isDemoHost) {
   <script src="app.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/enterprise.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/enterprise-modules.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
+  <script src="assets/enterprise-operations.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
 </body>
 </html>

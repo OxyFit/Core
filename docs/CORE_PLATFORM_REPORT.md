@@ -141,13 +141,13 @@ Existing implementation. Cross-tenant ticket detail returns 403, and attachments
 
 The admin Version & Releases page was removed. No release notes were generated or back-dated. Real history is in `git log` (77 commits, 2026-12-26 to 2026-12-30) and `CHANGELOG.md`. The ROOT-only upgrade workflow is unchanged (deployment suites 232/37).
 
-## 21. Data Export Centre — Partial
+## 21. Data Export Centre — Done
 
-Per-module CSV exports exist (CRM leads/reports, invoices, PT invoices, payslips, coupons, audit logs, `/exports/data`), and exports are recorded in the audit ledger. A single consolidated Export Centre page was not built.
+A consolidated Export Centre (`includes/services/export_centre.php`, `/api/export-centre/*`, **Data Export Centre** page) covers 19 datasets in CSV, XLSX, PDF and JSON with field selection, filters, background processing for large exports, history and owner-only, hash-checked downloads that expire after 7 days. Field lists are whitelisted, so passwords, tokens, secrets and ID numbers cannot be exported. The per-module exports and the legacy `/exports/data` stream remain. Evidence: operations suite, HTTP suite.
 
-## 22. Consolidated audit with UTC timestamps — Partial
+## 22. Consolidated audit with UTC timestamps — Done (older rows unchanged)
 
-All new audit rows are now stamped in UTC (`gmdate`, timezone `UTC`), regardless of server timezone. Evidence: core suite. Earlier rows keep their original offsets, and audit views were not merged into one screen.
+All new audit rows are stamped in UTC and now store before and after values (`beforeJson`, `afterJson`). The audit explorer and the system, delivery and job logs are one **Logs & Activity** page; the old menu entry opens it, and its routes were kept. Earlier activity-feed rows keep their original offsets. Evidence: core and operations suites.
 
 ## 23. Institutions UI removed, tenancy kept — Done
 
@@ -190,10 +190,23 @@ The public IP display was removed. The live clock is plain bottom-right text `UT
 - **CRM — Done for the listed items.** Conversion records with closer, original owner, contributors and commission; reversal on reopening; commission policies; team distribution rules and targets; new automation triggers with a cron-driven scan; branch, lost-reason, forecast, commission and target reports; branch and last activity on pipeline cards. Not built: commission payout, a conversations inbox and automatic distribution of new leads.
 - **Form builder — Done for the listed items.** One engine (`api/routes/platform_modules.php` plus `form.php`) with new field types, page breaks, conditional sections and pages, field mapping, purposes routed to CRM, pending membership applications, PT profiles and staff onboarding, server-side validation and a My Forms page. Feedback submissions are tagged only.
 
+## 30. Chunk 4: business operations
+
+- **Coupons — Done.** Coupons are redeemed at fee, PT invoice, customer invoice and retail checkout, with server-side rules and release on failure.
+- **Messaging — Done in code, not live-verified.** Consent register, opt-out (STOP, unsubscribe, portal), consent-gated dispatch, rate limits, lifecycle automations with the expiry → renewal lead → renewal → confirmation flow. No real WhatsApp or email was sent.
+- **Dashboards — Done.** ROOT platform, administrator, sales, trainer and member views from live, scoped records.
+- **Inventory and equipment — Done.** Products, stock per branch, purchases, transfers, adjustments, POS sales and voids, movement history; equipment register, maintenance, moves and retirement.
+- **Data export centre — Done** (section 21).
+- **Logs — Done** (section 22).
+- **Demo data — Done.** 20 categories; the zero income was caused by demo ledger rows using an entry type the reports ignore. Demo rows stay marker-scoped and are removed without touching genuine records.
+
 ---
 
 ## Defects found and fixed during verification
 
+- Demo ledger rows used `entryType = 'income'`, which no report reads, so demo income always showed zero.
+- CRM follow-up notifications called an email-queue function that was not loaded in that request, so the notification silently failed.
+- The "Clear Activity" purge could delete the audit trail for ROOT regardless of the immutability policy; it now refuses while the policy is immutable.
 - The analytics/board/coupon module threw during load because its action registry was initialised after first use, so the board, coupon and lead-code buttons did nothing. Only the browser test exposed this.
 - Analytics mounted only on the staff dashboard, so admins never saw it.
 - The Danger Zone backup failed row verification under WAL because a statement was still open. Fixed with a fresh-connection `VACUUM INTO` retry and by closing the cursor.

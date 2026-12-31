@@ -74,11 +74,19 @@ function triggerWorkflowEvent(PDO $db, $triggerEvent, array $ctx) {
     return ['executed' => $executed, 'results' => $results];
 }
 
-function runScheduledWorkflows(PDO $db) {
+function runScheduledWorkflows(PDO $db, ?string $onlyInstitutionId = null) {
     $today = date('Y-m-d');
     $totalExecuted = 0;
+    $renewalTasks = 0;
 
-    $workflows = $db->query("SELECT * FROM automation_workflows WHERE isActive = 1 AND scheduleCron IS NOT NULL AND scheduleCron != '' AND scheduleCron != 'immediate'")->fetchAll();
+    $wfSql = "SELECT * FROM automation_workflows WHERE isActive = 1 AND scheduleCron IS NOT NULL AND scheduleCron != '' AND scheduleCron != 'immediate'";
+    if ($onlyInstitutionId !== null) {
+        $wfStmt = $db->prepare($wfSql . " AND institutionId = ?");
+        $wfStmt->execute([$onlyInstitutionId]);
+        $workflows = $wfStmt->fetchAll();
+    } else {
+        $workflows = $db->query($wfSql)->fetchAll();
+    }
 
     foreach ($workflows as $wf) {
         $instId = $wf['institutionId'];
@@ -159,6 +167,27 @@ function runScheduledWorkflows(PDO $db) {
             }
         }
 
+        // Member lifecycle automations (expiry, birthday, survey, workout, PT reminder, feedback).
+        if (in_array($trigger, ['membership_expiry_reminder', 'birthday_greeting', 'satisfaction_survey', 'workout_reminder', 'pt_session_reminder', 'feedback_request'], true)) {
+            foreach (oxyfitAutomationCandidates($db, $instId, $branchScope, $trigger, $offsetDays, $today) as $c) {
+                $res = triggerWorkflowEvent($db, $trigger, [
+                    'institutionId' => $instId,
+                    'branchId' => $c['branchId'] ?: oxyfitResolveDefaultBranchId($db, $instId),
+                    'entityId' => $c['entityId'],
+                    'bucket' => $c['bucket'],
+                    'recipientType' => 'member',
+                    'recipientName' => $c['name'],
+                    'recipientPhone' => $c['phone'] ?? '',
+                    'recipientEmail' => $c['email'] ?? '',
+                    'variables' => $c['variables']
+                ]);
+                $totalExecuted += $res['executed'];
+                if ($trigger === 'membership_expiry_reminder' && oxyfitRenewalFollowupEnsure($db, $instId, $c['student'], $c['bucket'])) {
+                    $renewalTasks++;
+                }
+            }
+        }
+
         // 3. Daily Attendance Summary for Tenant / Branch Admins
         if ($trigger === 'attendance_daily_summary') {
             $bSql = "SELECT code, name FROM branches WHERE institutionId = ? AND status = 'active'";
@@ -197,5 +226,119 @@ function runScheduledWorkflows(PDO $db) {
         }
     }
 
-    return ['scheduledExecuted' => $totalExecuted];
+    return ['scheduledExecuted' => $totalExecuted, 'renewalTasksCreated' => $renewalTasks];
+}
+
+
+/** Members due for a lifecycle automation today. Each candidate carries a stable bucket for de-duplication. */
+function oxyfitAutomationCandidates(PDO $db, string $instId, string $branchScope, string $trigger, int $offsetDays, string $today): array {
+    $branchSql = $branchScope !== 'all' ? ' AND s.branchId = ?' : '';
+    $bind = static function (array $p) use ($branchScope) { if ($branchScope !== 'all') $p[] = $branchScope; return $p; };
+    $out = [];
+    $mk = static function (array $s, string $bucket, array $vars) {
+        return ['entityId' => (string)$s['studentId'], 'bucket' => $bucket, 'branchId' => (string)($s['branchId'] ?? ''), 'name' => (string)$s['name'], 'phone' => (string)($s['phone'] ?? ''), 'email' => (string)($s['email'] ?? ''), 'student' => $s,
+            'variables' => $vars + ['studentName' => $s['name'], 'parentName' => $s['name'], 'membershipPlan' => (string)($s['membershipPlan'] ?? '')]];
+    };
+    $cols = "s.id, s.institutionId, s.studentId, s.name, s.phone, s.email, s.branchId, s.membershipPlan, s.membershipExpiresAt, s.dob, s.joinDate";
+    $active = "s.institutionId = ? AND COALESCE(s.accountStatus, 'active') = 'active' AND COALESCE(s.isDemo, 0) = 0";
+    try {
+        if ($trigger === 'membership_expiry_reminder') {
+            $target = date('Y-m-d', strtotime($today . ' +' . ($offsetDays > 0 ? $offsetDays : 7) . ' days'));
+            $st = $db->prepare("SELECT {$cols} FROM students s WHERE {$active} AND s.membershipExpiresAt LIKE ? AND COALESCE(s.membershipStatus, 'active') NOT IN ('cancelled')" . $branchSql);
+            $st->execute($bind([$instId, $target . '%']));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $s) $out[] = $mk($s, 'exp:' . $target, ['expiryDate' => $target, 'examDetails' => 'Membership expires on ' . $target]);
+        } elseif ($trigger === 'birthday_greeting') {
+            $st = $db->prepare("SELECT {$cols} FROM students s WHERE {$active} AND s.dob LIKE ?" . $branchSql);
+            $st->execute($bind([$instId, '%-' . substr($today, 5, 5)]));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $s) $out[] = $mk($s, 'bday:' . substr($today, 0, 4), []);
+        } elseif ($trigger === 'satisfaction_survey') {
+            $joined = date('Y-m-d', strtotime($today . ' -' . ($offsetDays > 0 ? $offsetDays : 30) . ' days'));
+            $st = $db->prepare("SELECT {$cols} FROM students s WHERE {$active} AND s.joinDate LIKE ?" . $branchSql);
+            $st->execute($bind([$instId, $joined . '%']));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $s) $out[] = $mk($s, 'survey:' . $joined, []);
+        } elseif ($trigger === 'workout_reminder') {
+            $since = date('Y-m-d', strtotime($today . ' -' . ($offsetDays > 0 ? $offsetDays : 3) . ' days'));
+            $st = $db->prepare("SELECT DISTINCT {$cols}, w.title AS planTitle FROM students s JOIN pt_workout_plans w ON w.institutionId = s.institutionId AND (w.memberId = s.studentId OR w.memberId = s.id) AND w.status = 'active' WHERE {$active}" . $branchSql
+                . " AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.institutionId = s.institutionId AND (a.studentId = s.studentId OR a.studentId = s.id) AND a.date >= ? AND a.status = 'present')");
+            $st->execute(array_merge($bind([$instId]), [$since]));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $s) $out[] = $mk($s, 'wk:' . $today, ['examDetails' => 'Workout plan: ' . ($s['planTitle'] ?? '')]);
+        } elseif ($trigger === 'pt_session_reminder' || $trigger === 'feedback_request') {
+            $day = $trigger === 'pt_session_reminder' ? date('Y-m-d', strtotime($today . ' +1 day')) : date('Y-m-d', strtotime($today . ' -1 day'));
+            $status = $trigger === 'pt_session_reminder' ? "p.status IN ('scheduled','confirmed')" : "p.status = 'completed'";
+            $st = $db->prepare("SELECT {$cols}, p.id AS sessionId, p.startTime, u.name AS trainerName FROM pt_sessions p JOIN students s ON s.institutionId = p.institutionId AND (s.studentId = p.memberId OR s.id = p.memberId) LEFT JOIN users u ON u.id = p.trainerId WHERE {$active} AND p.sessionDate = ? AND {$status}" . $branchSql);
+            $st->execute(array_merge([$instId, $day], $branchScope !== 'all' ? [$branchScope] : []));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $s) {
+                $c = $mk($s, 'pt:' . $s['sessionId'], ['examDetails' => trim('PT session ' . $day . ' ' . ($s['startTime'] ?? '') . ' with ' . ($s['trainerName'] ?? 'your trainer')), 'trainerName' => (string)($s['trainerName'] ?? '')]);
+                $c['entityId'] = (string)$s['sessionId'];
+                $out[] = $c;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Automation candidates] ' . $trigger . ': ' . $e->getMessage());
+    }
+    return $out;
+}
+
+/**
+ * Renewal opportunity in the CRM: one open renewal lead per member and expiry date, with a follow-up
+ * task for the member's original salesperson (or a branch manager). Returns true when created.
+ */
+function oxyfitRenewalFollowupEnsure(PDO $db, string $instId, array $student, string $bucket): bool {
+    try {
+        $sid = (string)$student['studentId'];
+        $chk = $db->prepare("SELECT id FROM enquiries WHERE institutionId = ? AND memberStudentId = ? AND category = 'renewal' AND status NOT IN ('converted','lost') LIMIT 1");
+        $chk->execute([$instId, $sid]);
+        if ($chk->fetchColumn()) return false;
+        $own = $db->prepare("SELECT currentOwnerId, currentOwnerName FROM enquiries WHERE institutionId = ? AND convertedStudentId = ? AND currentOwnerId IS NOT NULL ORDER BY convertedAt DESC LIMIT 1");
+        $own->execute([$instId, $sid]);
+        $owner = $own->fetch(PDO::FETCH_ASSOC) ?: null;
+        if (!$owner) {
+            $bm = $db->prepare("SELECT id AS currentOwnerId, name AS currentOwnerName FROM users WHERE institutionId = ? AND status = 'active' AND role IN ('branch_manager','admin') ORDER BY CASE WHEN branchId = ? THEN 0 WHEN role = 'branch_manager' THEN 1 ELSE 2 END LIMIT 1");
+            $bm->execute([$instId, (string)($student['branchId'] ?? '')]);
+            $owner = $bm->fetch(PDO::FETCH_ASSOC) ?: null;
+        }
+        require_once __DIR__ . '/crm.php';
+        $expiry = substr((string)($student['membershipExpiresAt'] ?? ''), 0, 10);
+        $enq = createEnquiry($db, [
+            'institutionId' => $instId, 'branchId' => $student['branchId'] ?? '', 'name' => $student['name'],
+            'phone' => (string)($student['phone'] ?? ''), 'email' => (string)($student['email'] ?? ''),
+            'source' => 'membership_renewal', 'interest' => trim('Renewal ' . ($student['membershipPlan'] ?? '')),
+            'priority' => 'high', 'notes' => 'Membership expires on ' . $expiry . '. Contact the member about renewal.',
+            'ownerUserId' => $owner['currentOwnerId'] ?? null, 'confirmDuplicate' => true, 'nextFollowUpAt' => date('c'),
+        ], ['username' => 'automation', 'institutionId' => $instId]);
+        $now = date('c');
+        $db->prepare("UPDATE enquiries SET category = 'renewal', memberStudentId = ?, currentOwnerId = ?, currentOwnerName = ? WHERE id = ?")
+            ->execute([$sid, $owner['currentOwnerId'] ?? null, $owner['currentOwnerName'] ?? null, $enq['id']]);
+        $db->prepare("INSERT INTO crm_followups (id, institutionId, branchId, enquiryId, ownerUserId, ownerName, assignedTo, assignedName, dueAt, status, priority, channel, notes, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'high', 'call', ?, 'automation', ?, ?)")
+            ->execute([generateUuid('fol'), $instId, $enq['branchId'], $enq['id'], $owner['currentOwnerId'] ?? null, $owner['currentOwnerName'] ?? null, $owner['currentOwnerId'] ?? null, $owner['currentOwnerName'] ?? null, $now,
+                'Renewal call: membership expires ' . $expiry . '.', $now, $now]);
+        logAudit('crm', 'renewal_task_created', 'enquiry', $enq['id'], "Renewal follow-up created for member {$sid} (expires {$expiry}).", ['bucket' => $bucket], ['username' => 'automation', 'role' => 'system'], $instId, $enq['branchId']);
+        return true;
+    } catch (Throwable $e) {
+        error_log('[Renewal follow-up] ' . $e->getMessage());
+        return false;
+    }
+}
+
+/** After a verified renewal: close the open renewal lead and send the confirmation workflow. */
+function oxyfitMembershipAfterRenewal(PDO $db, array $student, string $newExpiry, string $sourceRef): void {
+    try {
+        $instId = (string)$student['institutionId'];
+        $sid = (string)($student['studentId'] ?? '');
+        $now = date('c');
+        $open = $db->prepare("SELECT id FROM enquiries WHERE institutionId = ? AND memberStudentId = ? AND category = 'renewal' AND status NOT IN ('converted','lost')");
+        $open->execute([$instId, $sid]);
+        foreach ($open->fetchAll(PDO::FETCH_COLUMN) as $eid) {
+            $db->prepare("UPDATE enquiries SET status = 'converted', convertedAt = ?, convertedStudentId = ?, updatedAt = ? WHERE id = ?")->execute([$now, $sid, $now, $eid]);
+            $db->prepare("UPDATE crm_followups SET status = 'completed', outcome = ?, completedAt = ?, completedBy = 'automation', updatedAt = ? WHERE enquiryId = ? AND status = 'pending'")
+                ->execute(['Membership renewed until ' . $newExpiry . ($sourceRef !== '' ? ' (' . $sourceRef . ')' : '') . '.', $now, $now, $eid]);
+        }
+        triggerWorkflowEvent($db, 'membership_renewed', [
+            'institutionId' => $instId, 'branchId' => $student['branchId'] ?? null, 'entityId' => $sid, 'bucket' => $newExpiry,
+            'recipientType' => 'member', 'recipientName' => $student['name'] ?? 'Member', 'recipientPhone' => $student['phone'] ?? '', 'recipientEmail' => $student['email'] ?? '',
+            'variables' => ['studentName' => $student['name'] ?? '', 'parentName' => $student['name'] ?? '', 'expiryDate' => $newExpiry, 'membershipPlan' => (string)($student['membershipPlan'] ?? ''), 'examDetails' => 'Membership renewed until ' . $newExpiry],
+        ]);
+    } catch (Throwable $e) {
+        error_log('[Renewal confirmation] ' . $e->getMessage());
+    }
 }

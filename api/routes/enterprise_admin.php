@@ -50,6 +50,8 @@ function oxyfitEntGeoCan(array $user, string $action): bool {
     return oxyfitEntCan($user, 'geolocation', $action, null);
 }
 
+require_once __DIR__ . '/../../includes/services/role_dashboards.php';
+
 function handleEnterpriseAdminRoutes($path, $method) {
     $db = getDB();
     if (!$db) return;
@@ -352,7 +354,7 @@ function handleEnterpriseAdminRoutes($path, $method) {
                 'activeTrainer' => $trainer,
                 'ptOutstandingBalance' => $outstanding,
                 'recentInvoices' => $invoices,
-            ];
+            ] + oxyfitDashMember($db, $user);
             jsonResponse(['success' => true, 'dashboard' => $data]);
         }
 
@@ -368,7 +370,8 @@ function handleEnterpriseAdminRoutes($path, $method) {
                 'myPayslips' => oxyfitEntSafeCount($db, "SELECT COUNT(*) FROM payroll_payslips WHERE institutionId = ? AND userId = ?", [$instId, $userId]),
                 'assignedFollowups' => oxyfitEntSafeCount($db, "SELECT COUNT(*) FROM crm_followups WHERE institutionId = ? AND assignedTo = ? AND status = 'pending'", [$instId, $userId]),
                 'overdueFollowups' => oxyfitEntSafeCount($db, "SELECT COUNT(*) FROM crm_followups WHERE institutionId = ? AND assignedTo = ? AND status = 'pending' AND dueAt < ?", [$instId, $userId, $now]),
-            ];
+            ] + oxyfitDashTrainer($db, $user);
+            if (hasPermission($user, 'enquiries', 'view')) $data['sales'] = oxyfitDashSales($db, $user);
             jsonResponse(['success' => true, 'dashboard' => $data]);
         }
 
@@ -383,6 +386,7 @@ function handleEnterpriseAdminRoutes($path, $method) {
                 'pendingSessionConfirmations' => $scopeCount('pt_sessions', ["COALESCE(t.confirmationStatus,'') IN ('awaiting_client_confirmation','awaiting_completion_confirmation','client_disputed','escalated')"]),
                 'pendingAdmissions' => oxyfitEntSafeCount($db, "SELECT COUNT(*) FROM pending_admissions WHERE institutionId = ? AND LOWER(COALESCE(status,'')) = 'pending'", [$instId]),
             ];
+            if (hasPermission($user, 'enquiries', 'view')) $data['sales'] = oxyfitDashSales($db, $user);
             jsonResponse(['success' => true, 'dashboard' => $data]);
         }
 
@@ -465,6 +469,9 @@ function handleEnterpriseAdminRoutes($path, $method) {
                 'totalEvents' => $scopeCount('audit_logs'),
             ];
         }
+        if ($isManager || ($canFin && $canCrm)) $data['admin'] = oxyfitDashAdmin($db, $user);
+        if ($canCrm && !$isManager) $data['sales'] = oxyfitDashSales($db, $user);
+        if (isRootUser($user)) $data['platform'] = oxyfitDashPlatform($db);
         if ($isCustom) {
             $matrix = function_exists('getGranularRbacMatrix') ? getGranularRbacMatrix($db, $instId) : [];
             $data['customPermissions'] = $matrix[$role] ?? [];

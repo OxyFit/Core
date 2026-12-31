@@ -147,6 +147,21 @@ function createEnquiry(PDO $db, array $data, array $actor = []) {
         'nextFollowUpAt' => $data['nextFollowUpAt'] ?? null
     ], $actor);
 
+    require_once __DIR__ . '/messaging_consent.php';
+    oxyfitConsentCaptureFromForm($db, $instId, $data, ['studentId' => null, 'name' => $name, 'phone' => $phone, 'email' => $email], $actor ?: null, ($actor['role'] ?? '') === 'website' ? 'public_form' : 'staff_form');
+    if (($data['source'] ?? '') !== 'membership_renewal') {
+        try {
+            require_once __DIR__ . '/workflows.php';
+            triggerWorkflowEvent($db, 'enquiry_received', [
+                'institutionId' => $instId, 'branchId' => $branchId, 'entityId' => $id, 'bucket' => 'new',
+                'recipientType' => 'lead', 'recipientName' => $name, 'recipientPhone' => $phone, 'recipientEmail' => $email,
+                'variables' => ['studentName' => $name, 'parentName' => $name],
+            ]);
+        } catch (Throwable $e) {
+            error_log('[Enquiry acknowledgement] ' . $e->getMessage());
+        }
+    }
+
     return getEnquiryById($db, $id, $instId);
 }
 

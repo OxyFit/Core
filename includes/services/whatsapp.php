@@ -4,6 +4,7 @@
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../functions.php';
 require_once __DIR__ . '/identifiers.php';
+require_once __DIR__ . '/messaging_consent.php';
 
 function getWhatsAppProvidersMetadata() {
     // Only two supported integration options (product policy):
@@ -594,6 +595,15 @@ function dispatchWhatsAppMessage(PDO $db, array $opts) {
         return ['success' => false, 'logId' => $logId, 'error' => $err];
     }
 
+    $purpose = oxyfitMessagePurpose((string)$category, $opts['purpose'] ?? null);
+    $consent = oxyfitConsentCheck($db, (string)$institutionId, 'whatsapp', $recipientPhone, $purpose, !empty($cfg['consentRequired']));
+    if (!$consent['allowed']) {
+        $err = $consent['reason'];
+        $db->prepare("INSERT INTO whatsapp_logs (id, institutionId, branchId, recipientName, recipientPhone, category, templateName, messageText, status, error, triggeredBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'blocked', ?, ?, ?)")
+           ->execute([$logId, $institutionId, $branchId, $recipientName, $recipientPhone, $category, $templateName, $messageText, $err, $triggeredBy, $now]);
+        return ['success' => false, 'logId' => $logId, 'status' => 'blocked', 'consentBlocked' => true, 'error' => $err];
+    }
+
     // Append tenant message signature when configured
     $signature = trim((string)($cfg['messageSignature'] ?? ''));
     if ($signature !== '' && $messageText !== '' && strpos($messageText, $signature) === false) {
@@ -606,6 +616,10 @@ function dispatchWhatsAppMessage(PDO $db, array $opts) {
            ->execute([$logId, $institutionId, $branchId, $recipientName, $recipientPhone, $category, $templateName, $messageText, $err, $triggeredBy, $now]);
         logActivity('WhatsApp Delivery Failed', "Failed sending {$category} WhatsApp to {$recipientName} ({$recipientPhone}): {$err}", 'notification_failure', $triggeredBy, '', $institutionId, $branchId);
         return ['success' => false, 'logId' => $logId, 'status' => 'failed', 'error' => $err];
+    }
+
+    if (oxyfitMessagingRateLimited($db, (string)$institutionId, 'whatsapp', (int)($cfg['rateLimitPerMinute'] ?? 30))) {
+        return ['success' => false, 'status' => 'rate_limited', 'rateLimited' => true, 'error' => 'Outbound WhatsApp rate limit reached for this organisation. Retry shortly.'];
     }
 
     $provider = $cfg['provider'] ?? 'meta_cloud_api';

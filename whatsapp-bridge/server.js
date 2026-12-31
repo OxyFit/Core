@@ -19,6 +19,30 @@ const PORT = parseInt(process.env.WA_BRIDGE_PORT || '3001', 10);
 const HOST = process.env.WA_BRIDGE_HOST || '127.0.0.1';
 const BRIDGE_TOKEN = process.env.WA_BRIDGE_TOKEN || '';
 const SESSIONS_DIR = path.join(__dirname, 'sessions');
+// Optional: base URL of the OxyFit API (e.g. https://app.example.com/api). When set, inbound
+// STOP / UNSUBSCRIBE replies are relayed so the recipient is opted out of further messages.
+const OPTOUT_API_BASE = (process.env.WA_BRIDGE_OPTOUT_API || '').replace(/\/+$/, '');
+const OPTOUT_KEYWORDS = new Set(['STOP', 'STOP ALL', 'UNSUBSCRIBE', 'OPT OUT', 'OPTOUT', 'CANCEL']);
+
+function relayOptOut(tenantId, phone, text) {
+  if (!OPTOUT_API_BASE || !BRIDGE_TOKEN) return;
+  let target;
+  try {
+    target = new URL(`${OPTOUT_API_BASE}/public/whatsapp-optout/${encodeURIComponent(tenantId)}`);
+  } catch (e) {
+    return;
+  }
+  const body = JSON.stringify({ phone, text });
+  const mod = target.protocol === 'https:' ? require('https') : http;
+  const req = mod.request(target, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Authorization: `Bearer ${BRIDGE_TOKEN}` },
+    timeout: 10000
+  }, (res) => res.resume());
+  req.on('error', () => {});
+  req.on('timeout', () => req.destroy());
+  req.end(body);
+}
 
 if (!fs.existsSync(SESSIONS_DIR)) {
   fs.mkdirSync(SESSIONS_DIR, { recursive: true });
@@ -80,6 +104,17 @@ async function startSession(tenantId) {
     rec.status = 'awaiting_qr_scan';
 
     sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const m of messages || []) {
+        if (!m || m.key?.fromMe) continue;
+        const jid = m.key?.remoteJid || '';
+        if (!jid.endsWith('@s.whatsapp.net')) continue;
+        const text = (m.message?.conversation || m.message?.extendedTextMessage?.text || '').trim().replace(/\s+/g, ' ').toUpperCase();
+        if (OPTOUT_KEYWORDS.has(text)) relayOptOut(rec.tenantId, jid.split('@')[0], text);
+      }
+    });
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;

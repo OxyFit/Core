@@ -471,6 +471,33 @@ function oxyfitPtCreateClientInvoice(PDO $db, array $body, array $user): array {
         $desc = trim((string)($body['description'] ?? 'Personal Training'));
         $items = [['description' => $desc, 'quantity' => 1, 'unitRate' => (float)($body['amount'] ?? ($body['unitRate'] ?? 0)), 'discount' => (float)($body['discount'] ?? 0), 'taxRate' => (float)($body['taxRate'] ?? 0), 'sessionCount' => (int)($body['sessionCount'] ?? 0)]];
     }
+    $couponClaim = null;
+    if (trim((string)($body['couponCode'] ?? '')) !== '') {
+        require_once __DIR__ . '/coupons.php';
+        $bases = [];
+        foreach ($items as $k => $it) {
+            $bases[$k] = max(0.0, round(max(0.0001, (float)($it['quantity'] ?? 1)) * max(0.0, (float)($it['unitRate'] ?? ($it['rate'] ?? 0))) - max(0.0, (float)($it['discount'] ?? 0)), 2));
+        }
+        $couponClaim = oxyfitCouponClaim($db, $user, (string)$body['couponCode'], [
+            'amount' => array_sum($bases), 'branchId' => $branchId, 'appliesTo' => 'pt',
+            'customerId' => $memberId, 'customerName' => $clientName,
+        ]);
+        foreach (oxyfitCouponDistribute($bases, $couponClaim['discountAmount']) as $k => $extra) {
+            $items[$k]['discount'] = round(max(0.0, (float)($items[$k]['discount'] ?? 0)) + $extra, 2);
+        }
+        $body['notes'] = trim((string)($body['notes'] ?? '') . ' Coupon ' . $couponClaim['code'] . ' applied: discount ' . number_format($couponClaim['discountAmount'], 2) . '.');
+    }
+    try {
+        $inv = oxyfitPtCreateClientInvoiceInner($db, $body, $user, $items, $instId, $branchId, $clientName, $memberId);
+    } catch (Throwable $e) {
+        if ($couponClaim) oxyfitCouponReleaseClaim($db, $user, $couponClaim);
+        throw $e;
+    }
+    if ($couponClaim) oxyfitCouponFinalizeClaim($db, $couponClaim, 'pt_invoice', (string)$inv['id']);
+    return $inv;
+}
+
+function oxyfitPtCreateClientInvoiceInner(PDO $db, array $body, array $user, array $items, string $instId, string $branchId, string $clientName, string $memberId): array {
     $subtotal = 0.0; $discountTotal = 0.0; $taxTotal = 0.0;
     $cleanItems = [];
     foreach ($items as $it) {
