@@ -1477,6 +1477,22 @@ function handleCommsAdminRoutes($path, $method) {
         jsonResponse(array_merge(['success' => true], $res));
     }
 
+    // 7a. Platform operations health: ROOT session, or X-Monitor-Token equal to OXYFIT_MONITOR_TOKEN.
+    if ($path === '/admin/operations-health' && $method === 'GET') {
+        $probeToken = trim((string)($_SERVER['HTTP_X_MONITOR_TOKEN'] ?? ''));
+        if ($probeToken !== '') {
+            $expected = trim((string)(getenv('OXYFIT_MONITOR_TOKEN') ?: ''));
+            if (strlen($expected) < 24 || !hash_equals($expected, $probeToken)) jsonError('403 Forbidden. Invalid monitoring token.', 403);
+        } else {
+            $user = requireAuth();
+            if (!isRootUser($user)) jsonError('403 Forbidden. Operations health is restricted to ROOT.', 403);
+        }
+        require_once __DIR__ . '/../../includes/services/monitoring.php';
+        require_once __DIR__ . '/../../includes/deployment.php';
+        header('Cache-Control: no-store');
+        jsonResponse(['success' => true] + oxyfitOperationsHealth($db));
+    }
+
     // 7. System Health & Database Backup
     if ($path === '/admin/system-health' && $method === 'GET') {
         $user = requireAuth(['root', 'admin', 'global_manager']);

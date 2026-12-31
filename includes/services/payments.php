@@ -671,12 +671,14 @@ function cashfreeVerifyWebhookSignature(string $rawBody, string $signature, stri
     if ($signature === '' || $timestamp === '' || $webhookSecret === '') {
         return false;
     }
-    // Cashfree sends x-webhook-timestamp as Unix epoch seconds.
+    // Cashfree documents x-webhook-timestamp in epoch milliseconds (13 digits); seconds are accepted too.
+    // The signature is computed over the header value exactly as received.
     if (!ctype_digit((string)$timestamp)) {
         return false;
     }
+    $sentAt = strlen($timestamp) >= 13 ? intdiv((int)$timestamp, 1000) : (int)$timestamp;
     $tolerance = 300;
-    if (abs(time() - (int)$timestamp) > $tolerance) {
+    if (abs(time() - $sentAt) > $tolerance) {
         return false;
     }
     $calc = base64_encode(hash_hmac('sha256', $timestamp . $rawBody, $webhookSecret, true));

@@ -98,6 +98,17 @@ function handlePublicRoutes($path, $method) {
         ]);
     }
 
+    // 1a. Liveness probe for uptime monitors: pass/fail only, 503 when the database or disk has failed.
+    if ($path === '/public/health' && $method === 'GET') {
+        require_once __DIR__ . '/../../includes/services/monitoring.php';
+        header('Cache-Control: no-store');
+        $h = oxyfitPublicHealth();
+        http_response_code($h['httpStatus']);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($h['body']);
+        exit;
+    }
+
     // 1b. Authoritative UTC server time for the login clock. Deliberately returns no client IP,
     // server timezone, hostname or other infrastructure details.
     if ($path === '/public/system-info' && $method === 'GET') {

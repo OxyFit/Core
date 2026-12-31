@@ -38,6 +38,56 @@ function oxyfitAutoMigrationsSuppressed(): bool {
     return false;
 }
 
+/**
+ * Identifies the migration code in this build: application version plus size and modification time of
+ * schema.sql and every include file. A deployment that changes any of them changes the fingerprint.
+ */
+function oxyfitMigrationFingerprint(): string {
+    static $fp = null;
+    if ($fp !== null) return $fp;
+    $files = array_merge([dirname(__DIR__) . '/schema.sql'], glob(__DIR__ . '/*.php') ?: [], glob(__DIR__ . '/services/*.php') ?: []);
+    sort($files);
+    $parts = [defined('APP_VERSION') ? (string)APP_VERSION : ''];
+    foreach ($files as $f) {
+        $st = @stat($f);
+        if ($st) $parts[] = basename($f) . ':' . $st['size'] . ':' . $st['mtime'];
+    }
+    return $fp = hash('sha256', implode('|', $parts));
+}
+
+/**
+ * Request-time migrations are idempotent but cost hundreds of statements (about 300 ms per request on
+ * MySQL) and take write locks. They run when the fingerprint differs from the one recorded after the last
+ * completed run, when that record is older than an hour (so an interrupted run heals itself), or when
+ * OXYFIT_FORCE_MIGRATIONS is set.
+ */
+function oxyfitSchemaMigrationDue(PDO $pdo): bool {
+    $force = getenv('OXYFIT_FORCE_MIGRATIONS');
+    if ($force !== false && in_array(strtolower(trim((string)$force)), ['1', 'true', 'yes', 'on'], true)) return true;
+    try {
+        $st = $pdo->prepare("SELECT `value` FROM config WHERE `key` = 'schema_migration_state' LIMIT 1");
+        $st->execute();
+        $state = json_decode((string)$st->fetchColumn(), true);
+    } catch (Throwable $e) {
+        return true;
+    }
+    if (!is_array($state) || ($state['fingerprint'] ?? '') !== oxyfitMigrationFingerprint()) return true;
+    return (time() - (int)($state['completedAt'] ?? 0)) > 3600;
+}
+
+function oxyfitSchemaMigrationRecord(PDO $pdo): void {
+    $value = json_encode(['fingerprint' => oxyfitMigrationFingerprint(), 'completedAt' => time()]);
+    try {
+        $up = $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = 'schema_migration_state'");
+        $up->execute([$value]);
+        if ($up->rowCount() === 0) {
+            $pdo->prepare("INSERT INTO config (`key`, `value`) VALUES ('schema_migration_state', ?)")->execute([$value]);
+        }
+    } catch (Throwable $e) {
+        error_log('[DB Migration State] ' . $e->getMessage());
+    }
+}
+
 function getDB($forceReconnect = false) {
     static $pdo = null;
     static $migrated = false;
@@ -83,6 +133,12 @@ function getDB($forceReconnect = false) {
             $pdo->exec('PRAGMA journal_mode = WAL;');
             $pdo->exec('PRAGMA foreign_keys = ON;');
             $pdo->exec('PRAGMA busy_timeout = 5000;');
+            // A deferred transaction that reads before writing fails instantly with "database is locked" when
+            // another writer commits first; busy_timeout does not apply. IMMEDIATE takes the write lock up front
+            // so concurrent writers queue instead. Requires PHP 8.4+; older PHP keeps deferred transactions.
+            if (defined('Pdo\Sqlite::ATTR_TRANSACTION_MODE')) {
+                $pdo->setAttribute(constant('Pdo\Sqlite::ATTR_TRANSACTION_MODE'), constant('Pdo\Sqlite::TRANSACTION_MODE_IMMEDIATE'));
+            }
             $__oxyfit_db_last_error = null;
         } catch (PDOException $e) {
             $__oxyfit_db_last_error = $e->getMessage();
@@ -91,12 +147,13 @@ function getDB($forceReconnect = false) {
         }
     }
 
-    // 3. Run idempotent migrations & seed once per request lifecycle
+    // 3. Run idempotent migrations & seed when this build's schema has not been applied yet
     if ($pdo !== null && !$migrated) {
         $migrated = true;
-        if (!oxyfitAutoMigrationsSuppressed()) {
+        if (!oxyfitAutoMigrationsSuppressed() && oxyfitSchemaMigrationDue($pdo)) {
             try {
                 runDatabaseMigrations($pdo);
+                oxyfitSchemaMigrationRecord($pdo);
             } catch (Throwable $me) {
                 $__oxyfit_db_last_error = $me->getMessage();
                 error_log('[DB Migration Error] ' . $me->getMessage());

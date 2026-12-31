@@ -1142,16 +1142,33 @@ function handleStudentsAttendanceRoutes($path, $method) {
     // 5. Student Attendance (Duplicate Prevention + Corrections + Notifications)
     if ($path === '/attendance') {
         if ($method === 'GET') {
+            require_once __DIR__ . '/../../includes/pagination.php';
             $user = requirePermission('attendance', 'view');
+            $p = oxyfitListParams($_GET, ['date' => 'date', 'createdAt' => 'createdAt', 'studentName' => 'studentName', 'status' => 'status'], 'date');
             $params = [];
             $where = buildScopeWhere($user, '', $params, $_GET['branch'] ?? 'all');
-            if (!empty($_GET['date'])) {
-                $where .= " AND date = ?";
-                $params[] = $_GET['date'];
+            if (oxyfitScopeRoleKey($user) === 'member') {
+                $linked = oxyfitResolveLinkedStudent($db, $user);
+                $ownIds = array_values(array_unique(array_filter([(string)($user['linkedStudentId'] ?? ''), (string)($linked['id'] ?? ''), (string)($linked['studentId'] ?? '')], static fn($v) => $v !== '')));
+                if (!$ownIds) jsonResponse(['success' => true, 'attendance' => [], 'pagination' => oxyfitListMeta($p, 0)]);
+                $where .= ' AND studentId IN (' . implode(',', array_fill(0, count($ownIds), '?')) . ')';
+                array_push($params, ...$ownIds);
             }
-            $stmt = $db->prepare("SELECT * FROM attendance WHERE {$where} ORDER BY date DESC, createdAt DESC");
-            $stmt->execute($params);
-            jsonResponse(['success' => true, 'attendance' => $stmt->fetchAll()]);
+            if (!empty($_GET['date'])) {
+                if (!oxyfitIsValidYmdDate((string)$_GET['date'])) jsonError("Invalid 'date'. Expected YYYY-MM-DD.", 400);
+                $where .= " AND date = ?";
+                $params[] = (string)$_GET['date'];
+            }
+            $where = oxyfitListApplyDateRange($where, $params, $_GET, 'date');
+            foreach (['status' => 'status', 'studentId' => 'studentId'] as $key => $col) {
+                $v = trim((string)($_GET[$key] ?? ''));
+                if ($v === '' || $v === 'all') continue;
+                $where .= " AND {$col} = ?";
+                $params[] = substr($v, 0, 80);
+            }
+            $where = oxyfitListApplySearch($where, $params, $p['q'], ['studentName', 'studentId']);
+            $page = oxyfitListPage($db, 'attendance', $where, $params, $p);
+            jsonResponse(['success' => true, 'attendance' => $page['rows'], 'pagination' => $page['pagination']]);
         }
         if ($method === 'POST' || $method === 'PUT') {
             $isCorrection = ($method === 'PUT');
@@ -1169,6 +1186,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $sStmt = $db->prepare("SELECT * FROM students WHERE (LOWER(studentId) = LOWER(?) OR id = ?) AND institutionId = ?");
             $sStmt->execute([$studentId, $studentId, $instId]);
             $student = $sStmt->fetch();
+            $sStmt->closeCursor();
             if (!$student) jsonError('Student not found.', 404);
             $homeBranch = $student['branchId'] ?? ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
             $requestedBranch = trim((string)($body['branchId'] ?? ''));
@@ -1200,6 +1218,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $chk = $db->prepare("SELECT * FROM attendance WHERE institutionId = ? AND studentId = ? AND date = ? LIMIT 1");
             $chk->execute([$instId, $student['studentId'], $date]);
             $existing = $chk->fetch();
+            $chk->closeCursor();
             if ($existing) {
                 assertBranchAccess($user, $existing['branchId'] ?? $branchId, $instId);
                 if (!$isCorrection) {

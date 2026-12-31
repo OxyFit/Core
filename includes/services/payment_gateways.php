@@ -901,6 +901,7 @@ function oxyfitGatewayWebhookClaim(PDO $db, string $provider, string $eventKey, 
         $st = $db->prepare('SELECT id, outcome FROM payment_webhook_events WHERE provider = ? AND eventKey = ?');
         $st->execute([$provider, mb_substr($key, 0, 190)]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
+        $st->closeCursor();
         if (!$row) throw $e;
         $db->prepare('UPDATE payment_webhook_events SET attempts = attempts + 1, updatedAt = ? WHERE id = ?')->execute([gmdate('c'), $row['id']]);
         return ['id' => (string)$row['id'], 'duplicate' => in_array((string)$row['outcome'], ['processed', 'ignored'], true)];

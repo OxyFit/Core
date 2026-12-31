@@ -49,7 +49,7 @@ function oxyfitGstReport(PDO $db, array $user, array $filters): array {
     ] as [$table, $dateCol, $discCol]) {
         $params = [$instId, $from, $to];
         $sql = "SELECT branchId, supplierGstin, COUNT(*) n, SUM(subtotal - {$discCol}) taxable, SUM(cgstAmount) cgst, SUM(sgstAmount) sgst, SUM(igstAmount) igst, SUM(total) total
-                FROM {$table} WHERE institutionId = ? AND {$dateCol} BETWEEN ? AND ? AND status <> 'cancelled'" . $branchSql('branchId', $params) . " GROUP BY branchId, supplierGstin";
+                FROM {$table} WHERE institutionId = ? AND {$dateCol} BETWEEN ? AND ? AND status <> 'cancelled'" . oxyfitExcludeDemoSql($table) . $branchSql('branchId', $params) . " GROUP BY branchId, supplierGstin";
         $st = $db->prepare($sql);
         $st->execute($params);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -67,7 +67,7 @@ function oxyfitGstReport(PDO $db, array $user, array $filters): array {
     // Approved credit notes in the period; tax is apportioned in the same ratio as the original invoice.
     $params = [$instId, $from . ' 00:00:00', $to . ' 23:59:59'];
     $st = $db->prepare("SELECT i.branchId, i.supplierGstin, a.amount, i.total, i.taxAmount FROM customer_invoice_adjustments a JOIN customer_invoices i ON i.id = a.invoiceId AND i.institutionId = a.institutionId
-        WHERE a.institutionId = ? AND a.adjustmentType = 'credit_note' AND a.status = 'approved' AND REPLACE(a.approvedAt, 'T', ' ') BETWEEN ? AND ?" . $branchSql('i.branchId', $params));
+        WHERE a.institutionId = ? AND a.adjustmentType = 'credit_note' AND a.status = 'approved' AND REPLACE(a.approvedAt, 'T', ' ') BETWEEN ? AND ?" . oxyfitExcludeDemoSql('customer_invoices', 'i') . $branchSql('i.branchId', $params));
     $st->execute($params);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $k = $key($r['branchId'], (string)$r['supplierGstin']);
@@ -79,7 +79,7 @@ function oxyfitGstReport(PDO $db, array $user, array $filters): array {
 
     // Fee receipts that carried tax. The CGST/SGST/IGST split is not stored on receipts, so only the total is reported.
     $params = [$instId, $from, $to];
-    $st = $db->prepare("SELECT branchId, COUNT(*) n, SUM(taxAmount) tax FROM financials WHERE institutionId = ? AND date BETWEEN ? AND ? AND COALESCE(taxAmount, 0) > 0 AND LOWER(COALESCE(status, 'paid')) = 'paid'" . $branchSql('branchId', $params) . " GROUP BY branchId");
+    $st = $db->prepare("SELECT branchId, COUNT(*) n, SUM(taxAmount) tax FROM financials WHERE institutionId = ? AND date BETWEEN ? AND ? AND COALESCE(taxAmount, 0) > 0 AND LOWER(COALESCE(status, 'paid')) = 'paid'" . oxyfitExcludeDemoSql('financials') . $branchSql('branchId', $params) . " GROUP BY branchId");
     $st->execute($params);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $gstin = oxyfitSupplierIdentity($db, $instId, (string)$r['branchId'])['gstin'];

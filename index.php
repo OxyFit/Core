@@ -1327,6 +1327,7 @@ if ($isDemoHost) {
               <tbody id="financials-table-body" class="divide-y divide-slate-100 font-medium"></tbody>
             </table>
           </div>
+          <div id="fin-pager" class="oxy-pager px-4 pb-3" aria-live="polite"></div>
         </div>
 
         <div id="fin-sec-ledger" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">

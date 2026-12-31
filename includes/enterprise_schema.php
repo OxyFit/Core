@@ -17,6 +17,7 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $txt = $mysql ? 'LONGTEXT' : 'TEXT';
     $int = $mysql ? 'INT' : 'INTEGER';
     $dec = $mysql ? 'DECIMAL(14,2)' : 'REAL';
+    $coord = $mysql ? 'DECIMAL(10,7)' : 'REAL';
     $suffix = $mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' : '';
 
     $tables = [];
@@ -78,9 +79,9 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['user_role_history'] = "CREATE TABLE IF NOT EXISTS user_role_history (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, fromRole {$v(80)} NULL, toRole {$v(80)} NULL, changedBy {$v()} NULL, reason TEXT NULL, createdAt {$v(40)} NULL){$suffix}";
 
     // ---- Geography / salesperson access control ----
-    $tables['geo_locations'] = "CREATE TABLE IF NOT EXISTS geo_locations (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(180)} NOT NULL, address TEXT NULL, latitude {$dec} DEFAULT 0, longitude {$dec} DEFAULT 0, radiusMeters {$int} DEFAULT 2000, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['geo_locations'] = "CREATE TABLE IF NOT EXISTS geo_locations (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', name {$v(180)} NOT NULL, address TEXT NULL, latitude {$coord} DEFAULT 0, longitude {$coord} DEFAULT 0, radiusMeters {$int} DEFAULT 2000, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
     $tables['user_geo_assignments'] = "CREATE TABLE IF NOT EXISTS user_geo_assignments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, locationId {$v()} NOT NULL, branchId {$v()} DEFAULT 'HQ', maxRadiusMeters {$int} DEFAULT 2000, enforceLogin {$int} DEFAULT 1, enforceSalesOps {$int} DEFAULT 1, consentGivenAt {$v(40)} NULL, consentVersion {$v(20)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', assignedBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
-    $tables['geo_validation_log'] = "CREATE TABLE IF NOT EXISTS geo_validation_log (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NULL, locationId {$v()} NULL, purpose {$v(40)} NOT NULL DEFAULT 'login', latitude {$dec} NULL, longitude {$dec} NULL, accuracyMeters {$dec} NULL, distanceMeters {$dec} NULL, method {$v(60)} DEFAULT 'browser_geolocation', confidence {$v(30)} DEFAULT 'medium', result {$v(30)} NOT NULL DEFAULT 'denied', reason {$v(240)} NULL, ipAddress {$v(80)} NULL, deviceHash {$v(120)} NULL, clientTimestamp {$v(60)} NULL, serverTimestamp {$v(40)} NULL, payloadHash {$v(100)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['geo_validation_log'] = "CREATE TABLE IF NOT EXISTS geo_validation_log (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NULL, locationId {$v()} NULL, purpose {$v(40)} NOT NULL DEFAULT 'login', latitude {$coord} NULL, longitude {$coord} NULL, accuracyMeters {$dec} NULL, distanceMeters {$dec} NULL, method {$v(60)} DEFAULT 'browser_geolocation', confidence {$v(30)} DEFAULT 'medium', result {$v(30)} NOT NULL DEFAULT 'denied', reason {$v(240)} NULL, ipAddress {$v(80)} NULL, deviceHash {$v(120)} NULL, clientTimestamp {$v(60)} NULL, serverTimestamp {$v(40)} NULL, payloadHash {$v(100)} NULL, createdAt {$v(40)} NULL){$suffix}";
     $tables['geo_override_exceptions'] = "CREATE TABLE IF NOT EXISTS geo_override_exceptions (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, grantedBy {$v()} NULL, reason TEXT NOT NULL, scope {$v(40)} DEFAULT 'login_and_sales', expiresAt {$v(40)} NOT NULL, status {$v(30)} NOT NULL DEFAULT 'active', revokedBy {$v()} NULL, revokedAt {$v(40)} NULL, createdAt {$v(40)} NULL){$suffix}";
     $tables['geo_exception_requests'] = "CREATE TABLE IF NOT EXISTS geo_exception_requests (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, branchId {$v()} NULL, validationId {$v()} NOT NULL, purpose {$v(40)} NOT NULL DEFAULT 'login', reason TEXT NOT NULL, status {$v(20)} NOT NULL DEFAULT 'pending', distanceMeters {$dec} NULL, accuracyMeters {$dec} NULL, ipAddress {$v(80)} NULL, requestedAt {$v(40)} NOT NULL, decidedBy {$v()} NULL, decidedAt {$v(40)} NULL, decisionNote TEXT NULL, overrideId {$v()} NULL, overrideExpiresAt {$v(40)} NULL){$suffix}";
     $tables['geo_consents'] = "CREATE TABLE IF NOT EXISTS geo_consents (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, consentVersion {$v(20)} NOT NULL, purpose {$v(180)} NULL, grantedAt {$v(40)} NULL, revokedAt {$v(40)} NULL, ipAddress {$v(80)} NULL){$suffix}";
@@ -391,6 +392,26 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
     }
 }
 
+/**
+ * MySQL installations created before coordinates had their own type stored latitude and longitude
+ * as DECIMAL(14,2) (about 1 km). Widening keeps every stored value; already-truncated work locations
+ * still have to be re-entered by the organisation.
+ */
+function oxyfitWidenGeoCoordinateColumns(PDO $pdo): void {
+    try {
+        $st = $pdo->prepare("SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('geo_locations', 'geo_validation_log') AND COLUMN_NAME IN ('latitude', 'longitude') AND NUMERIC_SCALE < 7");
+        $st->execute();
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $c) {
+            $table = $c['TABLE_NAME'] === 'geo_locations' ? 'geo_locations' : 'geo_validation_log';
+            $col = $c['COLUMN_NAME'] === 'latitude' ? 'latitude' : 'longitude';
+            $null = $table === 'geo_locations' ? 'DEFAULT 0' : 'NULL';
+            $pdo->exec("ALTER TABLE `{$table}` MODIFY `{$col}` DECIMAL(10,7) {$null}");
+        }
+    } catch (Throwable $e) {
+        error_log('[Enterprise Schema] geo coordinate columns: ' . $e->getMessage());
+    }
+}
+
 function oxyfitEnterpriseMigrate(PDO $pdo): void {
     $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     foreach (oxyfitEnterpriseTableDdl($driver) as $ddl) {
@@ -401,6 +422,7 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
         }
     }
     oxyfitEnterpriseEnsureColumns($pdo, $driver);
+    if ($driver === 'mysql') oxyfitWidenGeoCoordinateColumns($pdo);
     oxyfitSeedLifecycleAutomations($pdo);
     oxyfitSeedRoleTemplates($pdo);
     try {

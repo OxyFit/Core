@@ -321,8 +321,12 @@ function oxyfitCouponRedeem(PDO $db, array $user, array $body): array {
     $refId = oxyfitSafeText((string)($body['referenceId'] ?? ''), 80);
     return dbRunInTransactionOn($db, static function (PDO $tx) use ($user, $body, $instId, $code, $refType, $refId) {
         $c = oxyfitCouponFind($tx, $instId, $code);
+        // MySQL/MariaDB: serialise redemptions of one coupon and read the latest committed redemptions, so
+        // parallel requests for the same reference cannot each pass the duplicate check.
+        $lock = $tx->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        if ($c && $lock !== '') $tx->prepare("SELECT id FROM coupons WHERE id = ?" . $lock)->execute([$c['id']]);
         if ($c && $refType !== '' && $refId !== '') {
-            $dup = $tx->prepare("SELECT * FROM coupon_redemptions WHERE couponId = ? AND referenceType = ? AND referenceId = ? AND status = 'redeemed' LIMIT 1");
+            $dup = $tx->prepare("SELECT * FROM coupon_redemptions WHERE couponId = ? AND referenceType = ? AND referenceId = ? AND status = 'redeemed' LIMIT 1" . $lock);
             $dup->execute([$c['id'], $refType, $refId]);
             if ($existing = $dup->fetch(PDO::FETCH_ASSOC)) return ['redemption' => $existing, 'idempotent' => true];
         }

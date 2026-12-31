@@ -5,6 +5,39 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 
 ## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
 
+### Production readiness verification
+- **MySQL and MariaDB:** every suite now runs on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 through `tests/lib/db_target.php` and `tests/run_all.sh`. Fixed along the way:
+  - MySQL backups and restores (JSON encoding, transactional restore);
+  - geo coordinate column widths;
+  - a demo-data schema check.
+- **Concurrency:** new `tests/test_concurrency.php` fires truly parallel requests at an 8-worker server. Fixes:
+  - Ten simultaneous redemptions of one coupon for one invoice stored nine redemptions on MySQL/MariaDB. The coupon row is now locked and the duplicate check reads the latest committed data.
+  - Invoices issued at the same moment failed with "sequence contention". The invoice transaction now retries on deadlock or contention, and a deadlock is no longer swallowed while creating a new number series.
+  - SQLite write transactions start as `IMMEDIATE` (PHP 8.4+), and two open cursors that blocked writers were closed, so parallel writers queue instead of failing with "database is locked".
+- **PT sessions:** when two PT invoices for one member were created in the same second, a new session could draw from either (observed on MariaDB). The invoice number is now the final tie-breaker, so sessions always draw from the oldest invoice first.
+- **Migrations:** the full migration chain ran on every API request, about 300 ms per request on MySQL and a source of write-lock contention. It now runs only when the build fingerprint changes, re-validates hourly, and can be forced with `OXYFIT_FORCE_MIGRATIONS=1`.
+- **Pagination (Known Limitations 58):**
+  - Payments, attendance, staff, PT sessions, invoices and inventory are paginated on the server, with capped page sizes, validated sorting, persistent filters, totals and per-page authorisation.
+  - `/api/db` no longer carries every receipt or full member profiles, and responses are gzip-compressed.
+  - Measured with 5,000 members and 20,000 payments: payments went from 12.8 MB to 32 KB per page, and the startup load from 8.65 MB to 128 KB on the wire.
+- **Security fixes:**
+  - Deactivating a custom role no longer turns its holders into full base-role users at the next start-up.
+  - Members can list only their own attendance.
+  - Invalid calendar dates in list filters are rejected.
+- **Payments:** Cashfree webhooks were always rejected because the millisecond timestamp was read as seconds. Fixed, with signature regression tests for Cashfree, Stripe and Razorpay.
+- **Demo data:** demo rows are excluded from the GST report and Export Centre datasets.
+- **Monitoring:**
+  - New public `GET /api/public/health` (200/503, pass/fail only).
+  - New `GET /api/admin/operations-health` (ROOT or `X-Monitor-Token`) with twelve thresholded checks: database, schema, disk, PHP errors, cron heartbeat, jobs, payments and webhooks, email, WhatsApp, sign-in anomalies, backups, TLS.
+  - Cron records a heartbeat.
+- **New tests and tools:**
+  - `tests/test_release_gates.php`: pagination plus the 12 mandatory negative security tests.
+  - `tests/test_monitoring.php`.
+  - `tests/upgrade_rehearsal.php`: v2.1.0 to candidate with backup, restore, upgrade, code-only rollback and full restore on MySQL/MariaDB.
+  - `tests/cross_browser_smoke.mjs`: Firefox; Safari when remote automation is enabled.
+  - A pagination section in the browser smoke test.
+- **New documentation:** `docs/INTEGRATION_STATUS.md` (gateway matrix and configuration) and `docs/OPERATIONS_RUNBOOK.md` (monitoring, DR policy, incident response).
+
 ### Roles and testing
 - Five job role templates are seeded into every organisation as editable custom roles: Sales Manager, Sales Executive, Trainer, Fitness Coach and Accounts & Finance. Each is clamped to its base role, seeded only when missing, and left alone once an organisation edits or deactivates it.
 - Fixed: custom roles based on Staff (for example a Trainer) saw every PT session, payslip list and CRM follow-up in their branch instead of only their own. They are now scoped like their base role.

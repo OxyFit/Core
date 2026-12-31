@@ -39,6 +39,16 @@ function oxyfitInvoiceScope(array $user, string $alias, array &$params): string 
     return implode(' AND ', $clauses);
 }
 
+function oxyfitIsTransientTxError(Throwable $e): bool {
+    if ($e instanceof PDOException) {
+        $info = $e->errorInfo ?? [];
+        // MySQL deadlock (1213) / lock wait timeout (1205), serialization failure, SQLite busy.
+        if (in_array((string)($info[1] ?? ''), ['1213', '1205'], true) || (string)($info[0] ?? '') === '40001') return true;
+        if (stripos($e->getMessage(), 'database is locked') !== false) return true;
+    }
+    return $e instanceof RuntimeException && $e->getMessage() === 'Invoice sequence contention; retry.';
+}
+
 function oxyfitInvoiceNextNo(PDO $db, string $institutionId, string $legalEntityId = 'default', string $prefix = 'INV'): string {
     $legalEntityId = trim($legalEntityId) ?: 'default';
     $prefix = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', $prefix)) ?: 'INV';
@@ -76,7 +86,10 @@ function oxyfitInvoiceNextNo(PDO $db, string $institutionId, string $legalEntity
             try {
                 $db->prepare("INSERT INTO ent_invoice_sequences (id, institutionId, legalEntityId, seriesKey, prefix, nextNumber, fiscalYear, resetPolicy, updatedAt) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)")
                     ->execute([generateUuid('seq'), $institutionId, $legalEntityId, $seriesKey, $prefix, $periodKey, $resetPolicy, $now]);
-            } catch (Throwable $e) {}
+            } catch (PDOException $e) {
+                // Another request created the series first; a deadlock or lock timeout must surface for retry.
+                if ((string)($e->errorInfo[0] ?? $e->getCode()) !== '23000') throw $e;
+            }
             $sel->execute([$institutionId, $legalEntityId, $seriesKey]);
             $seq = $sel->fetch(PDO::FETCH_ASSOC);
         }
@@ -249,6 +262,7 @@ function oxyfitInvoiceCreateInner(PDO $db, array $body, array $user, array $item
     $gst = oxyfitGstSplit($taxTotal, $supplier['stateCode'], $customerGstin, trim((string)($body['placeOfSupply'] ?? '')));
     $now = gmdate('c');
     $started = !$db->inTransaction();
+    for ($attempt = 1; ; $attempt++) {
     if ($started) $db->beginTransaction();
     try {
         $prefix = trim((string)($body['prefix'] ?? 'INV')) ?: 'INV';
@@ -275,9 +289,16 @@ function oxyfitInvoiceCreateInner(PDO $db, array $body, array $user, array $item
                 ->execute([generateUuid('ciitem'), $instId, $id, $ci['itemType'], $ci['description'], $ci['hsnSac'], $ci['quantity'], $ci['unit'], $ci['rate'], $ci['discountPct'], $ci['discountAmount'], $ci['taxRate'], $ci['taxAmount'], $ci['lineTotal'], $ci['sortOrder'], $now]);
         }
         if ($started && $db->inTransaction()) $db->commit();
+        break;
     } catch (Throwable $e) {
         if ($started && $db->inTransaction()) $db->rollBack();
+        // Nothing was committed, so an invoice issued under contention can safely be retried as a whole.
+        if ($started && $attempt < 5 && oxyfitIsTransientTxError($e)) {
+            usleep(random_int(10000, 50000) * $attempt);
+            continue;
+        }
         throw $e;
+    }
     }
     logAudit('customer_invoices', 'invoice_issued', 'customer_invoice', $id, "Customer invoice {$invoiceNo} issued to {$customerName} (total {$total}).", ['invoiceNo' => $invoiceNo, 'total' => $total], $user, $instId, $branchId);
     return oxyfitInvoiceGet($db, $id, $instId) ?? [];
@@ -608,7 +629,14 @@ function oxyfitInvoiceEmail(PDO $db, array $invoice, array $user): array {
     return $res;
 }
 
-function oxyfitInvoiceList(PDO $db, array $user, array $filters = []): array {
+/** One page of invoices with the same scope and filters as oxyfitInvoiceList. */
+function oxyfitInvoiceListPage(PDO $db, array $user, array $filters, array $q): array {
+    require_once __DIR__ . '/../pagination.php';
+    $p = oxyfitListParams($q, ['createdAt' => 'i.createdAt', 'invoiceDate' => 'i.invoiceDate', 'total' => 'i.total', 'customerName' => 'i.customerName', 'invoiceNo' => 'i.invoiceNo'], 'createdAt');
+    return oxyfitInvoiceList($db, $user, array_merge($filters, ['q' => $p['q']]), $p);
+}
+
+function oxyfitInvoiceList(PDO $db, array $user, array $filters = [], ?array $page = null): array {
     $params = [];
     $where = [oxyfitInvoiceScope($user, 'i', $params)];
     if (!empty($filters['branch']) && $filters['branch'] !== 'all') {
@@ -624,6 +652,10 @@ function oxyfitInvoiceList(PDO $db, array $user, array $filters = []): array {
         $q = '%' . $filters['q'] . '%';
         $where[] = '(i.invoiceNo LIKE ? OR i.customerName LIKE ? OR i.customerEmail LIKE ? OR i.customerPhone LIKE ?)';
         array_push($params, $q, $q, $q, $q);
+    }
+    if ($page !== null) {
+        $res = oxyfitListPage($db, 'customer_invoices i', implode(' AND ', $where), $params, $page, 'i.*', 'i.id');
+        return ['invoices' => $res['rows'], 'pagination' => $res['pagination']];
     }
     $limit = max(1, min(500, (int)($filters['limit'] ?? 200)));
     $stmt = $db->prepare("SELECT i.* FROM customer_invoices i WHERE " . implode(' AND ', $where) . " ORDER BY i.createdAt DESC LIMIT {$limit}");

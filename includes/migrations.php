@@ -1069,8 +1069,9 @@ function seedDefaultSystemData(PDO $pdo) {
             $updUserRole->execute([$canonical, $legacy]);
         }
         // Fold retired legacy custom_* role assignments into their configured base role.
-        // Enterprise-configured custom roles (permissionsJson populated) remain active and
-        // assignable; only unconfigured legacy rows are retired for backward compatibility.
+        // Enterprise-configured custom roles (permissionsJson populated) keep their holders whether
+        // active or deactivated: a deactivated role grants nothing, whereas folding its holders into
+        // the base role would hand them the base role's full permissions.
         try {
             $crDriver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
             $crCols = function_exists('getTableColumns') ? getTableColumns($pdo, 'custom_roles', $crDriver) : [];
@@ -1084,7 +1085,7 @@ function seedDefaultSystemData(PDO $pdo) {
             foreach ($customRoleRows as $crRow) {
                 $crKey = strtolower(trim((string)($crRow['roleKey'] ?? '')));
                 $crPerms = trim((string)($crRow['permissionsJson'] ?? ''));
-                if ($crKey !== '' && strpos($crKey, 'custom_') === 0 && strtolower((string)($crRow['status'] ?? '')) === 'active' && $crPerms !== '') {
+                if ($crKey !== '' && strpos($crKey, 'custom_') === 0 && in_array(strtolower((string)($crRow['status'] ?? '')), ['active', 'inactive'], true) && $crPerms !== '') {
                     $activeCustomKeys[$crKey] = true;
                 }
             }
@@ -1705,10 +1706,8 @@ function importLegacyJsonIntoSql(PDO $pdo, array $raw) {
     $now = date('c');
 
     if (!empty($raw['branches']) && is_array($raw['branches'])) {
-        $stmt = $pdo->prepare("INSERT OR IGNORE INTO branches (id, institutionId, name, code, city, address, phone, status, createdAt, updatedAt) VALUES (?, 'inst_default', ?, ?, ?, ?, ?, ?, ?, ?)");
-        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-            $stmt = $pdo->prepare("INSERT IGNORE INTO branches (id, institutionId, name, code, city, address, phone, status, createdAt, updatedAt) VALUES (?, 'inst_default', ?, ?, ?, ?, ?, ?, ?, ?)");
-        }
+        $insertIgnore = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? 'INSERT IGNORE' : 'INSERT OR IGNORE';
+        $stmt = $pdo->prepare("{$insertIgnore} INTO branches (id, institutionId, name, code, city, address, phone, status, createdAt, updatedAt) VALUES (?, 'inst_default', ?, ?, ?, ?, ?, ?, ?, ?)");
         foreach ($raw['branches'] as $b) {
             $stmt->execute([
                 $b['id'] ?? $b['code'] ?? 'HQ',

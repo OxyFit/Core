@@ -10,8 +10,44 @@ foreach ([__DIR__ . '/../config/_domains.php', __DIR__ . '/../public/_domains.ph
 function jsonResponse($data, $statusCode = 200) {
     http_response_code($statusCode);
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE);
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE);
+    // Compress large bodies when the client accepts gzip and nothing upstream already compresses.
+    if (strlen((string)$json) > 8192 && !headers_sent() && function_exists('gzencode') && (int)ob_get_length() === 0
+        && !filter_var(ini_get('zlib.output_compression'), FILTER_VALIDATE_BOOLEAN)
+        && stripos((string)($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false) {
+        $gz = gzencode((string)$json, 5);
+        if ($gz !== false) {
+            header('Content-Encoding: gzip');
+            header('Vary: Accept-Encoding');
+            header('Content-Length: ' . strlen($gz));
+            echo $gz;
+            exit;
+        }
+    }
+    echo $json;
     exit;
+}
+
+/**
+ * " AND COALESCE(alias.isDemo, 0) = 0" for tables that carry demo markers, so reports, exports and
+ * finance totals never count demo records; empty for tables without the column.
+ */
+function oxyfitExcludeDemoSql(string $table, string $alias = ''): string {
+    static $hasMarker = [];
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $table) || ($alias !== '' && !preg_match('/^[A-Za-z0-9_]+$/', $alias))) return '';
+    if (!array_key_exists($table, $hasMarker)) {
+        $hasMarker[$table] = false;
+        try {
+            $db = getDB();
+            if ($db) {
+                $cols = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+                    ? $db->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN)
+                    : array_column($db->query("PRAGMA table_info({$table})")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                $hasMarker[$table] = in_array('isDemo', $cols, true);
+            }
+        } catch (Throwable $e) {}
+    }
+    return $hasMarker[$table] ? ' AND COALESCE(' . ($alias !== '' ? $alias . '.' : '') . 'isDemo, 0) = 0' : '';
 }
 
 /** Message safe to return to clients: database errors are logged and replaced with a generic message. */

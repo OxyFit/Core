@@ -124,7 +124,17 @@ function handleEnterprisePtRoutes($path, $method) {
         if (!empty($_GET['from'])) { $where[] = 's.sessionDate >= ?'; $params[] = (string)$_GET['from']; }
         if (!empty($_GET['to'])) { $where[] = 's.sessionDate <= ?'; $params[] = (string)$_GET['to']; }
         if (!empty($_GET['pending'])) { $where[] = "COALESCE(s.confirmationStatus,'') IN ('awaiting_client_confirmation','awaiting_completion_confirmation','client_disputed','escalated')"; }
-        $stmt = $db->prepare("SELECT s.*, COALESCE(c.name, s.memberId) AS clientName, COALESCE(u.name, s.trainerId) AS trainerName FROM pt_sessions s LEFT JOIN students c ON (c.id = s.memberId OR c.studentId = s.memberId) AND c.institutionId = s.institutionId LEFT JOIN users u ON u.id = s.trainerId WHERE " . implode(' AND ', $where) . " ORDER BY s.sessionDate DESC, s.startTime DESC LIMIT 500");
+        $pagination = null;
+        $limitSql = 'LIMIT 500';
+        if (isset($_GET['page'])) {
+            require_once __DIR__ . '/../../includes/pagination.php';
+            $p = oxyfitListParams($_GET, ['sessionDate' => 's.sessionDate'], 'sessionDate');
+            $cnt = $db->prepare("SELECT COUNT(*) FROM pt_sessions s WHERE " . implode(' AND ', $where));
+            $cnt->execute($params);
+            $pagination = oxyfitListMeta($p, (int)$cnt->fetchColumn());
+            $limitSql = 'LIMIT ' . (int)$p['pageSize'] . ' OFFSET ' . (int)(($p['page'] - 1) * $p['pageSize']);
+        }
+        $stmt = $db->prepare("SELECT s.*, COALESCE(c.name, s.memberId) AS clientName, COALESCE(u.name, s.trainerId) AS trainerName FROM pt_sessions s LEFT JOIN students c ON (c.id = s.memberId OR c.studentId = s.memberId) AND c.institutionId = s.institutionId LEFT JOIN users u ON u.id = s.trainerId WHERE " . implode(' AND ', $where) . " ORDER BY s.sessionDate DESC, s.startTime DESC, s.id DESC {$limitSql}");
         $stmt->execute($params);
         $sessions = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         foreach ($sessions as &$s) {
@@ -133,7 +143,7 @@ function handleEnterprisePtRoutes($path, $method) {
             $s['confirmationStatus'] = $s['status'];
         }
         unset($s);
-        jsonResponse(['success' => true, 'sessions' => $sessions]);
+        jsonResponse(['success' => true, 'sessions' => $sessions] + ($pagination ? ['pagination' => $pagination] : []));
     }
 
     // ---------------- Schedule session ----------------

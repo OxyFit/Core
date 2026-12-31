@@ -293,6 +293,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
                 'q' => trim((string)($_GET['q'] ?? '')),
                 'limit' => (int)($_GET['limit'] ?? 200),
             ];
+            if (isset($_GET['page'])) jsonResponse(['success' => true] + oxyfitInvoiceListPage($db, $user, $filters, $_GET));
             jsonResponse(['success' => true, 'invoices' => oxyfitInvoiceList($db, $user, $filters)]);
         }
         if (!oxyfitInvoiceCan($user, 'create')) jsonError("403 Forbidden. Missing permission 'customer_invoices:create'.", 403);

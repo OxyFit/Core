@@ -143,6 +143,7 @@ function oxyfitExportQuery(array $user, array $spec): array {
     $params = [];
     $where = buildScopeWhere($user, 't', $params, $spec['filters']['branchId'], $ds['branch']);
     if ($spec['dataset'] === 'audit_logs') $where .= visibleLogsWhere($user, 't');
+    if (preg_match('/^([A-Za-z0-9_]+)\s+t\b/', (string)$ds['from'], $fromTable)) $where .= oxyfitExcludeDemoSql($fromTable[1], 't');
     if (!empty($ds['where'])) $where .= ' AND ' . $ds['where'];
     $f = $spec['filters'];
     if (!empty($ds['date'])) {

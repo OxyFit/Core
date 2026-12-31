@@ -46,15 +46,69 @@ function handleFinanceRoutes($path, $method) {
         jsonResponse(['success' => true, 'message' => "Receipt emailed to {$to}."]);
     }
 
+    // Server-side totals for the finance overview (period KPIs, six-month trend, per-branch revenue).
+    if ($path === '/financials/summary' && $method === 'GET') {
+        require_once __DIR__ . '/../../includes/pagination.php';
+        $user = requirePermission('financials', 'view');
+        $params = [];
+        $where = buildScopeWhere($user, '', $params, $_GET['branch'] ?? 'all');
+        $where = oxyfitListApplyDateRange($where, $params, $_GET, 'COALESCE(date, createdAt)');
+        $paid = "LOWER(COALESCE(status, '')) = 'paid'";
+        $st = $db->prepare("SELECT COUNT(*) AS receipts, COALESCE(SUM(COALESCE(finalPaid, amount)), 0) AS recorded, COALESCE(SUM(CASE WHEN {$paid} THEN COALESCE(finalPaid, amount) ELSE 0 END), 0) AS verifiedPaid, COALESCE(SUM(CASE WHEN {$paid} THEN 1 ELSE 0 END), 0) AS verifiedCount, COALESCE(SUM(discount), 0) AS discount FROM financials WHERE {$where}");
+        $st->execute($params);
+        $totals = array_map('floatval', $st->fetch(PDO::FETCH_ASSOC) ?: []);
+        $mParams = [];
+        $mWhere = buildScopeWhere($user, '', $mParams, $_GET['branch'] ?? 'all') . " AND {$paid} AND SUBSTR(COALESCE(date, createdAt), 1, 7) >= ?";
+        $mParams[] = date('Y-m', strtotime(date('Y-m-01') . ' -11 months'));
+        $ms = $db->prepare("SELECT SUBSTR(COALESCE(date, createdAt), 1, 7) AS month, SUM(COALESCE(finalPaid, amount)) AS total FROM financials WHERE {$mWhere} GROUP BY SUBSTR(COALESCE(date, createdAt), 1, 7)");
+        $ms->execute($mParams);
+        $monthly = [];
+        foreach ($ms->fetchAll(PDO::FETCH_ASSOC) as $r) $monthly[(string)$r['month']] = (float)$r['total'];
+        $bParams = [];
+        $bWhere = buildScopeWhere($user, '', $bParams, $_GET['branch'] ?? 'all') . " AND {$paid}";
+        $bWhere = oxyfitListApplyDateRange($bWhere, $bParams, $_GET, 'COALESCE(date, createdAt)');
+        $bs = $db->prepare("SELECT COALESCE(branchId, '') AS branchId, SUM(COALESCE(finalPaid, amount)) AS total, COUNT(*) AS receipts FROM financials WHERE {$bWhere} GROUP BY COALESCE(branchId, '')");
+        $bs->execute($bParams);
+        $byBranch = [];
+        foreach ($bs->fetchAll(PDO::FETCH_ASSOC) as $r) $byBranch[(string)$r['branchId']] = ['total' => (float)$r['total'], 'receipts' => (int)$r['receipts']];
+        jsonResponse(['success' => true, 'summary' => $totals + ['monthlyVerified' => $monthly, 'byBranch' => $byBranch]]);
+    }
+
+    // Single receipt by internal id or invoice number (same scope rules as the list).
+    if (preg_match('#^/financials/([A-Za-z0-9_.-]{1,80})$#', $path, $fm) && $method === 'GET' && $fm[1] !== 'summary') {
+        $user = requirePermission('financials', 'view');
+        $params = [];
+        $where = buildScopeWhere($user, '', $params, 'all');
+        $stmt = $db->prepare("SELECT * FROM financials WHERE ({$where}) AND (id = ? OR invoiceId = ?) LIMIT 1");
+        $stmt->execute(array_merge($params, [$fm[1], $fm[1]]));
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) jsonError('Receipt not found.', 404);
+        jsonResponse(['success' => true, 'financial' => $row]);
+    }
+
     // 1. Financials (Tuition, Admission, Exam & Other Income)
     if ($path === '/financials') {
         if ($method === 'GET') {
+            require_once __DIR__ . '/../../includes/pagination.php';
             $user = requirePermission('financials', 'view');
+            $p = oxyfitListParams($_GET, [
+                'date' => 'COALESCE(date, createdAt)', 'createdAt' => 'createdAt', 'amount' => 'COALESCE(finalPaid, amount)',
+                'studentName' => 'studentName', 'invoiceId' => 'invoiceId', 'status' => 'status', 'paymentMethod' => 'paymentMethod',
+            ], 'createdAt');
             $params = [];
             $where = buildScopeWhere($user, '', $params, $_GET['branch'] ?? 'all');
-            $stmt = $db->prepare("SELECT * FROM financials WHERE {$where} ORDER BY createdAt DESC");
-            $stmt->execute($params);
-            jsonResponse(['success' => true, 'financials' => $stmt->fetchAll()]);
+            $where = oxyfitListApplyDateRange($where, $params, $_GET, 'COALESCE(date, createdAt)');
+            foreach (['status' => 'status', 'method' => 'paymentMethod', 'studentId' => 'studentId', 'category' => 'category'] as $key => $col) {
+                $v = trim((string)($_GET[$key] ?? ''));
+                if ($v === '' || $v === 'all') continue;
+                $where .= " AND LOWER(COALESCE({$col}, '')) = ?";
+                $params[] = strtolower(substr($v, 0, 80));
+            }
+            $where = oxyfitListApplySearch($where, $params, $p['q'], ['invoiceId', 'id', 'studentName', 'studentId', 'category', 'paymentMethod', 'transactionRef']);
+            $page = oxyfitListPage($db, 'financials', $where, $params, $p);
+            $sum = $db->prepare("SELECT COALESCE(SUM(COALESCE(finalPaid, amount)), 0) AS recorded, COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, '')) = 'paid' THEN COALESCE(finalPaid, amount) ELSE 0 END), 0) AS verifiedPaid, COALESCE(SUM(discount), 0) AS discount FROM financials WHERE {$where}");
+            $sum->execute($params);
+            jsonResponse(['success' => true, 'financials' => $page['rows'], 'pagination' => $page['pagination'], 'totals' => array_map('floatval', $sum->fetch(PDO::FETCH_ASSOC) ?: [])]);
         }
         if ($method === 'POST') {
             $user = requirePermission('financials', 'create');

@@ -4,7 +4,136 @@
 
 This report closes the six-chunk programme. It states what was built, what was tested and how, and what is still outstanding. Every "Completed and tested" entry has an automated test that ran and passed on 2026-12-31; nothing is marked tested on the basis of appearance alone. Detailed evidence lives in the documents linked from each section.
 
-**Bottom line.** The application code is complete for everything that does not depend on an outside party. The automated suites pass (section 24), and backup and recovery were verified on this installation (section 27). It is **not yet production-ready**: no payment gateway, SMTP, WhatsApp or OIDC credentials were supplied, so no real transaction or message was sent. MySQL/MariaDB execution, physical-device UAT and a staging upgrade rehearsal on a copy of production data are also still outstanding (sections 29 and 30).
+**Bottom line.** See section G: **RELEASE CANDIDATE — EXTERNAL VERIFICATION PENDING**. Sections A–G record the production readiness verification of 2026-12-31. Sections 1–30 below are the Chunk 1–6 delivery record; where a figure there was superseded by this pass, the section says so.
+
+---
+
+## A. Executive summary
+
+The production readiness pass re-verified the Chunk 6 baseline independently, ran everything on three database engines, rehearsed an upgrade, measured the pagination work, and added monitoring. It found and fixed six real defects:
+
+- **Request-time migrations ran on every request.** That cost about 300 ms per request on MySQL and caused "database is locked" under parallel workers. Migrations now run when a build fingerprint changes (Known Limitations 65).
+- **Parallel SQLite writers failed instantly.** They now queue: transactions start as `IMMEDIATE` on PHP 8.4+, and two read cursors that held stale snapshots are closed.
+- **MySQL/MariaDB coupon over-redemption.** Ten simultaneous redemptions of one coupon for one invoice stored nine redemptions. Redemption now locks the coupon row and reads the latest committed redemptions, so exactly one is stored.
+- **Invoice-number contention.** Simultaneous invoices returned errors because a failed sequence insert was silently swallowed. Contention now retries and genuine errors propagate.
+- **Non-deterministic "oldest PT invoice".** Two invoices created in the same second could be consumed in either order. The invoice number is now the final tie-breaker.
+- **Cashfree timestamps.** The millisecond webhook timestamp check was fixed (carried over from the previous session; `test_refunds.php`).
+
+Everything that can be verified without an outside party has now been verified. Nothing has been verified against a real payment gateway, mail server, WhatsApp account or identity provider, because no credentials exist. No physical device or Safari test was possible here. A production-data upgrade rehearsal needs a sanitised copy of production.
+
+## B. Repository status
+
+| Repository | Branch | Commit before this pass | This pass |
+|---|---|---|---|
+| Local source (`Oxyfit_SaaS`) | `main` | `fdaaaf9` | The commit containing this report (see `git log`) |
+| [OxyFit/Core](https://github.com/OxyFit/Core) | `main` (only branch) | `314bc0c` | Mirrored from the local commit; tests, `public/`, `legal/` and `.agents/` are excluded as before |
+| [OxyFit/WWW](https://github.com/OxyFit/WWW) | `main` (only branch) | `8db301c` | No website changes in this pass |
+| [OxyFit/Docs](https://github.com/OxyFit/Docs) | `main` (only branch) | `40a94e1` | No public documentation changes in this pass |
+| [OxyFit/Legal](https://github.com/OxyFit/Legal) | `main` (only branch) | `48d3bbb` | Unchanged |
+| [OxyFit/Branding](https://github.com/OxyFit/Branding) | `main` (only branch) | `65b9096` | Unchanged; Excel templates byte-identical to all 8 copies in Core (invoice `e98bef54…`, payslip `dbec26ca…`) |
+
+No history was rewritten and nothing was force-pushed. The personal `origin` remote is not part of the delivery and was not pushed. The release zip excludes `config/app_key.php`, `config/local_dev_password.txt`, `config/database.php`, `config/installed.lock`, all `.sqlite` files, `.env` files, logs, WhatsApp sessions, uploaded files and backup contents. It keeps `config/database.php.example`, `config/app.php`, the `.htaccess` deny rules and the Brand Kit templates.
+
+## C. Test results
+
+Full tables are in `docs/TEST_RESULTS.md` section 0.
+
+| Area | Result |
+|---|---|
+| PHP suites, SQLite (20 suites) | 1,970 passed, 0 failed |
+| PHP suites, MySQL 8.0.46 (17 suites) | 1,640 passed, 0 failed |
+| PHP suites, MariaDB 10.6.28 (17 suites) | 1,640 passed, 0 failed |
+| Concurrency (simultaneous duplicate webhooks, coupon redemptions, invoice numbering and check-ins; 8-worker server) | 8/8 on each engine |
+| Upgrade rehearsal v2.1.0 → candidate (isolated containers) | 43/43 on MySQL 8.0.46 and on MariaDB 10.6.28 |
+| Negative security tests NEG-1 to NEG-12 | All pass on all three engines (`test_release_gates.php`) |
+| Role matrix, 12 roles | 48/48 on all three engines |
+| Backup and DR drill on this installation | 15/15; live database unchanged (SHA-256 before = after) |
+| Browser smoke, Chrome 159 / Edge 159 | 44/44 each |
+| Cross-browser flow, Firefox 162 (desktop plus phone and tablet emulation) | 13/13 |
+| UI audit, 12 roles × desktop, tablet, phone (Chrome) | 1,134 page views, 0 layout issues, 0 JavaScript errors |
+| Safari, physical phones and tablets | Not tested |
+| `npm audit` | 0 vulnerabilities |
+
+**Negative security tests (all automated):** NEG-1 cross-tenant access; NEG-2 cross-branch access; NEG-3 another trainer's PT session; NEG-4 another trainer's payslip (list, view, download, email, export); NEG-5 CRM access by trainer, member and staff; NEG-6 ID substitution in URLs and parameters; NEG-7 role deactivation and account disabling revoke live sessions; NEG-8 custom role cannot widen itself; NEG-9 exports without permission or across organisations; NEG-10 ROOT hidden and not reassignable by a tenant; NEG-11 Danger Zone limited to ROOT; NEG-12 GST report and exports unchanged by demo data.
+
+**Pagination (Known Limitations 58)**, measured with 5,000 members, 20,000 payments and 50,000 audit rows, before (`fdaaaf9`) and after:
+
+| Endpoint | Before | After |
+|---|---|---|
+| Payments list (`/api/financials`) | 12.8 MB, 64 ms | 32 KB per page (1.2 KB compressed), 9 ms |
+| Payments deep page | Not paginated (12.8 MB) | 32 KB, 34 ms |
+| Payments summary | Did not exist (404) | 20 ms |
+| Start-up data (`/api/db`) | 8.65 MB, 95 ms | 5.2 MB decoded, 128 KB compressed, 97 ms |
+
+The remaining 5.2 MB is the slim member directory, still loaded at start-up (partially resolved).
+
+## D. Integration status
+
+Full matrix, provider documentation review, blockers and step-by-step configuration: `docs/INTEGRATION_STATUS.md`.
+
+| Integration | Code implemented | Simulated tests | Sandbox credentials | Sandbox transaction | Webhook | Refund | Reconciliation | Production credentials | Production transaction |
+|---|---|---|---|---|---|---|---|---|---|
+| Stripe | Yes | Pass | No | No | No | No | No | No | No |
+| Razorpay | Yes | Pass | No | No | No | No | No | No | No |
+| Cashfree | Yes | Pass | No | No | No | No | No | No | No |
+| Paytm | Yes | Pass | No | No | No | No | No | No | No |
+| BillDesk | Yes (signing only; JWE encryption not implemented, blocker B3) | Pass | No | No | No | No | No | No | No |
+
+| Integration | Status |
+|---|---|
+| SMTP email | Implemented (profiles, test send, queue with retry, failure logging). No SMTP profile exists, so no email was sent. External blocker. |
+| WhatsApp (Meta Cloud API / bridge) | Implemented, consent-gated; no credentials. External blocker. |
+| OIDC / Google sign-in | Implemented; no identity provider configured. Not verified. |
+
+"Simulated tests" means stubbed provider HTTP written from the providers' published documentation. No real payment, refund, webhook, email, WhatsApp message or OIDC sign-in took place.
+
+## E. Limitations
+
+The complete register is `docs/KNOWN_LIMITATIONS.md` (items 1–67). These are the items that affect release:
+
+| ID | Description | Severity | Impact | Resolution | Status |
+|---|---|---|---|---|---|
+| 67 / 33 / 40 | No gateway, SMTP, WhatsApp or OIDC credentials; nothing verified externally | High (release gate) | Online payments, email and WhatsApp cannot be offered until verified | Configure sandbox credentials and run the sign-off in `INTEGRATION_STATUS.md` | Open (external) |
+| 63 | BillDesk requests signed but not JWE-encrypted | High for BillDesk only | BillDesk may reject requests | Confirm the merchant profile with BillDesk; add JWE if required. Keep BillDesk disabled until then | Open |
+| 1 | Upgrade not rehearsed on a copy of production data | High (release gate) | Unknown data-specific migration issues | Rehearse on a sanitised production copy with `tests/upgrade_rehearsal.php` procedure | Open (needs data) |
+| 64 / 60 / 5 | Safari and physical devices not tested; geolocation prompts not tested | Medium | Device-specific defects possible | Enable Safari remote automation; human UAT on iPhone, iPad and Android | Open |
+| 66 | Monitoring endpoints exist but are not wired to an alerting service | Medium | Failures go unnoticed | Configure per `OPERATIONS_RUNBOOK.md` | Open (operator) |
+| 3 / 13 | Production hostnames, TLS and cron not configured | High (deployment) | Geolocation, scheduled work and secure cookies need them | Host configuration | Open (operator) |
+| 58 | Member directory still loads at start-up | Medium | About 5 MB decoded (128 KB compressed) at 5,000 members | Front-end refactor of member pickers | Partially resolved |
+| 61 | SQLite concurrent writes need PHP 8.4+ | Medium | Lock errors on PHP 8.0–8.3 with SQLite | Use MySQL/MariaDB for multi-user production | Documented |
+| 62 | Dashboards count demo records; reports and exports exclude them | Low | Mixed demo and real figures on dashboards | Product owner decision | Decision needed |
+| 26 | Old fixed passwords in public Git history | High for old installs | Pre-change installations exposed until rotated | Rotate `root` and `admin` passwords | Documented |
+| 25 | Gateway credentials are platform-wide | Low | All tenants share one gateway account | Per-tenant configuration (future) | Open |
+| 52 | CSP allows inline scripts | Medium | Weaker XSS defence in depth | Remove inline handlers (future) | Open |
+| 10 | Legal and privacy review | High (compliance) | Compliance claims cannot be made | Qualified review | Open (external) |
+| 2 | MySQL/MariaDB runtime | — | — | All suites pass on MySQL 8.0.46 and MariaDB 10.6.28 | Resolved |
+| 65 | Migrations on every request | — | — | Fingerprint-gated migrations | Resolved |
+
+## F. Deployment readiness
+
+| Gate | Status |
+|---|---|
+| Automated suites on SQLite, MySQL 8.0.46, MariaDB 10.6.28 | Passed |
+| Concurrency and duplicate-write safety | Passed |
+| Upgrade, rollback and restore rehearsal (synthetic v2.1.0 data) | Passed |
+| Upgrade rehearsal on production data | Pending (needs a sanitised copy) |
+| Security regression (12 roles, NEG-1 to NEG-12) | Passed |
+| Backup and DR drill | Passed; RPO, RTO, retention and off-site policy in `OPERATIONS_RUNBOOK.md` section 3 |
+| Monitoring endpoints and incident runbook | Implemented and tested; external alerting not wired |
+| Payment gateways sandbox and production | Pending (no credentials) |
+| SMTP, WhatsApp, OIDC | Pending (no credentials) |
+| Safari and physical devices | Pending |
+| Production hosting, TLS, DNS, cron | Pending (operator) |
+| Legal review | Pending |
+| Production deployment | Not performed (no authorisation requested or given) |
+
+## G. Verdict
+
+**RELEASE CANDIDATE — EXTERNAL VERIFICATION PENDING**
+
+The code, tests, database compatibility, upgrade path, security regression, recovery drill and monitoring meet the release bar on what can be verified internally. It is not "production ready" because the gates in section F that depend on outside parties are open: no real payment, email, WhatsApp or sign-in provider has been exercised, no production-data rehearsal was possible, and Safari and physical devices are untested.
+
+---
 
 ## Commit references
 
@@ -248,6 +377,8 @@ These were run by driving a real headless Chrome session through the real login 
 
 Not performed: physical iOS or Android devices, Safari and Firefox, and real geolocation permission prompts.
 
+*Updated 2026-12-31 (production readiness pass):* Firefox 162 was added (13-step flow including phone and tablet emulation), and all browser runs were repeated on the final code; see section C. Safari and physical devices remain untested.
+
 ## 26. Performance
 
 `tests/perf_probe.php` loads the demo organisation plus 5,000 members, 20,000 payments, 2,500 enquiries and 50,000 audit rows, signs in, and times 13 endpoints seven times each on PHP's single-process development server:
@@ -264,6 +395,8 @@ Not performed: physical iOS or Android devices, Safari and Firefox, and real geo
 | Full data load (`/api/db`) | 89 ms | **8.7 MB** |
 
 Sign-in took 180 ms, including bcrypt. Response times are well within budget, but the payments list and the full data load return every row with no pagination. At this volume that means megabytes per load, which will be slow on mobile networks (Known Limitations 58). This is a development-server baseline, not a production load test.
+
+*Superseded 2026-12-31:* the payments list is now paginated on the server and the start-up load is slimmed and compressed. Before and after figures are in section C.
 
 ## 27. Backup and recovery verification
 
@@ -297,19 +430,19 @@ Rollback: `docs/BACKUP_AND_ROLLBACK.md` sections 4 and 5. Code rollback is prefe
 | SMTP provider with SPF and DKIM | Email invoices, notifications | Not supplied |
 | Meta WhatsApp Cloud API (business verification, templates) | WhatsApp messages | Awaiting provider approval and credentials |
 | OIDC or Google client | Single sign-on | Not supplied |
-| MySQL/MariaDB staging server | Runtime verification | Not available |
+| MySQL/MariaDB server | Runtime verification | Verified locally on MySQL 8.0.46 and MariaDB 10.6.28 (disposable containers); the production server version must be confirmed |
 | HTTPS hostnames and DNS | Production, browser geolocation | Not configured by this work |
 | Host cron | Reminders, reconciliation, background exports | Must be configured on the host |
 | Legal and accounting review | Policies, consent wording, invoice compliance | Pending |
 
 ## 30. Known limitations
 
-The complete list is in `docs/KNOWN_LIMITATIONS.md` (items 1–60). The most important are:
+The complete list is in `docs/KNOWN_LIMITATIONS.md` (items 1–67); the release-relevant items are tabulated in section E. The most important are:
 
 - No real payment, refund or message was sent (no credentials).
-- MySQL/MariaDB runtime and a production-copy upgrade rehearsal are outstanding.
-- No physical-device, Safari or Firefox testing.
-- Unpaginated payments list and full data load (8–13 MB at 5,000 members).
+- A production-copy upgrade rehearsal is outstanding (MySQL/MariaDB runtime is now verified).
+- No physical-device or Safari testing (Firefox is now covered).
+- The member directory still loads at start-up (the payments list is now paginated).
 - About 49 actions refetch the whole dataset after saving.
 - The CSP allows inline scripts.
 - Gateway credentials are platform-wide.

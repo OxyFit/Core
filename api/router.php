@@ -180,7 +180,7 @@ header('Expires: 0');
 // Every API path not explicitly public requires a live, non-expired session; unauthenticated
 // callers get a hard 401 before any route handler or data source is touched.
 $publicExactPaths = [
-    '/version', '/public/version', '/public/system-info',
+    '/version', '/public/version', '/public/system-info', '/public/health',
     '/public/form-token', '/public/branding', '/public/form-config', '/public/mobile-config',
     '/public/admissions', '/admissions',
     '/public/belt-exam', '/belt-exam',
@@ -193,7 +193,9 @@ $publicExactPaths = [
     '/auth/oidc/start', '/auth/oidc/callback', '/auth/oidc/exchange',
 ];
 $publicPrefixes = ['/public/verify-athlete', '/public/candidate-details'];
-$isPublicApiPath = in_array($path, $publicExactPaths, true) || $isPaymentCallbackPath || $isSignedMessagingCallback;
+// External monitors call operations health with X-Monitor-Token instead of a session; the handler verifies it.
+$isMonitorProbe = $path === '/admin/operations-health' && trim((string)($_SERVER['HTTP_X_MONITOR_TOKEN'] ?? '')) !== '';
+$isPublicApiPath = in_array($path, $publicExactPaths, true) || $isPaymentCallbackPath || $isSignedMessagingCallback || $isMonitorProbe;
 if (!$isPublicApiPath) {
     foreach ($publicPrefixes as $prefix) {
         if (strpos($path, $prefix) === 0) { $isPublicApiPath = true; break; }

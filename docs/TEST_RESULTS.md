@@ -3,7 +3,45 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 1. Automated test suites
+## 0. Production readiness verification (2026-12-31)
+
+**Engines:** SQLite 3 (PHP 8.6.0 PDO), MySQL 8.0.46 and MariaDB 10.6.28 (`10.6.28-MariaDB-ubu2204`), the last two in disposable local Docker containers. Command: `tests/run_all.sh`, with `OXYFIT_TEST_DB=mysql OXYFIT_TEST_MYSQL_PORT=… OXYFIT_TEST_MYSQL_PASS=…` for MySQL/MariaDB. Every suite creates and drops its own database.
+
+| Suite | SQLite | MySQL 8.0.46 | MariaDB 10.6.28 |
+|---|---|---|---|
+| `run_tests.php` | 374/374 | 374/374 | 374/374 |
+| `test_backup_restore_db.php` | 16/16 | 16/16 | 16/16 |
+| `test_concurrency.php` (parallel requests, 8 workers) | 8/8 | 8/8 | 8/8 |
+| `test_core_platform.php` | 142/142 | 142/142 | 142/142 |
+| `test_deployment_api.php` | 37/37 | 37/37 | 37/37 |
+| `test_deployment_engine.php` | 243/243 | SQLite only | SQLite only |
+| `test_enterprise.php` | 369/369 | 369/369 | 369/369 ¹ |
+| `test_enterprise_vapt.php` | 107/107 | 107/107 | 107/107 |
+| `test_fitness_platform.php` | 29/29 | 29/29 | 29/29 |
+| `test_gst.php` | 38/38 | 38/38 | 38/38 |
+| `test_hardening_regressions.php` | 129/129 | 129/129 | 129/129 |
+| `test_memberships.php` | 32/32 | 32/32 | 32/32 |
+| `test_migration_rbac.php` | 26/26 | 26/26 | 26/26 |
+| `test_monitoring.php` | 20/20 | 20/20 | 20/20 |
+| `test_operations.php` | 110/110 | 110/110 | 110/110 |
+| `test_refunds.php` | 103/103 | 103/103 | 103/103 |
+| `test_release_gates.php` (pagination + 12 negative security tests) | 52/52 | 52/52 | 52/52 |
+| `test_role_matrix.php` | 48/48 | 48/48 | 48/48 |
+| `test_security_policy.php` | 28/28 | SQLite only | SQLite only |
+| `test_setup_recovery.php` | 59/59 | SQLite only | SQLite only |
+| **Total** | **1,970** | **1,640** | **1,640** |
+
+¹ The final matrix run exposed a non-deterministic "oldest PT invoice" choice when two invoices were created in the same second (MariaDB returned them in either order). The invoice number was added as a tie-breaker in `oxyfitPtPickSessionInvoice`. The suite then passed 3/3 times on MariaDB and once each on MySQL 8 and SQLite.
+
+| Additional verification | Result |
+|---|---|
+| `tests/upgrade_rehearsal.php` (v2.1.0 → candidate) | MySQL 8.0.46: 43/43. MariaDB 10.6.28: 43/43 |
+| `scripts/verify_backup_restore.php` on this installation | 15/15; live database SHA-256 unchanged |
+| `tests/perf_probe.php` (5,000 members, 20,000 payments, 50,000 audit rows), before (`fdaaaf9`) and after | All 18 endpoints 200, all medians under 100 ms; payments page 12.8 MB → 32 KB |
+| `npm audit` (`tools/frontend`, `whatsapp-bridge`) | 0 vulnerabilities, production and dev dependencies |
+| Brand Kit Excel templates (invoice, payslip) | SHA-256 identical: 8 copies in Core, the Branding repository (`65b9096`) and the local Brand Kit source |
+
+## 1. Automated test suites (Chunk 6 baseline)
 
 | Suite | Command | Result |
 |---|---|---|

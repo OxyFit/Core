@@ -3468,6 +3468,9 @@ function applyLoadedData(data) {
   appState.users = data.users || [];
   appState.students = data.students || [];
   appState.financials = data.financials || [];
+  appState.financialsTotal = Number(data.financialsTotal ?? appState.financials.length);
+  appState.financialSummary = data.financialSummary || null;
+  appState.dataGeneration = (appState.dataGeneration || 0) + 1;
   appState.financialLedger = data.financialLedger || [];
   appState.expenses = data.expenses || [];
   appState.vendors = data.vendors || [];
@@ -4338,7 +4341,10 @@ function renderAdminFinanceHistory() {
     .slice()
     .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
   const cnt = document.getElementById('adm-fin-history-count');
-  if (cnt) cnt.textContent = `${rows.length} transaction${rows.length === 1 ? '' : 's'}`;
+  const totalRecorded = Number(appState.financialsTotal || 0);
+  if (cnt) cnt.textContent = totalRecorded > (appState.financials || []).length
+    ? `Latest ${rows.length} of ${totalRecorded.toLocaleString()} receipts`
+    : `${rows.length} transaction${rows.length === 1 ? '' : 's'}`;
   if (!rows.length) {
     body.innerHTML = '<tr><td colspan="7" class="px-3 py-6 text-center text-slate-400">No verified payments recorded yet.</td></tr>';
     return;
@@ -5160,13 +5166,38 @@ window.copyVerifyLink = async function (memberCode) {
   }
 };
 
+/**
+ * Directory rows from /api/db leave out profile-only fields. Fetches the full record (and the member's
+ * latest receipts) so profile and edit views never show or save a partial record.
+ */
+async function loadFullStudentRecord(student) {
+  const key = student.studentId || student.id;
+  const res = await apiFetch(`/api/students/history?studentId=${encodeURIComponent(key)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.student) throw new Error(data.error || 'The member profile could not be loaded.');
+  const full = { ...student, ...data.student, contactPhone: data.student.phone, contactEmail: data.student.email, profileLoaded: true };
+  const idx = (appState.students || []).findIndex(s => String(s.id) === String(full.id));
+  if (idx >= 0) appState.students[idx] = full;
+  return { student: full, financials: Array.isArray(data.financials) ? data.financials : null };
+}
+
 window.openStudentDetailsModal = async function (studentIdStr, options = {}) {
   const paymentCtx = options.paymentContext || null;
-  const student = (appState.students || []).find(s => String(s.id) === String(studentIdStr) || s.studentId === studentIdStr)
+  let student = (appState.students || []).find(s => String(s.id) === String(studentIdStr) || s.studentId === studentIdStr)
     || options.member
     || (paymentCtx && paymentCtx.student)
     || null;
   if (!student) return;
+  let historyFinancials = null;
+  if (!paymentCtx && student.profileLoaded === false) {
+    try {
+      const loaded = await loadFullStudentRecord(student);
+      student = loaded.student;
+      historyFinancials = loaded.financials;
+    } catch (e) {
+      showToast(e.message || 'Some profile details could not be loaded.', 'warning');
+    }
+  }
   appState.currentDetailStudentId = student.id || student.studentId;
   appState.currentProfilePaymentContext = paymentCtx;
 
@@ -5201,7 +5232,7 @@ window.openStudentDetailsModal = async function (studentIdStr, options = {}) {
   document.getElementById('sd-plan-fee').textContent = formatMoney(Number(student.monthlyFee || orgMonthlyFee()));
   const sInvoices = paymentCtx
     ? (Array.isArray(paymentCtx.invoices) ? paymentCtx.invoices : [])
-    : (appState.financials || []).filter(f => String(f.studentId) === String(student.studentId));
+    : (historyFinancials || (appState.financials || []).filter(f => String(f.studentId) === String(student.studentId)));
   const totalPaid = sInvoices.reduce((sum, f) => sum + (parseFloat(f.finalPaid ?? f.amount) || 0), 0);
   document.getElementById('sd-total-paid').textContent = formatMoney(totalPaid);
 
@@ -5361,9 +5392,18 @@ window.deleteStudent = async function (idStr) {
   }
 };
 
-window.openEditStudentModal = function (idStr) {
-  const student = appState.students.find(s => String(s.id) === String(idStr));
+window.openEditStudentModal = async function (idStr) {
+  let student = appState.students.find(s => String(s.id) === String(idStr));
   if (!student) return;
+  if (student.profileLoaded === false) {
+    try {
+      student = (await loadFullStudentRecord(student)).student;
+    } catch (e) {
+      // Opening the form on a partial record would blank the missing fields on save.
+      showToast(`${e.message || 'The member profile could not be loaded.'} Please try again.`, 'error');
+      return;
+    }
+  }
   document.getElementById('edit-student-id-hidden').value = student.id;
   document.getElementById('edit-student-name').value = student.name || '';
   document.getElementById('edit-student-gender').value = student.gender || 'Male';
@@ -5618,13 +5658,40 @@ const FIN_PERIOD_LABELS = { month: 'this month', 'last-month': 'last month', '90
 
 function finSalaryDate(s) { return s.paymentDate || (s.month ? `${s.month}-01` : s.createdAt); }
 
+/** Period totals come from the server so they cover every receipt, not only the rows loaded in the browser. */
+const finSummary = { key: '', data: null, pending: '' };
+function finSummaryKey() {
+  const range = finPeriodRange();
+  const p = new URLSearchParams({ branch: appState.activeBranchId || 'all' });
+  if (range) { p.set('from', range.from); p.set('to', range.to); }
+  return p.toString();
+}
+function loadFinanceSummary(key) {
+  const tag = `${key}#${appState.dataGeneration || 0}`;
+  if (finSummary.pending === tag) return;
+  finSummary.pending = tag;
+  apiFetch(`/api/financials/summary?${key}`)
+    .then(res => res.json().then(d => ({ ok: res.ok, d })).catch(() => ({ ok: false, d: {} })))
+    .then(({ ok, d }) => {
+      if (finSummary.pending !== tag) return;
+      finSummary.pending = '';
+      finSummary.key = tag;
+      finSummary.data = ok && d.summary ? d.summary : { error: d.error || 'Totals could not be loaded.' };
+      renderFinanceOverview();
+    })
+    .catch(() => { if (finSummary.pending === tag) { finSummary.pending = ''; finSummary.key = tag; finSummary.data = { error: 'Totals could not be loaded.' }; renderFinanceOverview(); } });
+}
+
 function renderFinanceOverview() {
   const range = finPeriodRange();
   const label = FIN_PERIOD_LABELS[appState.finPeriod || 'month'];
-  const fins = (appState.financials || []).filter(f => finInPeriod(f.date || f.createdAt, range));
+  const sKey = finSummaryKey();
+  const summary = finSummary.key === `${sKey}#${appState.dataGeneration || 0}` ? finSummary.data : null;
+  if (!summary) loadFinanceSummary(sKey);
   const exps = (appState.expenses || []).filter(e => finInPeriod(e.date || e.createdAt, range));
   const sals = (appState.staffSalaries || []).filter(x => finInPeriod(finSalaryDate(x), range));
-  const collected = fins.reduce((sum, f) => sum + (parseFloat(f.finalPaid ?? f.amount) || 0), 0);
+  const collected = summary && !summary.error ? Number(summary.verifiedPaid || 0) : 0;
+  const receiptCount = summary && !summary.error ? Number(summary.verifiedCount || 0) : 0;
   const spent = exps.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0) + sals.reduce((sum, x) => sum + (parseFloat(x.paidAmount ?? x.amount) || 0), 0);
   let dues = 0, dueCount = 0;
   (appState.students || []).filter(st => st.accountStatus !== 'inactive').forEach(st => {
@@ -5633,14 +5700,15 @@ function renderFinanceOverview() {
   });
   const net = collected - spent;
   const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-  setText('ledger-total-earnings', formatMoney(collected));
-  setText('fin-kpi-earn-sub', `${fins.length} receipt${fins.length === 1 ? '' : 's'} ${label}`);
+  setText('ledger-total-earnings', summary ? (summary.error ? '—' : formatMoney(collected)) : '…');
+  setText('fin-kpi-earn-sub', summary ? (summary.error ? summary.error : `${receiptCount} verified receipt${receiptCount === 1 ? '' : 's'} ${label}`) : 'Loading totals…');
   setText('ledger-total-expenses', formatMoney(spent));
   setText('fin-kpi-exp-sub', `${exps.length + sals.length} payment${exps.length + sals.length === 1 ? '' : 's'} ${label}`);
   setText('ledger-total-dues', formatMoney(dues));
   setText('fin-kpi-due-sub', `${dueCount} ${dueCount === 1 ? tTerm('member', 'member').toLowerCase() : tTerm('member_plural', 'members').toLowerCase()} with dues today`);
-  setText('ledger-net-balance', formatMoney(net));
-  setText('fin-kpi-net-sub', collected > 0 ? `${Math.round((net / collected) * 100)}% of collections ${label}` : `No collections ${label}`);
+  const totalsReady = summary && !summary.error;
+  setText('ledger-net-balance', totalsReady ? formatMoney(net) : (summary ? '—' : '…'));
+  setText('fin-kpi-net-sub', !totalsReady ? (summary ? 'Totals unavailable' : 'Loading totals…') : collected > 0 ? `${Math.round((net / collected) * 100)}% of collections ${label}` : `No collections ${label}`);
   const netEl = document.getElementById('ledger-net-balance');
   if (netEl) { netEl.classList.toggle('text-blue-700', net >= 0); netEl.classList.toggle('text-red-600', net < 0); }
 
@@ -5653,7 +5721,7 @@ function renderFinanceOverview() {
     months.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: d.toLocaleString(undefined, { month: 'short' }), inc: 0, exp: 0 });
   }
   const byKey = Object.fromEntries(months.map(m => [m.key, m]));
-  (appState.financials || []).forEach(f => { const m = byKey[String(f.date || f.createdAt || '').slice(0, 7)]; if (m) m.inc += parseFloat(f.finalPaid ?? f.amount) || 0; });
+  Object.entries((summary && summary.monthlyVerified) || {}).forEach(([k, v]) => { if (byKey[k]) byKey[k].inc += Number(v) || 0; });
   (appState.expenses || []).forEach(e => { const m = byKey[String(e.date || e.createdAt || '').slice(0, 7)]; if (m) m.exp += parseFloat(e.amount) || 0; });
   (appState.staffSalaries || []).forEach(x => { const m = byKey[String(finSalaryDate(x) || '').slice(0, 7)]; if (m) m.exp += parseFloat(x.paidAmount ?? x.amount) || 0; });
   const max = Math.max(1, ...months.map(m => Math.max(m.inc, m.exp)));
@@ -5679,7 +5747,7 @@ function setupFinanceControls() {
     rerenderFinance();
   });
   let t = null;
-  document.getElementById('fin-search-input')?.addEventListener('input', () => { clearTimeout(t); t = setTimeout(rerenderFinance, 150); });
+  document.getElementById('fin-search-input')?.addEventListener('input', () => { clearTimeout(t); t = setTimeout(rerenderFinance, 300); });
   document.getElementById('fin-kpi-grid')?.addEventListener('click', (e) => {
     const tile = e.target.closest('[data-fin-target]');
     if (!tile) return;
@@ -5701,19 +5769,103 @@ function rerenderFinance() {
   renderVendors();
 }
 
+/** Payments are paged on the server: period, search, status, sort and page size travel as query parameters. */
+const finPage = { page: 1, pageSize: 50, sort: 'createdAt', dir: 'desc', status: 'all', key: '', seq: 0, controller: null };
+const FIN_SORTS = { 'createdAt:desc': 'Newest first', 'createdAt:asc': 'Oldest first', 'amount:desc': 'Amount: high to low', 'amount:asc': 'Amount: low to high', 'studentName:asc': 'Member A–Z' };
+
+function finListQuery() {
+  const range = finPeriodRange();
+  const p = new URLSearchParams({ branch: appState.activeBranchId || 'all', page: String(finPage.page), pageSize: String(finPage.pageSize), sort: finPage.sort, dir: finPage.dir });
+  if (range) { p.set('from', range.from); p.set('to', range.to); }
+  const q = finQuery();
+  if (q) p.set('q', q);
+  if (finPage.status !== 'all') p.set('status', finPage.status);
+  return p;
+}
+
 function renderFinancials() {
   setupFinanceControls();
   renderFinanceOverview();
   const tbody = document.getElementById('financials-table-body');
   if (!tbody) return;
-  const q = finQuery();
-  const range = finPeriodRange();
-  const rows = (appState.financials || []).filter(f => finInPeriod(f.date || f.createdAt, range) &&
-    finMatches(q, f.invoiceId, f.id, f.studentName, f.studentId, f.category, f.paymentMethod));
+  let params = finListQuery();
+  const filterSig = (() => { const p = new URLSearchParams(params); p.delete('page'); return p.toString(); })();
+  if (finPage.filterSig !== undefined && filterSig !== finPage.filterSig && finPage.page !== 1) {
+    finPage.page = 1;
+    params = finListQuery();
+  }
+  finPage.filterSig = filterSig;
+  const key = params.toString();
+  if (key === finPage.key && finPage.controller) return;
+  finPage.key = key;
+  if (finPage.controller) finPage.controller.abort();
+  const controller = new AbortController();
+  finPage.controller = controller;
+  const seq = ++finPage.seq;
+  tbody.innerHTML = `<tr><td colspan="8" class="py-10 text-center text-slate-400"><span class="oxy-loading" role="status">Loading receipts…</span></td></tr>`;
+  apiFetch(`/api/financials?${key}`, { signal: controller.signal })
+    .then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (seq !== finPage.seq) return;
+      if (!res.ok || !data.success) throw new Error(data.error || `Receipts could not be loaded (HTTP ${res.status}).`);
+      finPage.lastRows = data.financials || [];
+      renderFinancialRows(tbody, finPage.lastRows, data.pagination || {}, data.totals || {});
+    })
+    .catch((err) => {
+      if (err && err.name === 'AbortError') return;
+      if (seq !== finPage.seq) return;
+      finPage.key = '';
+      tbody.innerHTML = `<tr><td colspan="8" class="py-10 text-center"><div class="oxy-state-error text-xs text-rose-700">${escHtml(err.message || 'Receipts could not be loaded.')}</div><button type="button" class="mt-2 oxy-btn oxy-btn-secondary oxy-btn-sm" onclick="finPage.key='';renderFinancials()">Retry</button></td></tr>`;
+      const pager = document.getElementById('fin-pager');
+      if (pager) pager.innerHTML = '';
+    })
+    .finally(() => { if (finPage.controller === controller) finPage.controller = null; });
+}
+
+window.finSetPage = function (patch) {
+  Object.assign(finPage, patch);
+  if (!('page' in patch)) finPage.page = 1;
+  renderFinancials();
+};
+
+function renderFinancialPager(pg, totals) {
+  const pager = document.getElementById('fin-pager');
+  if (!pager) return;
+  const total = Number(pg.total || 0);
+  const page = Number(pg.page || 1);
+  const pages = Number(pg.totalPages || 1);
+  const size = Number(pg.pageSize || finPage.pageSize);
+  const first = total ? (page - 1) * size + 1 : 0;
+  const last = Math.min(total, page * size);
+  const sortKey = `${finPage.sort}:${finPage.dir}`;
+  pager.innerHTML = `
+    <span>${total ? `Showing ${first.toLocaleString()}–${last.toLocaleString()} of ${total.toLocaleString()}` : 'No receipts'} • Verified ${escHtml(formatMoney(Number(totals.verifiedPaid || 0)))}</span>
+    <span class="oxy-row-actions">
+      <label class="sr-only" for="fin-status-filter">Status</label>
+      <select id="fin-status-filter" class="oxy-select text-xs" onchange="finSetPage({status:this.value})">
+        ${['all', 'paid', 'pending', 'failed', 'refunded'].map(s => `<option value="${s}" ${finPage.status === s ? 'selected' : ''}>${s === 'all' ? 'All statuses' : s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('')}
+      </select>
+      <label class="sr-only" for="fin-sort">Sort</label>
+      <select id="fin-sort" class="oxy-select text-xs" onchange="const [s,d]=this.value.split(':');finSetPage({sort:s,dir:d})">
+        ${Object.entries(FIN_SORTS).map(([k, v]) => `<option value="${k}" ${k === sortKey ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
+      <label class="sr-only" for="fin-page-size">Rows per page</label>
+      <select id="fin-page-size" class="oxy-select text-xs" onchange="finSetPage({pageSize:Number(this.value)})">
+        ${[25, 50, 100, 200].map(n => `<option value="${n}" ${n === size ? 'selected' : ''}>${n} / page</option>`).join('')}
+      </select>
+      <button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" ${page <= 1 ? 'disabled' : ''} onclick="finSetPage({page:${page - 1}})" aria-label="Previous page">Previous</button>
+      <span>Page ${page} of ${pages}</span>
+      <button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" ${page >= pages ? 'disabled' : ''} onclick="finSetPage({page:${page + 1}})" aria-label="Next page">Next</button>
+    </span>`;
+}
+
+function renderFinancialRows(tbody, rows, pg, totals) {
+  renderFinancialPager(pg, totals);
   if (rows.length === 0) {
-    tbody.innerHTML = (appState.financials || []).length === 0
-      ? renderEmptyStateRow(8, 'payments', 'No Financial Transactions', 'Click Record Payment to create an official invoice.')
-      : renderEmptyStateRow(8, 'filter_alt', 'No Matching Receipts', 'Try another period or search term.');
+    const filtered = finQuery() || finPage.status !== 'all' || (appState.finPeriod || 'month') !== 'all';
+    tbody.innerHTML = filtered
+      ? renderEmptyStateRow(8, 'filter_alt', 'No Matching Receipts', 'Try another period, status or search term.')
+      : renderEmptyStateRow(8, 'payments', 'No Financial Transactions', 'Click Record Payment to create an official invoice.');
     return;
   }
   tbody.innerHTML = rows.map(f => `
@@ -5961,9 +6113,17 @@ function showReceiptModal(inv, { org, canShare = true } = {}) {
   pushModalStack('payment-receipt-modal');
 }
 
-window.openReceiptModal = function (invoiceId) {
-  const inv = (appState.financials || []).find(f => String(f.id) === String(invoiceId) || String(f.invoiceId) === String(invoiceId));
-  if (!inv) { showToast(`Receipt ${invoiceId} is not in the current branch view. Open Finance, Ledger & Expenses to find it.`); return; }
+window.openReceiptModal = async function (invoiceId) {
+  const match = f => String(f.id) === String(invoiceId) || String(f.invoiceId) === String(invoiceId);
+  let inv = (finPage.lastRows || []).find(match) || (appState.financials || []).find(match);
+  if (!inv) {
+    try {
+      const res = await apiFetch(`/api/financials/${encodeURIComponent(invoiceId)}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.financial) inv = data.financial;
+    } catch (e) {}
+  }
+  if (!inv) { showToast(`Receipt ${invoiceId} could not be found in the branches you can access.`); return; }
   showReceiptModal(inv, { canShare: canUserAccessModule('financials', 'edit') || canUserAccessModule('financials', 'create') });
 };
 
@@ -6281,7 +6441,10 @@ function renderBranches() {
     const isTopDefault = idx === 0 || Number(b.isDefault) === 1 || branches.length === 1;
     const bStudents = (appState.students || []).filter(s => oxyfitBranchOrDefault(s.branchId) === code || oxyfitBranchOrDefault(s.branchId) === b.id);
     const bStaff = (appState.users || []).filter(u => oxyfitBranchOrDefault(u.branchId) === code || oxyfitBranchOrDefault(u.branchId) === b.id);
-    const rev = (appState.financials || []).filter(f => isVerifiedPaidFinancial(f) && (oxyfitBranchOrDefault(f.branchId) === code || oxyfitBranchOrDefault(f.branchId) === b.id)).reduce((s, f) => s + (parseFloat(f.finalPaid ?? f.amount) || 0), 0);
+    const byBranch = appState.financialSummary?.byBranch;
+    const rev = byBranch
+      ? Object.entries(byBranch).filter(([k]) => oxyfitBranchOrDefault(k) === code || oxyfitBranchOrDefault(k) === b.id).reduce((s, [, v]) => s + (Number(v.total) || 0), 0)
+      : (appState.financials || []).filter(f => isVerifiedPaidFinancial(f) && (oxyfitBranchOrDefault(f.branchId) === code || oxyfitBranchOrDefault(f.branchId) === b.id)).reduce((s, f) => s + (parseFloat(f.finalPaid ?? f.amount) || 0), 0);
     const exp = (appState.expenses || []).filter(e => oxyfitBranchOrDefault(e.branchId) === code).reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
 
     return `

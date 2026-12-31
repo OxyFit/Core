@@ -25,7 +25,15 @@ function oxyfitInventoryDispatch(PDO $db, string $path, string $method): void {
     if ($path === '/inventory/products') {
         if ($method === 'GET') {
             $user = requirePermission('inventory', 'view');
-            jsonResponse(['success' => true] + oxyfitInvProductList($db, $user, $_GET));
+            $list = oxyfitInvProductList($db, $user, $_GET);
+            if (isset($_GET['page'])) {
+                // Stock value and low-stock counts stay organisation-wide; only the rows are paged.
+                require_once __DIR__ . '/../../includes/pagination.php';
+                $p = oxyfitListParams($_GET, ['name' => 'name'], 'name', 'asc');
+                $list['pagination'] = oxyfitListMeta($p, count($list['products']));
+                $list['products'] = array_slice($list['products'], ($p['page'] - 1) * $p['pageSize'], $p['pageSize']);
+            }
+            jsonResponse(['success' => true] + $list);
         }
         if ($method === 'POST') {
             $user = requirePermission('inventory', 'create');

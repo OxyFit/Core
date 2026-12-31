@@ -49,7 +49,8 @@ function oxyfitDemoTableExists(PDO $db, string $table): bool {
             $st->execute([$table]);
             return (bool)$st->fetchColumn();
         }
-        $st = $db->prepare("SHOW TABLES LIKE ?");
+        // SHOW TABLES LIKE ? is rejected as a native prepared statement by MySQL and MariaDB.
+        $st = $db->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? LIMIT 1");
         $st->execute([$table]);
         return (bool)$st->fetchColumn();
     } catch (Throwable $e) {

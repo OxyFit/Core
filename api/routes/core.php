@@ -612,11 +612,14 @@ function handleCoreRoutes($path, $method) {
                     }
                 } catch (Throwable $e) {}
 
-                $students = array_map(function ($s) use ($feePaidByStudent) {
+                // Directory rows omit profile-only detail (address, identity documents, medical and emergency
+                // details); the profile and edit views load the full record from /api/students/history.
+                $profileOnly = array_flip(['address', 'city', 'state', 'pincode', 'govIdType', 'govIdNumber', 'documentsJson', 'medicalNotes', 'notes', 'emergName', 'emergPhone', 'emergRelation', 'parentName', 'firstName', 'middleName', 'lastName', 'admissionRef', 'accessBranchIdsJson', 'matHours', 'bloodGroup', 'demoBatchId']);
+                $students = array_map(function ($s) use ($feePaidByStudent, $profileOnly) {
+                    $s = array_diff_key($s, $profileOnly);
                     $s['contactPhone'] = $s['phone'];
                     $s['contactEmail'] = $s['email'];
-                    $s['emergencyContactPerson'] = $s['emergName'];
-                    $s['emergencyContactPhone'] = $s['emergPhone'];
+                    $s['profileLoaded'] = false;
                     $feeInfo = oxyfitComputeStudentFeeStatus($s, $feePaidByStudent[(string)($s['studentId'] ?? '')] ?? 0.0, date('Y-m-d'));
                     $s['feeStatusKey'] = $feeInfo['key'];
                     $s['feeStatusLabel'] = $feeInfo['label'];
@@ -673,9 +676,18 @@ function handleCoreRoutes($path, $method) {
             if (hasPermission($user, 'financials', 'view')) {
                 $fParams = [];
                 $fWhere = buildScopeWhere($user, '', $fParams, $requestedBranch);
-                $fStmt = $db->prepare("SELECT * FROM financials WHERE {$fWhere} ORDER BY createdAt DESC LIMIT 2000");
+                // Start-up carries only the latest receipts; the payments screen pages through GET /api/financials.
+                $fStmt = $db->prepare("SELECT * FROM financials WHERE {$fWhere} ORDER BY createdAt DESC LIMIT 100");
                 $fStmt->execute($fParams);
                 $financials = $fStmt->fetchAll();
+                $fAgg = $db->prepare("SELECT COALESCE(branchId, '') AS branchId, COUNT(*) AS receipts, SUM(CASE WHEN LOWER(COALESCE(status, '')) = 'paid' THEN COALESCE(finalPaid, amount) ELSE 0 END) AS total FROM financials WHERE {$fWhere} GROUP BY COALESCE(branchId, '')");
+                $fAgg->execute($fParams);
+                $financialsTotal = 0;
+                $financialSummary = ['byBranch' => []];
+                foreach ($fAgg->fetchAll() as $agg) {
+                    $financialsTotal += (int)$agg['receipts'];
+                    $financialSummary['byBranch'][(string)$agg['branchId']] = ['total' => (float)$agg['total'], 'receipts' => (int)$agg['receipts']];
+                }
 
                 $salParams = [];
                 $salWhere = buildScopeWhere($user, '', $salParams, $requestedBranch);
@@ -1144,6 +1156,8 @@ function handleCoreRoutes($path, $method) {
                 'attendance' => $attendance,
                 'staffAttendance' => $staffAttendance,
                 'financials' => $financials,
+                'financialsTotal' => $financialsTotal ?? count($financials),
+                'financialSummary' => $financialSummary ?? null,
                 'expenses' => $expenses,
                 'vendors' => $vendors,
                 'staffSalaries' => $staffSalaries,
@@ -1714,10 +1728,23 @@ function handleCoreRoutes($path, $method) {
         }
         // Strict separation: member accounts are never listed in staff/management directories.
         $where .= " AND LOWER(COALESCE(role,'')) NOT IN ('member','student','candidate')";
-        $orderSql = $isRootViewer
+        require_once __DIR__ . '/../../includes/pagination.php';
+        $defaultOrder = $isRootViewer
             ? "CASE WHEN LOWER(username) = 'root' THEN 0 WHEN LOWER(username) = 'admin' THEN 1 WHEN LOWER(role) IN ('admin','tenant_admin') THEN 2 ELSE 3 END ASC, createdAt DESC"
             : "CASE WHEN LOWER(username) = 'admin' THEN 0 WHEN LOWER(role) IN ('admin','tenant_admin') THEN 1 ELSE 2 END ASC, createdAt DESC";
-        $stmt = $db->prepare("SELECT id, institutionId, username, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, avatar, status, retiredAt, retiredBy, linkedStudentId, createdAt, lastLoginAt, permissions, userPermissionsJson, isSystemReserved, mustChangePassword, monthlySalary, staffId, approvalStatus, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectionReason FROM users WHERE {$where} ORDER BY {$orderSql}");
+        $p = oxyfitListParams($_GET, ['default' => '', 'name' => 'name', 'createdAt' => 'createdAt', 'role' => 'role', 'lastLoginAt' => 'lastLoginAt'], 'default', 'asc', 100);
+        $orderSql = $p['sort'] === 'default' ? $defaultOrder : "{$p['sortSql']} " . strtoupper($p['dir']) . ', id ASC';
+        foreach (['role' => 'role', 'status' => 'status'] as $key => $col) {
+            $v = strtolower(trim((string)($_GET[$key] ?? '')));
+            if ($v === '' || $v === 'all') continue;
+            $where .= " AND LOWER(COALESCE({$col}, '')) = ?";
+            $params[] = substr($v, 0, 60);
+        }
+        $where = oxyfitListApplySearch($where, $params, $p['q'], ['name', 'username', 'email', 'phone', 'staffId']);
+        $cnt = $db->prepare("SELECT COUNT(*) FROM users WHERE {$where}");
+        $cnt->execute($params);
+        $staffTotal = (int)$cnt->fetchColumn();
+        $stmt = $db->prepare("SELECT id, institutionId, username, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, avatar, status, retiredAt, retiredBy, linkedStudentId, createdAt, lastLoginAt, permissions, userPermissionsJson, isSystemReserved, mustChangePassword, monthlySalary, staffId, approvalStatus, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectionReason FROM users WHERE {$where} ORDER BY {$orderSql} LIMIT " . (int)$p['pageSize'] . ' OFFSET ' . (int)(($p['page'] - 1) * $p['pageSize']));
         $stmt->execute($params);
         $list = array_map(function ($u) {
             $u['permissions'] = is_string($u['permissions'] ?? null) ? (json_decode($u['permissions'], true) ?: []) : [];
@@ -1731,7 +1758,7 @@ function handleCoreRoutes($path, $method) {
             $u['isRejectedApproval'] = $u['approvalStatus'] === 'rejected';
             return $u;
         }, $stmt->fetchAll());
-        jsonResponse(['success' => true, 'users' => $list]);
+        jsonResponse(['success' => true, 'users' => $list, 'pagination' => oxyfitListMeta($p, $staffTotal)]);
     }
 
     if ($path === '/users/activity' && $method === 'GET') {

@@ -59,6 +59,6 @@ function oxyfitMaintenanceEnd(?string $runId = null, array $opts = []): void {
 
 /** API paths that stay available during maintenance (sign-in, version, status, the deployment console). */
 function oxyfitMaintenanceAllowedPath(string $path): bool {
-    if (in_array($path, ['/version', '/public/version', '/public/system-info', '/public/branding', '/login', '/login/mfa', '/logout', '/verify-session', '/auth/refresh'], true)) return true;
+    if (in_array($path, ['/version', '/public/version', '/public/system-info', '/public/health', '/admin/operations-health', '/public/branding', '/login', '/login/mfa', '/logout', '/verify-session', '/auth/refresh'], true)) return true;
     return strpos($path, '/deployment/') === 0 || $path === '/deployment';
 }

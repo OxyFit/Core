@@ -130,4 +130,13 @@ if (is_file(__DIR__ . '/../config/database.php') && is_file(__DIR__ . '/../confi
     }
 }
 
+if ($db) {
+    try {
+        require_once __DIR__ . '/../includes/services/monitoring.php';
+        oxyfitRecordCronHeartbeat($db, $jobStats);
+    } catch (Throwable $t) {
+        error_log('[Cron Heartbeat Error] ' . $t->getMessage());
+    }
+}
+
 echo "[{$timestamp}] OxyFit Cron Sync Completed (Processed: {$jobStats['processed']}, Succeeded: {$jobStats['succeeded']}, Failed: {$jobStats['failed']}, Workflows: {$wfStats['scheduledExecuted']}, DemoRestore: " . (!empty($demoStats['ran']) ? (string)$demoStats['status'] : 'skipped') . ", AutoUpgrade: {$autoUpgradeStats['status']}).\n";

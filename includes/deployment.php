@@ -2630,8 +2630,9 @@ function oxyfitDeploymentBackupDatabaseMysql(PDO $pdo, string $destFile, array $
             ];
             if (!$firstTable) fwrite($fh, ',');
             $firstTable = false;
+            // Header ends in "rows":[]} — dropping "]}" leaves the rows array open for streaming.
             $prefix = substr(json_encode($header, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 0, -2);
-            fwrite($fh, $prefix . '[');
+            fwrite($fh, $prefix);
             $stmt = $pdo->query('SELECT * FROM ' . $quoted);
             $firstRow = true;
             while ($row = $stmt->fetch(PDO::FETCH_NUM)) {
@@ -3058,12 +3059,20 @@ function oxyfitDeploymentRestoreDatabaseFromBackup(array $manifest, string $back
                     $quotedCols = implode(', ', array_map(fn($c) => oxyfitDeploymentQuoteIdentifier($c, 'mysql'), $columns));
                     $placeholders = implode(', ', array_fill(0, count($columns), '?'));
                     $insert = $pdo->prepare("INSERT INTO {$quotedTable} ({$quotedCols}) VALUES ({$placeholders})");
-                    foreach (($table['rows'] ?? []) as $row) {
-                        $values = [];
-                        foreach ((array)$row as $cell) {
-                            $values[] = $cell === null ? null : base64_decode((string)$cell, true);
+                    // CREATE TABLE commits implicitly, so each table's rows get their own transaction.
+                    $pdo->beginTransaction();
+                    try {
+                        foreach (($table['rows'] ?? []) as $row) {
+                            $values = [];
+                            foreach ((array)$row as $cell) {
+                                $values[] = $cell === null ? null : base64_decode((string)$cell, true);
+                            }
+                            $insert->execute($values);
                         }
-                        $insert->execute($values);
+                        $pdo->commit();
+                    } catch (Throwable $rowErr) {
+                        if ($pdo->inTransaction()) $pdo->rollBack();
+                        throw $rowErr;
                     }
                 }
             } finally {

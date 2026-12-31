@@ -606,7 +606,7 @@ function oxyfitPtPickSessionInvoice(PDO $db, string $institutionId, string $memb
         return (string)$inv['id'];
     }
     if ($memberId === '') return null;
-    $st = $db->prepare("SELECT id, institutionId FROM pt_client_invoices WHERE institutionId = ? AND memberId = ? AND status IN ('issued','partial','paid') ORDER BY COALESCE(issueDate, createdAt) ASC, createdAt ASC LIMIT 50");
+    $st = $db->prepare("SELECT id, institutionId FROM pt_client_invoices WHERE institutionId = ? AND memberId = ? AND status IN ('issued','partial','paid') ORDER BY COALESCE(issueDate, createdAt) ASC, createdAt ASC, invoiceNo ASC LIMIT 50");
     $st->execute([$institutionId, $memberId]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $inv) {
         if (oxyfitPtInvoiceSessionBalance($db, $inv)['available'] > 0) return (string)$inv['id'];
