@@ -4824,12 +4824,12 @@ function oxyfitDeploymentCleanReset(array $opts = []): array {
     $reservedDefaults = oxyfitReservedAccountDefaults();
     $rootPassword = trim((string)($provision['rootPassword'] ?? ''));
     $adminPassword = trim((string)($provision['adminPassword'] ?? ''));
-    if ($rootPassword === '') { $rootPassword = $reservedDefaults['root']['default_password']; }
-    if ($adminPassword === '') { $adminPassword = $reservedDefaults['admin']['default_password']; }
-    $generatedRoot = false;
-    $generatedAdmin = false;
+    $generatedRoot = $rootPassword === '';
+    $generatedAdmin = $adminPassword === '';
+    if ($generatedRoot) { $rootPassword = oxyfitGenerateInitialPassword(); }
+    if ($generatedAdmin) { $adminPassword = oxyfitGenerateInitialPassword(); }
     if (strlen($rootPassword) < 8) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 8 characters long for clean reset.'];
-    if (strlen($adminPassword) < 6) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 6 characters long.'];
+    if (strlen($adminPassword) < 8) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 8 characters long.'];
     $runId = 'reset_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
     $startedAt = date('c');
     $run = [
@@ -4950,8 +4950,8 @@ function oxyfitDeploymentCleanReset(array $opts = []): array {
             'adminName' => $adminName,
             'adminEmail' => $adminEmail,
             'forceReset' => true,
-            'requireChange' => !empty($provision['requirePasswordChange']),
-            'requireRootChange' => !empty($provision['requireRootPasswordChange']),
+            'requireChange' => $generatedAdmin || !empty($provision['requirePasswordChange']),
+            'requireRootChange' => $generatedRoot || !empty($provision['requireRootPasswordChange']),
             'customerInstall' => true,
         ]);
 

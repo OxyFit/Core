@@ -1769,7 +1769,7 @@ if ($isDemoHost) {
                 <button type="button" data-perm="forms:delete" onclick="archiveCurrentForm()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-red-700 text-xs font-semibold" id="forms-archive-btn">Archive</button>
                 <button type="button" data-perm="forms:edit" onclick="toggleCurrentFormClosed()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold" id="forms-close-btn">Close Form</button>
                 <button type="button" data-perm="forms:publish" onclick="publishCurrentForm()" class="action-btn-write px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold" id="forms-publish-btn">Publish</button>
-                <button type="button" data-perm="forms:edit" onclick="saveCurrentForm()" class="action-btn-write px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold" id="forms-save-btn">Save Form</button>
+                <button type="button" data-perm="forms:create|forms:edit" onclick="saveCurrentForm()" class="action-btn-write px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold" id="forms-save-btn">Save Form</button>
               </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -1802,7 +1802,8 @@ if ($isDemoHost) {
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-timezone">Timezone</label><input id="fb-timezone" type="text" list="fb-tz-list" class="w-full" placeholder="UTC" /><datalist id="fb-tz-list"><option value="UTC"></option><option value="Asia/Kolkata"></option><option value="Asia/Dubai"></option><option value="Europe/London"></option><option value="Europe/Berlin"></option><option value="America/New_York"></option><option value="America/Chicago"></option><option value="America/Los_Angeles"></option><option value="Australia/Sydney"></option><option value="Asia/Singapore"></option></datalist></div>
                 <div><label class="block font-semibold text-slate-600 mb-1" for="fb-max-submissions">Max submissions (0 = unlimited)</label><input id="fb-max-submissions" type="number" min="0" max="1000000" step="1" value="0" class="w-full" /></div>
                 <label class="inline-flex items-center gap-2 font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" id="fb-one-per-member" class="accent-red-600" /> One response per signed-in member (or per email for guests)</label>
-                <label class="inline-flex items-center gap-2 font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" id="fb-create-crm-lead" class="accent-red-600" /> Create a CRM enquiry from each response (uses the form's name, email and phone fields; repeat visitors are added to their existing enquiry)</label>
+                <label class="inline-flex items-center gap-2 font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" id="fb-create-crm-lead" class="accent-red-600" /> Create a CRM enquiry from each response (uses the fields mapped to name, email and phone; repeat visitors are added to their existing enquiry)</label>
+                <div class="sm:col-span-2"><label class="block font-semibold text-slate-600 mb-1" for="fb-purpose">Form purpose (where responses go)</label><select id="fb-purpose" class="w-full"><option value="general">General: responses only</option><option value="enquiry">Enquiry: create a CRM lead</option><option value="membership_registration">Membership registration: pending application for staff approval</option><option value="feedback">Feedback</option><option value="pt_assessment">PT assessment: attach to the member's PT profile (sign-in required)</option><option value="staff_onboarding">Staff onboarding: linked to the staff account (sign-in required)</option><option value="custom_workflow">Custom workflow</option></select></div>
                 <div class="sm:col-span-4 text-[11px] text-slate-500">Forms stay available until closed/unpublished or the end date passes. When a start time is in the future, or a cap/expiry is reached, visitors see a clear message and the backend rejects late responses automatically.</div>
               </div>
             </details>
@@ -4174,7 +4175,7 @@ if ($isDemoHost) {
             </div>
             <form id="security-policy-form" class="space-y-4 text-xs" onsubmit="return false;">
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <div><label class="font-semibold text-slate-700 block mb-1">Min password length</label><input type="number" id="sec-min-length" min="6" max="64" class="w-full" /></div>
+                <div><label class="font-semibold text-slate-700 block mb-1">Min password length</label><input type="number" id="sec-min-length" min="8" max="64" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">ROOT min length</label><input type="number" id="sec-root-min-length" min="8" max="64" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Password history (users)</label><input type="number" id="sec-history" min="0" max="20" class="w-full" /></div>
                 <div><label class="font-semibold text-slate-700 block mb-1">Password history (ROOT)</label><input type="number" id="sec-root-history" min="0" max="20" class="w-full" /></div>

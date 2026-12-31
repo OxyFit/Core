@@ -4,7 +4,7 @@
 
 **Status key:** **Done** = completed and tested · **Credentials** = awaiting external credentials · **Partial** = partially implemented · **Not done** = not implemented · **Blocked** = blocked
 
-**Overall verdict:** not production-ready yet. The automated evidence is strong (1,415 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 696 page views), but live payment gateways, MySQL staging rehearsal, physical-device UAT and several items below remain open.
+**Overall verdict:** not production-ready yet. The automated evidence is strong (1,476 PHP checks and 35 browser checks, 0 failures; UI layout audit with 0 issues over 714 page views), but live payment gateways, MySQL staging rehearsal, physical-device UAT and several items below remain open.
 
 ---
 
@@ -12,12 +12,12 @@
 
 | Suite | Result |
 |---|---|
-| `tests/run_tests.php` (HTTP integration) | 301 passed, 0 failed |
-| `tests/test_core_platform.php` (this pass) | 133 passed, 0 failed |
+| `tests/run_tests.php` (HTTP integration) | 324 passed, 0 failed |
+| `tests/test_core_platform.php` (this pass) | 134 passed, 0 failed |
 | `tests/test_refunds.php` | 76 passed, 0 failed |
 | `tests/test_gst.php` | 38 passed, 0 failed |
-| `tests/test_enterprise.php` | 237 passed, 0 failed |
-| `tests/test_enterprise_vapt.php` | 103 passed, 0 failed |
+| `tests/test_enterprise.php` | 270 passed, 0 failed |
+| `tests/test_enterprise_vapt.php` | 107 passed, 0 failed |
 | `tests/test_deployment_engine.php` | 232 passed, 0 failed |
 | `tests/test_hardening_regressions.php` | 128 passed, 0 failed |
 | `tests/test_setup_recovery.php` | 59 passed, 0 failed |
@@ -26,7 +26,7 @@
 | `tests/test_migration_rbac.php` | 26 passed, 0 failed |
 | `tests/test_security_policy.php` | 16 passed, 0 failed |
 | `tests/browser_smoke.mjs` (headless Chrome) | 35 passed, 0 failed |
-| `tests/ui_audit.mjs` (headless Chrome, 7 roles × desktop/tablet/phone) | 696 page views, 0 issues |
+| `tests/ui_audit.mjs` (headless Chrome, 7 roles × desktop/tablet/phone) | 714 page views, 0 issues |
 
 `php -l` passed on every tracked and new PHP file; `node --check` passed on `app.js`, `assets/enterprise.js`, `assets/enterprise-modules.js` and `tests/browser_smoke.mjs`.
 
@@ -52,7 +52,7 @@ New routes (analytics, board, stages, lead-code format, coupons, Danger Zone, pa
 - The sidebar lists only workspace sections the server will open for the user. `GET /api/enterprise/access` returns a per-section map computed with the same checks as each section's route (`oxyfitPtFinCan`, `oxyfitPayrollCanManage`, `oxyfitInvoiceCan`, `oxyfitEntCan`, `rbac:view`, audit access). The client hides a section unless both its own rule and the server allow it. Previously branch managers saw PT Finance and Payroll periods, front desk saw PT Finance and Customer Invoices, and global managers saw Custom Roles, all of which then failed with 403.
 - Every page in every role has a left-aligned header with icon, title and subtitle; actions sit on the right. Added for the six member portal sections, Deployment & Upgrades and Demo Data Management, and for the access-denied and error states of workspace modules.
 - Layout fixes: the Attendance filter card wraps below 1280px instead of overflowing on tablet; the log retention controls wrap on phone and tablet so "Prune Expired" stays on screen; settings section titles are no longer centred.
-- Evidence: `tests/ui_audit.mjs` signs in as root, admin, global manager, branch manager, staff, front desk and member on a throwaway database and opens every visible sidebar destination at desktop, tablet and phone sizes (696 page views, 0 issues); browser smoke checks for no nested nav, single active item, collapse/expand and persistence after reload.
+- Evidence: `tests/ui_audit.mjs` signs in as root, admin, global manager, branch manager, staff, front desk and member on a throwaway database and opens every visible sidebar destination at desktop, tablet and phone sizes (714 page views, 0 issues); browser smoke checks for no nested nav, single active item, collapse/expand and persistence after reload.
 
 Physical-device testing and browsers other than Chrome were not done. The audit measures layout geometry; it does not judge visual design.
 
@@ -177,6 +177,15 @@ The public IP display was removed. The live clock is plain bottom-right text `UT
 - VAPT regression suites pass.
 - **Not done:** load or performance benchmarking on production-size data, live MySQL/MariaDB execution, and an external penetration test.
 
+## 29. Chunk 2: administration, tenancy, RBAC, CRM and forms
+
+- **ROOT identity — Done.** ROOT displays as `ROOT`, is excluded from CRM owner, closer, contributor, handover and team lists, and cannot be credited with a conversion.
+- **Secure provisioning — Done.** Fixed built-in passwords were removed; setup and clean reset use supplied or random temporary passwords that must be changed at first sign-in. The old passwords remain in public Git history, so existing installations must rotate them.
+- **Tenancy — Partial.** Data isolation is enforced and tested; the obsolete Institutions UI was already removed (section 23). Payment gateway credentials are still platform-wide.
+- **RBAC — Partial.** Team managers must be CRM-assignable users of the same tenant; handovers check ownership; won-lead handover is restricted to managers; commission configuration has its own permission. Menu hiding is not relied on: every new route checks permissions on the server. No full IDOR re-audit of every legacy route was done in this pass.
+- **CRM — Done for the listed items.** Conversion records with closer, original owner, contributors and commission; reversal on reopening; commission policies; team distribution rules and targets; new automation triggers with a cron-driven scan; branch, lost-reason, forecast, commission and target reports; branch and last activity on pipeline cards. Not built: commission payout, a conversations inbox and automatic distribution of new leads.
+- **Form builder — Done for the listed items.** One engine (`api/routes/platform_modules.php` plus `form.php`) with new field types, page breaks, conditional sections and pages, field mapping, purposes routed to CRM, pending membership applications, PT profiles and staff onboarding, server-side validation and a My Forms page. Feedback submissions are tagged only.
+
 ---
 
 ## Defects found and fixed during verification
@@ -188,6 +197,8 @@ The public IP display was removed. The live clock is plain bottom-right text `UT
 - Kanban filter toolbar and coupon table layouts were broken at desktop width.
 - Follow-ups & Calendar failed for Front Desk, Staff and the "Mine" filter with an SQL syntax error (unprefixed column clauses in `oxyfitCrmFollowupList`).
 - Database errors reached the browser verbatim (for example `SQLSTATE[HY000] … syntax error`) because `PDOException` is a `RuntimeException` and route handlers echoed exception messages. `oxyfitPublicErrorMessage` now logs database errors server-side and returns a generic message at all 67 route sites; the core suite fails if a route returns a raw exception message again.
+- Winning a lead with an invalid closer (for example ROOT) saved the won stage before rejecting the closer, leaving a won lead with no conversion record. The closer is now validated before any change is saved.
+- Forms saved as a bare list of fields lost all fields when loaded, the Save button was hidden from users with only create permission, and adding a page did not move later fields to it.
 
 ## Required before production
 

@@ -841,8 +841,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     if ($provision['rootPassword'] !== '' && strlen($provision['rootPassword']) < 8) {
         setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to use the platform default password).'], 400);
     }
-    if ($provision['adminPassword'] !== '' && strlen($provision['adminPassword']) < 6) {
-        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 6 characters long (or leave blank to use the platform default password).'], 400);
+    if ($provision['adminPassword'] !== '' && strlen($provision['adminPassword']) < 8) {
+        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to generate a temporary password).'], 400);
     }
     if ($provision['appBaseUrl'] !== '' && function_exists('oxyfitValidateSetupHost')) {
         $urlCheck = oxyfitValidateSetupHost($provision['appBaseUrl'], $provision['isDemo']);
@@ -1476,14 +1476,16 @@ $sqliteFileInput = setup_resolve_sqlite_path($sqliteFileRaw);
 
 require_once __DIR__ . '/includes/provisioning.php';
 $reservedDefaults = oxyfitReservedAccountDefaults();
-// The two built-in accounts are auto-provisioned with permanent identities and
-// platform-specified default passwords. No account form fields are collected.
+// The two built-in accounts are auto-provisioned with permanent identities and one-time
+// temporary passwords (operator-supplied via environment, otherwise randomly generated).
+// They are delivered only through the one-time credentials download and must be changed
+// at first sign-in. No account form fields are collected.
 $rootName = $reservedDefaults['root']['name'];
 $rootEmail = $reservedDefaults['root']['email'];
-$rootPass = $reservedDefaults['root']['default_password'];
+$rootPass = getEnvCredential('OXYFIT_ROOT_PASSWORD') ?: oxyfitGenerateInitialPassword();
 $adminName = $reservedDefaults['admin']['name'];
 $adminEmail = $reservedDefaults['admin']['email'];
-$adminPass = $reservedDefaults['admin']['default_password'];
+$adminPass = getEnvCredential('OXYFIT_ADMIN_PASSWORD') ?: oxyfitGenerateInitialPassword();
 // Organisation/tenant and module selection sections are not part of first-run setup.
 // Fresh installs always start with the standard OxyFit default organisation and
 // category defaults; these can still be refined later in Administration settings.
@@ -1757,8 +1759,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            // Auto-provision both built-in accounts with permanent identities and
-            // platform default passwords. Customer installs never use localhost dev passwords.
+            // Auto-provision both built-in accounts with permanent identities and temporary
+            // passwords that must be changed at first sign-in. Customer installs never use
+            // localhost dev passwords.
             ensureReservedAccounts($pdo, [
                 'rootPassword' => $rootPass,
                 'rootName' => $rootName,
@@ -1767,8 +1770,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'adminName' => $adminName,
                 'adminEmail' => $adminEmail,
                 'forceReset' => true,
-                'requireChange' => false,
-                'requireRootChange' => false,
+                'requireChange' => true,
+                'requireRootChange' => true,
                 'customerInstall' => true,
             ]);
 
@@ -1852,7 +1855,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 error_log('[Setup Host Binding] ' . $hostEx->getMessage());
             }
 
-            // Post-install credential verification: prove the default passwords actually work now
+            // Post-install credential verification: prove the temporary passwords actually work now
             $credChecks = [];
             foreach ([
                 ['root', 'root', $rootPass],
@@ -2371,7 +2374,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </div>
                     <div>
                       <label for="reset-root-pass" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator password</label>
-                      <input type="password" id="reset-root-pass" name="reset_root_pass" autocomplete="new-password" placeholder="Blank = platform default · min 8 characters" class="w-full font-mono" />
+                      <input type="password" id="reset-root-pass" name="reset_root_pass" autocomplete="new-password" placeholder="Blank = random temporary password · min 8 characters" class="w-full font-mono" />
                     </div>
                     <div>
                       <label for="reset-admin-email" class="block text-xs font-semibold text-slate-700 mb-1">Administrator email</label>
@@ -2379,7 +2382,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </div>
                     <div>
                       <label for="reset-admin-pass" class="block text-xs font-semibold text-slate-700 mb-1">Administrator password</label>
-                      <input type="password" id="reset-admin-pass" name="reset_admin_pass" autocomplete="new-password" placeholder="Blank = platform default · min 6 characters" class="w-full font-mono" />
+                      <input type="password" id="reset-admin-pass" name="reset_admin_pass" autocomplete="new-password" placeholder="Blank = random temporary password · min 8 characters" class="w-full font-mono" />
                     </div>
                     <div class="md:col-span-2 flex flex-wrap items-center gap-4">
                       <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-admissions" value="admissions" checked class="text-red-600" /> <span>Admissions module</span></label>
@@ -2517,7 +2520,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           </div>
 
           <div class="p-4 bg-white rounded-[12px] border border-slate-200 text-[11px] text-slate-600">
-            <strong class="text-slate-800">Post-install security:</strong> the installer is locked and redirects away from this page. Sign in with your administrator account, change the platform default passwords after first sign-in, review <strong>System → Demo Data Management</strong> if you imported demo data, and keep the credentials backup in a safe place.
+            <strong class="text-slate-800">Post-install security:</strong> the installer is locked and redirects away from this page. Sign in with your administrator account, you will be asked to replace each temporary password at first sign-in, review <strong>System → Demo Data Management</strong> if you imported demo data, and keep the credentials backup in a safe place.
           </div>
 
           <div class="text-center pt-1">

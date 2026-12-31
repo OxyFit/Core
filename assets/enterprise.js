@@ -914,6 +914,11 @@
     } catch (e) { return []; }
   }
 
+  function branchLabelJs(code) {
+    var b = branchesList().filter(function (x) { return x && (x.code || x.branchId || x.id) === code; })[0];
+    return b && b.name ? b.name + (b.name !== code ? ' (' + code + ')' : '') : String(code || '—');
+  }
+
   function branchOptions(selectedVal, opts) {
     opts = opts || {};
     var list = branchesList();
@@ -2337,12 +2342,28 @@
   /* =====================================================================
    * 4. CRM: Teams, custom fields, campaigns (setup)
    * ===================================================================== */
+  var TEAM_RULES = [{ value: 'manual', label: 'Manual (first active member)' }, { value: 'round_robin', label: 'Round robin' }, { value: 'least_loaded', label: 'Least loaded' }];
+  function teamSettingsFields(t) {
+    t = t || {};
+    return field('Lead distribution', selectHtml('distributionRule', TEAM_RULES, t.distributionRule || 'manual')) +
+      field('Target period', selectHtml('targetPeriod', [{ value: 'monthly', label: 'Monthly' }, { value: 'quarterly', label: 'Quarterly' }, { value: 'yearly', label: 'Yearly' }], t.targetPeriod || 'monthly')) +
+      field('Lead target', inputHtml('targetLeads', t.targetLeads || 0, { type: 'number', min: 0 })) +
+      field('Won target', inputHtml('targetWon', t.targetWon || 0, { type: 'number', min: 0 })) +
+      field('Revenue target (INR)', inputHtml('targetValue', t.targetValue || 0, { type: 'number', min: 0, step: '0.01' }));
+  }
+  function teamSettingsBody(vals) {
+    return {
+      distributionRule: vals.distributionRule || 'manual', targetPeriod: vals.targetPeriod || 'monthly',
+      targetLeads: Number(vals.targetLeads || 0), targetWon: Number(vals.targetWon || 0), targetValue: Number(vals.targetValue || 0)
+    };
+  }
+
   async function renderCrmTeams() {
     var res = await entApi('/enterprise/crm/teams' + qs({ branch: activeBranchFilter() || 'all' }));
     var teams = res.teams || [];
     var canCreate = entCan('crm_teams', 'create');
     var canManage = entCan('crm_teams', 'manage');
-    var html = pageHeader('Sales Teams', 'Multiple sales teams with branch scope, team managers and member rosters.',
+    var html = pageHeader('Sales Teams', 'Sales teams with branch scope, managers, member rosters, lead distribution rules and targets.',
       (canCreate ? '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="crmTeamNew"><span class="material-symbols-outlined text-sm">add</span> New Team</button>' : ''));
 
     if (!teams.length) {
@@ -2359,7 +2380,14 @@
           canManage && m.userId ? '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="crmTeamRemoveMember" data-team="' + esc(t.id) + '" data-user="' + esc(m.userId) + '" data-name="' + esc(m.userName || m.userId) + '">Remove</button>' : ''
         ];
       });
-      var membersHtml = tableHtml(['Member', 'Role', 'Team role', 'Status', ''], memberRows, { empty: 'No members in this team yet.' });
+      var ruleLabel = (TEAM_RULES.filter(function (o) { return o.value === (t.distributionRule || 'manual'); })[0] || TEAM_RULES[0]).label;
+      var targets = [];
+      if (Number(t.targetLeads)) targets.push(esc(t.targetLeads) + ' leads');
+      if (Number(t.targetWon)) targets.push(esc(t.targetWon) + ' won');
+      if (Number(t.targetValue)) targets.push(esc(fmtMoney(t.targetValue, 'INR')));
+      var membersHtml = '<div class="text-xs text-slate-500 mb-2">Distribution: <strong>' + esc(ruleLabel) + '</strong>' +
+        (targets.length ? ' · ' + esc(prettyLabel(t.targetPeriod || 'monthly')) + ' target: ' + targets.join(', ') : ' · No targets set') + '</div>' +
+        tableHtml(['Member', 'Role', 'Team role', 'Status', ''], memberRows, { empty: 'No members in this team yet.' });
       if (canManage) {
         membersHtml += '<form data-ent-form="crmTeamAddMember" class="oxy-form-grid mt-3">' +
           '<input type="hidden" name="teamId" value="' + esc(t.id) + '">' +
@@ -2385,16 +2413,17 @@
         field('Code', inputHtml('code', '', { placeholder: 'e.g. NORTH-1' })) +
         field('Manager', selectHtml('managerUserId', userOptions('', { crmOnly: true, placeholder: 'Optional manager' }), '')) +
         field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        teamSettingsFields({}) +
       '</div>',
       submitText: 'Create team',
       onSubmit: function (vals) {
         if (!vals.name || !vals.name.trim()) throw new Error('Team name is required.');
         return entApi('/enterprise/crm/teams', {
           method: 'POST',
-          body: {
+          body: Object.assign({
             name: vals.name.trim(), code: (vals.code || '').trim(),
             managerUserId: vals.managerUserId || undefined, branchId: vals.branchId || undefined
-          }
+          }, teamSettingsBody(vals))
         }).then(function () { notify('Team created.'); return loadSection('crm-teams'); });
       }
     });
@@ -2413,13 +2442,14 @@
           field('Code', inputHtml('code', team.code || '')) +
           field('Manager', selectHtml('managerUserId', userOptions(team.managerUserId || '', { crmOnly: true, placeholder: 'No manager' }), team.managerUserId || '')) +
           field('Status', selectHtml('status', ['active', 'inactive', 'archived'], team.status || 'active')) +
+          teamSettingsFields(team) +
         '</div>',
         submitText: 'Save team',
         onSubmit: function (vals) {
           if (!vals.name || !vals.name.trim()) throw new Error('Team name is required.');
           return entApi('/enterprise/crm/teams/' + encodeURIComponent(id), {
             method: 'PATCH',
-            body: { name: vals.name.trim(), code: (vals.code || '').trim(), managerUserId: vals.managerUserId || null, status: vals.status || 'active' }
+            body: Object.assign({ name: vals.name.trim(), code: (vals.code || '').trim(), managerUserId: vals.managerUserId || null, status: vals.status || 'active' }, teamSettingsBody(vals))
           }).then(function () { notify('Team updated.'); return loadSection('crm-teams'); });
         }
       });
@@ -2574,7 +2604,7 @@
   /* =====================================================================
    * 5. CRM: Automation rules
    * ===================================================================== */
-  var AUTO_TRIGGERS = ['lead_created', 'lead_updated', 'handover_completed', 'followup_created', 'activity_logged'];
+  var AUTO_TRIGGERS = ['lead_created', 'lead_updated', 'stage_changed', 'lead_won', 'lead_lost', 'first_response', 'no_contact', 'followup_created', 'followup_overdue', 'lead_inactive', 'activity_logged', 'handover_completed', 'owner_leave', 'membership_purchased', 'membership_renewed'];
   var AUTO_ACTIONS = ['assign_owner', 'assign_lead', 'set_priority', 'set_stage', 'add_tag', 'create_followup', 'update_score', 'notify'];
 
   function parseJsonSafe(str, fallback) {
@@ -2740,7 +2770,12 @@
    * ===================================================================== */
   async function renderCrmReports() {
     var f = getFilter('crmReports', { dateFrom: '', dateTo: '' });
-    var res = await entApi('/enterprise/crm/reports' + qs({ branch: activeBranchFilter() || 'all', dateFrom: f.dateFrom, dateTo: f.dateTo }));
+    var both = await Promise.all([
+      entApi('/enterprise/crm/reports' + qs({ branch: activeBranchFilter() || 'all', dateFrom: f.dateFrom, dateTo: f.dateTo })),
+      entApi('/enterprise/crm/commission-policy').catch(function () { return { policies: [] }; })
+    ]);
+    var res = both[0];
+    var policyRes = both[1] || {};
     var r = res.reports || {};
     var s = r.summary || {};
     var html = pageHeader('CRM Performance Reports', 'Leads by salesperson/team, original vs current ownership, follow-up completion and overdue, transfers, actual closers, source performance and workload.',
@@ -2763,6 +2798,47 @@
       { label: 'Pipeline Value', value: fmtMoney(s.pipelineValue || 0, 'INR') },
       { label: 'Won Value', value: fmtMoney(s.wonValue || 0, 'INR') }
     ]), '', 'mt-4');
+
+    var fc = r.forecast || {};
+    var fcRows = (fc.byStage || []).map(function (x) {
+      return [esc(x.label || x.stage || '—'), esc((x.probability || 0) + '%'), esc(x.count || 0), esc(fmtMoney(x.value || 0, 'INR')), esc(fmtMoney(x.weightedValue || 0, 'INR'))];
+    });
+    html += card('Forecast (open value weighted by stage probability)', metricGrid([
+      { label: 'Weighted Forecast', value: fmtMoney(fc.weightedValue || 0, 'INR') },
+      { label: 'Open Pipeline', value: fmtMoney(fc.openValue || 0, 'INR') }
+    ]) + tableHtml(['Stage', 'Probability', 'Leads', 'Value', 'Weighted'], fcRows, { empty: 'No open leads with value.' }));
+
+    var policy = (policyRes.policies || []).filter(function (p) { return !p.teamId; })[0] || null;
+    var policyText = policy
+      ? esc(prettyLabel(policy.mode)) + ' · ' + esc(policy.ratePercent) + '% of the lead value' + (policy.mode === 'split' ? ' (owner ' + esc(policy.ownerSharePercent) + '%, closer ' + esc(policy.closerSharePercent) + '%, other contributors ' + esc(policy.contributorSharePercent) + '%)' : '')
+      : 'No commission policy configured. Conversions are recorded without commission amounts.';
+    var commRows = (r.commissionBySalesperson || []).map(function (x) {
+      return [esc(x.userName || x.userId), esc(x.conversions || 0), esc(x.asCloser || 0), esc(x.asOriginalOwner || 0), esc(x.asContributor || 0), esc(fmtMoney(x.commission || 0, 'INR'))];
+    });
+    var policyForm = policyRes.canConfigure ? '<form data-ent-form="crmCommissionPolicy" class="oxy-form-grid mt-3">' +
+      field('Attribution', selectHtml('mode', [{ value: 'closer', label: 'Closing salesperson' }, { value: 'original_owner', label: 'Original owner' }, { value: 'split', label: 'Split' }], policy ? policy.mode : 'closer')) +
+      field('Rate (% of lead value)', inputHtml('ratePercent', policy ? policy.ratePercent : 0, { type: 'number', min: 0, max: 100, step: '0.01' })) +
+      field('Owner share % (split)', inputHtml('ownerSharePercent', policy ? policy.ownerSharePercent : 0, { type: 'number', min: 0, max: 100, step: '0.01' })) +
+      field('Closer share % (split)', inputHtml('closerSharePercent', policy ? policy.closerSharePercent : 100, { type: 'number', min: 0, max: 100, step: '0.01' })) +
+      field('Contributors share % (split)', inputHtml('contributorSharePercent', policy ? policy.contributorSharePercent : 0, { type: 'number', min: 0, max: 100, step: '0.01' })) +
+      '<div class="flex items-end"><button type="submit" class="oxy-btn oxy-btn-primary oxy-btn-sm">Save policy</button></div></form>' : '';
+    html += card('Commission Attribution (' + esc(r.conversionCount || 0) + ' active conversions)', '<div class="text-xs text-slate-500 mb-2">' + policyText + '</div>' +
+      tableHtml(['Salesperson', 'Credited conversions', 'As closer', 'As original owner', 'As contributor', 'Commission'], commRows, { empty: 'No commission recorded yet.' }) + policyForm);
+
+    var tgtRows = (r.teamTargets || []).map(function (x) {
+      return [esc(x.teamName || '—'), esc(prettyLabel(x.period || 'monthly')), esc(x.actualLeads + ' / ' + x.targetLeads), esc(x.actualWon + ' / ' + x.targetWon), esc(fmtMoney(x.actualValue || 0, 'INR') + ' / ' + fmtMoney(x.targetValue || 0, 'INR'))];
+    });
+    if (tgtRows.length) html += card('Team Targets (current period)', tableHtml(['Team', 'Period', 'Leads', 'Won', 'Won value'], tgtRows));
+
+    var branchRows = (r.byBranch || []).map(function (x) {
+      return [esc(branchLabelJs(x.branchId)), esc(x.total || 0), esc(x.won || 0), esc(x.lost || 0), esc((x.conversionRate || 0) + '%'), esc(fmtMoney(x.pipelineValue || 0, 'INR')), esc(fmtMoney(x.wonValue || 0, 'INR'))];
+    });
+    html += card('Leads by Branch', tableHtml(['Branch', 'Leads', 'Won', 'Lost', 'Win rate', 'Open Value', 'Won Value'], branchRows, { empty: 'No branch data.' }));
+
+    var lostRows = (r.lostReasons || []).map(function (x) {
+      return [esc(x.reason || '—'), esc(x.count || 0), esc(fmtMoney(x.value || 0, 'INR'))];
+    });
+    html += card('Lost Reasons', tableHtml(['Reason', 'Leads', 'Value lost'], lostRows, { empty: 'No lost leads.' }));
 
     var salesRows = (r.bySalesperson || []).map(function (x) {
       return [esc(x.ownerName || '—'), esc(x.total || 0), esc(x.won || 0), esc(x.lost || 0), esc(x.currentCount || 0), esc(fmtMoney(x.pipelineValue || 0, 'INR')), esc((x.conversionRate || 0) + '%')];
@@ -2816,6 +2892,17 @@
     }
     ENT.filters.crmReports = { dateFrom: v.dateFrom || '', dateTo: v.dateTo || '' };
     return loadSection('crm-reports');
+  };
+
+  FORMS.crmCommissionPolicy = function (form) {
+    var v = formValues(form);
+    return entApi('/enterprise/crm/commission-policy', {
+      method: 'PUT',
+      body: {
+        mode: v.mode || 'closer', ratePercent: Number(v.ratePercent || 0),
+        ownerSharePercent: Number(v.ownerSharePercent || 0), closerSharePercent: Number(v.closerSharePercent || 0), contributorSharePercent: Number(v.contributorSharePercent || 0)
+      }
+    }).then(function () { notify('Commission policy saved. It applies to leads won from now on.'); return loadSection('crm-reports'); });
   };
 
   ACTIONS.crmReportsExport = function () {

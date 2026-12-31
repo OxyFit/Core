@@ -23,7 +23,7 @@
     - Invoice legal-entity/series/GST/branding details for compliant invoices.
     - Custom roles/permissions/branch scope within base-role ceilings.
 12. **Live dashboards depend on real data/module configuration.** No demo figures are fabricated by dashboards/payslips; empty tenants show zero/empty states.
-13. **Scheduled processing needs host cron/scheduler.** Hosting-compatible endpoints exist for PT deadlines (`/api/enterprise/pt/workflow/process-deadlines`), CRM auto-returns (`/api/enterprise/crm/returns/process`) and audit retention; configure cron/scheduler on target host. No mandatory Docker/Redis/continuous Node.
+13. **Scheduled processing needs host cron/scheduler.** Hosting-compatible endpoints exist for PT deadlines (`/api/enterprise/pt/workflow/process-deadlines`), CRM auto-returns (`/api/enterprise/crm/returns/process`), CRM time-based and membership automation triggers (run by `api/cron.php` or `/api/enterprise/crm/automation/scan`) and audit retention; configure cron/scheduler on target host. No mandatory Docker/Redis/continuous Node.
 14. **Email deliverability is operational.** SMTP/SPF/DKIM and bounce monitoring are host/provider responsibilities.
 15. **Database foreign keys not retrofitted.** Existing schema uses application-level tenant/branch integrity plus indexes/unique constraints/transactions; retrofitting DB-level FKs onto legacy tables would be non-additive on SQLite and risky for legacy data. Any future FK migration should be staged with orphan cleanup and full staging verification.
 
@@ -38,6 +38,17 @@
 22. **Browser verification is headless Chrome only.** `tests/browser_smoke.mjs` covers key workflows at desktop width, and `tests/ui_audit.mjs` checks layout geometry for every sidebar destination of seven roles at desktop, tablet and phone sizes. Physical mobile/tablet devices, Safari and Firefox were not tested, and the audit does not judge visual design.
 23. **Branch-wise GST is rule-based, not a filing integration.** Each branch may carry its own GSTIN (same PAN as the organisation, checksum-validated) and GST state. Invoices and PT invoices snapshot the supplier identity and split tax into CGST/SGST (same state) or IGST (customer GSTIN or chosen place of supply in another state). E-invoicing (IRN/QR), e-way bills, GSTR returns, reverse charge, cess, exports/SEZ zero-rating and tax-inclusive pricing are not implemented. Invoices issued before this change keep their original tax lines without a split. A tenant without any GSTIN cannot add GST to an invoice.
 24. **Operator identity is limited to the operator tenant.** CONZEX GLOBAL PRIVATE LIMITED, its GSTIN, CIN and registered-office footer appear only on documents of the `inst_default` tenant. Other tenants' invoices, PT invoices and payslips use their own legal name, address, GSTIN and email, and the Brand Kit templates themselves are unchanged.
+
+## 3a. Chunk 2 residuals (administration, tenancy, RBAC, CRM, forms)
+
+25. **Payment gateway credentials are platform-wide.** Gateway settings are stored in the shared `config` table, so every tenant uses the same gateway account. Per-tenant payment configuration is not implemented; tenant-specific tax identity (branch GSTIN, supplier details) is.
+26. **Old fixed built-in passwords are in public Git history.** Source no longer contains fixed passwords, but earlier commits of the public `OxyFit/Core` repository do, and history was not rewritten. Every installation provisioned before this change must rotate the `root` and `admin` passwords.
+27. **Commission is calculated and attributed, not paid.** Conversions record the commission split under the active policy and appear in CRM reports. Nothing is posted to payroll automatically, and there is no commission approval or payout workflow.
+28. **Lead distribution rules apply to team handovers only.** Round-robin and least-loaded assignment are used when leads are handed to a team; new inbound leads are not distributed automatically at creation.
+29. **Membership triggers rely on the CRM link.** Membership purchased and renewed triggers find fee records through the student admission linked to a converted enquiry. Members added without a CRM conversion do not fire these triggers.
+30. **No CRM conversations inbox.** Calls, emails, WhatsApp messages and notes are logged as lead activities; a shared two-way conversations inbox is not built.
+31. **Form purposes are partly lightweight.** Feedback submissions are tagged only (there is no separate feedback module). PT assessment forms attach to the member's PT profile only when members submit their own assessment; trainer submissions on a member's behalf are stored but not linked. Staff onboarding links the submission to the staff account and the audit log; there is no onboarding checklist. Membership registration creates a pending application that staff must approve.
+32. **Drawn signatures are browser-verified manually only.** Backend validation of signature values is tested automatically; the drawing canvas is not covered by the browser smoke test.
 
 ## 4. Earlier platform residuals
 

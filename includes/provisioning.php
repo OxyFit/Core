@@ -1,9 +1,9 @@
 <?php
 // OxyFit - Secure Account Provisioning & Reserved Core Account Guard
-// The two built-in accounts have permanent identities (root/ROOT and admin/Administrator)
-// and platform-specified default passwords. Environment variables or explicit setup/reset
-// input may override the default passwords; the default localhost-only development path
-// continues to require mustChangePassword=1.
+// The two built-in accounts have permanent identities (root/ROOT and admin/Administrator).
+// No password is shipped in source: setup/reset use explicitly supplied passwords
+// (input or OXYFIT_ROOT_PASSWORD / OXYFIT_ADMIN_PASSWORD) or generate a random temporary
+// password, and a generated password always requires a change at first sign-in.
 
 require_once __DIR__ . '/localhost_dev.php';
 
@@ -14,14 +14,12 @@ function oxyfitReservedAccountDefaults(): array {
             'username' => 'root',
             'name' => 'ROOT',
             'email' => 'root@platform.local',
-            'default_password' => 'nE37(?IQu7uR',
         ],
         'admin' => [
             'id' => '1',
             'username' => 'admin',
             'name' => 'Administrator',
             'email' => 'admin@oxyfit.org',
-            'default_password' => 'Adm1n@123',
         ],
     ];
 }
@@ -41,6 +39,20 @@ function generateStrongInitialSecret($length = 16) {
         $out .= $alphabet[random_int(0, $max)];
     }
     return $out;
+}
+
+/** Random temporary password containing upper, lower, digit and symbol characters (satisfies the default policy). */
+function oxyfitGenerateInitialPassword(int $length = 20): string {
+    $sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%^&*-_=+'];
+    $all = implode('', $sets);
+    $chars = [];
+    foreach ($sets as $set) $chars[] = $set[random_int(0, strlen($set) - 1)];
+    while (count($chars) < max(12, $length)) $chars[] = $all[random_int(0, strlen($all) - 1)];
+    for ($i = count($chars) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+    }
+    return implode('', $chars);
 }
 
 function getEnvCredential($key) {
@@ -79,14 +91,14 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
             $rootPlain = oxyfitLocalDevDefaultPassword();
             $rootMustChange = 1;
         } else {
-            $rootPlain = $suppliedRootPass ?: $rootIdentity['default_password'];
-            $rootMustChange = $rootRequireChange ? 1 : 0;
+            $rootPlain = $suppliedRootPass ?: oxyfitGenerateInitialPassword();
+            $rootMustChange = ($rootRequireChange || !$suppliedRootPass) ? 1 : 0;
         }
         $rootEmail = array_key_exists('rootEmail', $opts) ? trim((string)$opts['rootEmail']) : $rootIdentity['email'];
         $rootName = $rootIdentity['name'];
         $rootHash = password_hash($rootPlain, PASSWORD_BCRYPT, ['cost' => 12]);
 
-        $pdo->prepare("INSERT INTO users (id, institutionId, username, password, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, status, createdAt, updatedAt, permissions, monthlySalary, staffId, isSystemReserved, mustChangePassword) VALUES (?, 'inst_default', ?, ?, ?, ?, '', 'root', 'HQ', ?, 'Core Platform Administrator', 'Platform Engineering', ?, 'active', ?, ?, ?, 0, NULL, 1, ?)")
+        $pdo->prepare("INSERT INTO users (id, institutionId, username, password, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, status, createdAt, updatedAt, permissions, monthlySalary, staffId, isSystemReserved, mustChangePassword) VALUES (?, 'inst_default', ?, ?, ?, ?, '', 'root', 'HQ', ?, 'Platform Owner', 'Platform Engineering', ?, 'active', ?, ?, ?, 0, NULL, 1, ?)")
             ->execute([
                 $rootIdentity['id'],
                 $rootIdentity['username'],
@@ -101,6 +113,9 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
                 $rootMustChange
             ]);
 
+        if (!$isLocal && function_exists('logAudit')) {
+            try { logAudit('security', 'reserved_account_provisioned', 'user', $rootIdentity['id'], 'Built-in ROOT account provisioned' . ($rootMustChange ? ' (password change required at first sign-in).' : '.'), ['status' => 'success', 'generated' => !$suppliedRootPass], ['id' => $rootIdentity['id'], 'username' => $rootIdentity['username'], 'role' => 'root', 'name' => $rootName]); } catch (Throwable $e) {}
+        }
         if ($isLocal && function_exists('logAudit')) {
             logAudit('security', 'local_dev_account_created', 'user', $rootIdentity['id'], 'Localhost ROOT account created with default password (must change on login).', ['status' => 'success'], ['id' => $rootIdentity['id'], 'username' => $rootIdentity['username'], 'role' => 'root', 'name' => $rootName]);
         }
@@ -108,6 +123,7 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
         // Normalize reserved root attributes permanently: username root, full name ROOT.
         $pdo->prepare("UPDATE users SET username = ?, name = ?, role = 'root', isSystemReserved = 1, staffId = NULL, status = 'active', updatedAt = ? WHERE id = ?")
             ->execute([$rootIdentity['username'], $rootIdentity['name'], $now, $existingRoot['id']]);
+        $pdo->prepare("UPDATE users SET designation = 'Platform Owner' WHERE id = ? AND designation = 'Core Platform Administrator'")->execute([$existingRoot['id']]);
         if ($forceReset && $suppliedRootPass !== null) {
             $rootEmailUpd = array_key_exists('rootEmail', $opts) ? trim((string)$opts['rootEmail']) : (string)($existingRoot['email'] ?? $rootIdentity['email']);
             $pdo->prepare("UPDATE users SET username = ?, password = ?, email = ?, name = ?, mustChangePassword = ?, status = 'active', updatedAt = ? WHERE id = ?")
@@ -131,8 +147,8 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
             $adminPlain = oxyfitLocalDevDefaultPassword();
             $adminMustChange = 1;
         } else {
-            $adminPlain = $suppliedAdminPass ?: $adminIdentity['default_password'];
-            $adminMustChange = !empty($opts['requireChange']) ? 1 : 0;
+            $adminPlain = $suppliedAdminPass ?: oxyfitGenerateInitialPassword();
+            $adminMustChange = (!empty($opts['requireChange']) || !$suppliedAdminPass) ? 1 : 0;
         }
         $adminName = $adminIdentity['name'];
         $adminEmail = array_key_exists('adminEmail', $opts) ? trim((string)$opts['adminEmail']) : $adminIdentity['email'];
@@ -153,6 +169,9 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
                 $adminMustChange
             ]);
 
+        if (!$isLocal && function_exists('logAudit')) {
+            try { logAudit('security', 'reserved_account_provisioned', 'user', $adminIdentity['id'], 'Built-in ADMIN account provisioned' . ($adminMustChange ? ' (password change required at first sign-in).' : '.'), ['status' => 'success', 'generated' => !$suppliedAdminPass], ['id' => $adminIdentity['id'], 'username' => $adminIdentity['username'], 'role' => 'admin', 'name' => $adminName]); } catch (Throwable $e) {}
+        }
         if ($isLocal && function_exists('logAudit')) {
             logAudit('security', 'local_dev_account_created', 'user', $adminIdentity['id'], 'Localhost ADMIN account created with default password (must change on login).', ['status' => 'success'], ['id' => $adminIdentity['id'], 'username' => $adminIdentity['username'], 'role' => 'admin', 'name' => $adminName]);
         }

@@ -158,10 +158,15 @@ function handleEnterpriseCrmRoutes($path, $method) {
             if ($name === '') jsonError('Team name is required.', 400);
             $branchId = oxyfitNormalizeBranchId($db, (string)($body['branchId'] ?? ($user['branchId'] ?? 'HQ')), $instId);
             if (!isRootUser($user)) { $err = getBranchAccessError($user, $branchId, $instId); if ($err !== null) jsonError($err, 403); }
+            $managerId = oxyfitCrmValidTeamManager($db, $body['managerUserId'] ?? '', $instId);
+            try { $settings = oxyfitCrmTeamSettings($db, $instId, $body); } catch (InvalidArgumentException $e) { jsonError(oxyfitPublicErrorMessage($e), 400); }
             $id = generateUuid('crmteam');
             $now = date('c');
             $db->prepare("INSERT INTO crm_teams (id, institutionId, branchId, name, code, managerUserId, status, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)")
-                ->execute([$id, $instId, $branchId, $name, oxyfitSafeText($body['code'] ?? '', 60) ?: null, trim((string)($body['managerUserId'] ?? '')) ?: null, (string)($user['id'] ?? ''), $now, $now]);
+                ->execute([$id, $instId, $branchId, $name, oxyfitSafeText($body['code'] ?? '', 60) ?: null, $managerId, (string)($user['id'] ?? ''), $now, $now]);
+            if ($settings) {
+                $db->prepare("UPDATE crm_teams SET " . implode(', ', array_map(static fn($k) => "{$k} = ?", array_keys($settings))) . " WHERE id = ?")->execute(array_merge(array_values($settings), [$id]));
+            }
             logAudit('crm_teams', 'team_created', 'crm_team', $id, "CRM team '{$name}' created.", ['branchId' => $branchId], $user, $instId, $branchId);
             jsonResponse(['success' => true, 'team' => ['id' => $id, 'name' => $name]], 201);
         }
@@ -187,9 +192,14 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $name = array_key_exists('name', $body) ? oxyfitSafeText($body['name'], 160) : (string)$team['name'];
         if ($name === '') jsonError('Team name is required.', 400);
         $status = array_key_exists('status', $body) && in_array($body['status'], ['active', 'inactive', 'archived'], true) ? $body['status'] : (string)$team['status'];
+        $managerId = array_key_exists('managerUserId', $body) ? oxyfitCrmValidTeamManager($db, $body['managerUserId'], $instId) : $team['managerUserId'];
+        try { $settings = oxyfitCrmTeamSettings($db, $instId, $body, $team); } catch (InvalidArgumentException $e) { jsonError(oxyfitPublicErrorMessage($e), 400); }
         $db->prepare("UPDATE crm_teams SET name = ?, code = ?, managerUserId = ?, status = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
-            ->execute([$name, array_key_exists('code', $body) ? (oxyfitSafeText($body['code'], 60) ?: null) : $team['code'], array_key_exists('managerUserId', $body) ? (trim((string)$body['managerUserId']) ?: null) : $team['managerUserId'], $status, date('c'), $team['id'], $instId]);
-        logAudit('crm_teams', 'team_updated', 'crm_team', (string)$team['id'], "CRM team '{$name}' updated.", [], $user, $instId, (string)$team['branchId']);
+            ->execute([$name, array_key_exists('code', $body) ? (oxyfitSafeText($body['code'], 60) ?: null) : $team['code'], $managerId, $status, date('c'), $team['id'], $instId]);
+        if ($settings) {
+            $db->prepare("UPDATE crm_teams SET " . implode(', ', array_map(static fn($k) => "{$k} = ?", array_keys($settings))) . " WHERE id = ? AND institutionId = ?")->execute(array_merge(array_values($settings), [$team['id'], $instId]));
+        }
+        logAudit('crm_teams', 'team_updated', 'crm_team', (string)$team['id'], "CRM team '{$name}' updated.", ['settings' => $settings], $user, $instId, (string)$team['branchId']);
         jsonResponse(['success' => true, 'message' => 'Team updated.']);
     }
     if ($path === '/enterprise/crm/teams/members' && $method === 'POST') {
@@ -204,6 +214,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $t->execute([$teamId, $instId]);
         $team = $t->fetch(PDO::FETCH_ASSOC);
         if (!$team) jsonError('Team not found.', 404);
+        if (!isRootUser($user)) { $err = getBranchAccessError($user, (string)$team['branchId'], $instId); if ($err !== null) jsonError($err, 403); }
         $u = oxyfitCrmUserSummary($db, $userId, $instId);
         if (!$u || !oxyfitIsCrmAssignableUser($u)) jsonError('User not found or cannot be assigned CRM work.', 400);
         $roleInTeam = in_array(($body['roleInTeam'] ?? 'member'), ['lead', 'member', 'manager'], true) ? $body['roleInTeam'] : 'member';
@@ -220,6 +231,11 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $user = requireAuth();
         oxyfitEntRequire($user, 'crm_teams', 'manage', 'enquiries');
         $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $t = $db->prepare("SELECT * FROM crm_teams WHERE id = ? AND institutionId = ? LIMIT 1");
+        $t->execute([$m[1], $instId]);
+        $team = $t->fetch(PDO::FETCH_ASSOC);
+        if (!$team) jsonError('Team not found.', 404);
+        if (!isRootUser($user)) { $err = getBranchAccessError($user, (string)$team['branchId'], $instId); if ($err !== null) jsonError($err, 403); }
         $db->prepare("UPDATE crm_team_members SET status = 'inactive' WHERE teamId = ? AND userId = ? AND institutionId = ?")->execute([$m[1], $m[2], $instId]);
         logAudit('crm_teams', 'member_removed', 'crm_team', $m[1], "User {$m[2]} removed from team.", [], $user, $instId);
         jsonResponse(['success' => true, 'message' => 'Team member removed.']);
@@ -688,6 +704,51 @@ function handleEnterpriseCrmRoutes($path, $method) {
         jsonResponse(['success' => true]);
     }
 
+    // ---------------- Conversions & commission ----------------
+    if ($path === '/enterprise/crm/commission-policy' && in_array($method, ['GET', 'PUT', 'POST'], true)) {
+        $user = requireAuth();
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        if ($method === 'GET') {
+            oxyfitEntRequire($user, 'crm_reports', 'view', 'enquiries');
+            $st = $db->prepare("SELECT * FROM crm_commission_policies WHERE institutionId = ? AND status = 'active' ORDER BY teamId ASC");
+            $st->execute([$instId]);
+            jsonResponse(['success' => true, 'policies' => $st->fetchAll(PDO::FETCH_ASSOC) ?: [], 'canConfigure' => oxyfitCrmCanConfigureCommission($user)]);
+        }
+        try {
+            $policy = oxyfitCrmSaveCommissionPolicy($db, $instId, getJsonBody(), $user);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        }
+        jsonResponse(['success' => true, 'policy' => $policy]);
+    }
+    if ($path === '/enterprise/crm/conversions' && $method === 'GET') {
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'crm_reports', 'view', 'enquiries');
+        $p = [];
+        $where = [oxyfitEntScopedWhere($db, $user, 'c', true, $p, trim((string)($_GET['branch'] ?? 'all')))];
+        $status = trim((string)($_GET['status'] ?? 'active'));
+        if ($status !== 'all') { $where[] = 'c.status = ?'; $p[] = $status === 'reversed' ? 'reversed' : 'active'; }
+        if (!empty($_GET['enquiryId'])) { $where[] = 'c.enquiryId = ?'; $p[] = (string)$_GET['enquiryId']; }
+        $st = $db->prepare("SELECT c.*, e.enquiryId AS leadNumber, e.leadCode, e.name AS leadName FROM crm_conversions c LEFT JOIN enquiries e ON e.id = c.enquiryId AND e.institutionId = c.institutionId WHERE " . implode(' AND ', $where) . " ORDER BY c.convertedAt DESC LIMIT 300");
+        $st->execute($p);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        foreach ($rows as &$r) {
+            $r['contributors'] = json_decode((string)($r['contributorsJson'] ?? '[]'), true) ?: [];
+            $r['commission'] = json_decode((string)($r['commissionJson'] ?? '{}'), true) ?: [];
+            unset($r['contributorsJson'], $r['commissionJson']);
+        }
+        unset($r);
+        jsonResponse(['success' => true, 'conversions' => $rows]);
+    }
+    if ($path === '/enterprise/crm/automation/scan' && $method === 'POST') {
+        $user = requireAuth();
+        oxyfitEntRequire($user, 'crm_automation', 'edit', 'enquiries');
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $stats = oxyfitCrmRunScheduledTriggers($db, $instId, 300);
+        logAudit('crm_automation', 'scheduled_scan', 'crm_automation', $instId, 'CRM scheduled triggers scanned manually.', $stats, $user, $instId);
+        jsonResponse(['success' => true, 'stats' => $stats]);
+    }
+
     // ---------------- Automation ----------------
     if ($path === '/enterprise/crm/automation' && in_array($method, ['GET', 'POST'], true)) {
         $user = requireAuth();
@@ -705,7 +766,7 @@ function handleEnterpriseCrmRoutes($path, $method) {
         $body = getJsonBody();
         $name = oxyfitSafeText($body['name'] ?? '', 180);
         if ($name === '') jsonError('Rule name is required.', 400);
-        $triggers = ['lead_created', 'lead_updated', 'handover_completed', 'followup_created', 'activity_logged'];
+        $triggers = OXYFIT_CRM_AUTOMATION_TRIGGERS;
         $trigger = strtolower(trim((string)($body['triggerEvent'] ?? '')));
         if (!in_array($trigger, $triggers, true)) jsonError('Unsupported trigger event.', 400);
         $actions = is_array($body['actions'] ?? null) ? $body['actions'] : [];

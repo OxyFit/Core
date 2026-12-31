@@ -2422,8 +2422,8 @@ function setupPasswordResetHandlers() {
       if (errEl) { errEl.textContent = 'Reset token is missing. Please open the link from your email again.'; errEl.classList.remove('hidden'); }
       return;
     }
-    if (newPass.length < 6) {
-      if (errEl) { errEl.textContent = 'Password must be at least 6 characters long.'; errEl.classList.remove('hidden'); }
+    if (newPass.length < 8) {
+      if (errEl) { errEl.textContent = 'Password must be at least 8 characters long.'; errEl.classList.remove('hidden'); }
       return;
     }
     if (newPass !== confirmPass) {
@@ -2924,7 +2924,7 @@ function applyRolePermissions() {
       allowed = isRootOnly ? isRoot : true;
     } else {
       allowed = !isRootOnly && (perm
-        ? canUserAccessModule(perm.split(':')[0], perm.split(':')[1] || 'create')
+        ? perm.split('|').some(p => canUserAccessModule(p.split(':')[0], p.split(':')[1] || 'create'))
         : ['admin', 'global_manager', 'branch_manager', 'front_desk'].includes(role));
     }
     el.classList.toggle('hidden', !allowed);
@@ -3116,8 +3116,8 @@ function setupResetPasswordModal() {
       showLightbox({ title: 'Password Mismatch', message: 'New password and confirmation do not match.', type: 'warning' });
       return;
     }
-    if (newPass.length < 6) {
-      showLightbox({ title: 'Weak Password', message: 'Password must be at least 6 characters long.', type: 'warning' });
+    if (newPass.length < 8) {
+      showLightbox({ title: 'Weak Password', message: 'Password must be at least 8 characters long.', type: 'warning' });
       return;
     }
     const res = await apiFetch('/api/auth/change-password', {
@@ -8298,7 +8298,7 @@ let RBAC_ROLES = RBAC_SYSTEM_ROLES.slice();
 const RBAC_ACTIONS = [
   'view', 'create', 'edit', 'delete', 'approve', 'reject', 'verify',
   'export', 'import', 'print', 'download', 'configure', 'manage',
-  'assign', 'transfer', 'publish', 'activate', 'deactivate', 'restore',
+  'assign', 'reassign', 'transfer', 'publish', 'activate', 'deactivate', 'restore',
   'refund', 'reconcile', 'override'
 ];
 
@@ -11843,7 +11843,7 @@ async function loadSecurityPolicySection() {
     const p = data.policy || {};
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
     const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
-    setVal('sec-min-length', p.minLength ?? 6);
+    setVal('sec-min-length', p.minLength ?? 8);
     setVal('sec-root-min-length', p.rootMinLength ?? 12);
     setVal('sec-history', p.historyCount ?? 3);
     setVal('sec-root-history', p.rootHistoryCount ?? 5);
@@ -11876,7 +11876,7 @@ function setupSecurityPolicyHandlers() {
       return;
     }
     const policy = {
-      minLength: Number(document.getElementById('sec-min-length')?.value || 6),
+      minLength: Number(document.getElementById('sec-min-length')?.value || 8),
       rootMinLength: Number(document.getElementById('sec-root-min-length')?.value || 12),
       historyCount: Number(document.getElementById('sec-history')?.value || 3),
       rootHistoryCount: Number(document.getElementById('sec-root-history')?.value || 5),
@@ -16437,12 +16437,40 @@ window.demoDataSaveSettings = async function () {
 // Platform modules: Form Builder, Personal Training, BMI Analytics, Pricing
 // ============================================================================
 const FORM_FIELD_TYPES = [
-  ['text', 'Text'], ['textarea', 'Paragraph'], ['email', 'Email'], ['phone', 'Phone'], ['number', 'Number'],
-  ['date', 'Date'], ['time', 'Time'], ['dropdown', 'Dropdown'], ['multiselect', 'Multi-select'], ['radio', 'Radio'],
+  ['text', 'Short text'], ['textarea', 'Long text'], ['email', 'Email'], ['phone', 'Phone'], ['number', 'Number'],
+  ['date', 'Date'], ['time', 'Time'], ['datetime', 'Date & time'], ['dropdown', 'Dropdown'], ['multiselect', 'Multi-select'], ['radio', 'Radio'],
   ['checkboxes', 'Checkboxes'], ['file', 'File upload'], ['image', 'Image upload'], ['url', 'URL'], ['address', 'Address'],
-  ['section', 'Section heading'], ['description', 'Description'], ['rating', 'Rating'], ['yes_no', 'Yes / No'],
+  ['heading', 'Heading'], ['section', 'Section'], ['description', 'Description'], ['page_break', 'Page break'],
+  ['rating', 'Rating'], ['scale', 'Linear scale'], ['yes_no', 'Yes / No'],
   ['consent', 'Consent'], ['terms', 'Terms acceptance'], ['signature', 'Signature']
 ];
+const FORM_DISPLAY_TYPES = ['section', 'heading', 'description', 'page_break'];
+const FORM_SECTION_TYPES = ['section', 'page_break'];
+const FORM_MAP_TARGETS = [['', 'Not mapped'], ['name', 'Full name'], ['first_name', 'First name'], ['last_name', 'Last name'], ['email', 'Email'], ['phone', 'Phone'], ['dob', 'Date of birth'], ['gender', 'Gender'], ['address', 'Address'], ['city', 'City'], ['plan', 'Membership plan'], ['interest', 'Interest'], ['notes', 'Notes']];
+
+/** With page breaks present, a field's page is determined by its position (as the backend does). */
+function formApplyPageBreaks() {
+  if (!oxyForms.fields.some(f => f.type === 'page_break')) return false;
+  let page = 1;
+  oxyForms.fields.forEach(f => { if (f.type === 'page_break') page = Math.min(50, page + 1); f.page = page; });
+  return true;
+}
+
+/** Converts explicit per-field page numbers into page-break fields (one-time, order-preserving). */
+function formLegacyPagesToBreaks() {
+  if (oxyForms.fields.some(f => f.type === 'page_break')) return;
+  const maxPage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
+  if (maxPage <= 1) return;
+  const sorted = oxyForms.fields.map((f, i) => ({ f, i })).sort((a, b) => ((Number(a.f.page) || 1) - (Number(b.f.page) || 1)) || (a.i - b.i)).map(x => x.f);
+  const out = [];
+  let cur = 1;
+  sorted.forEach(f => {
+    const pg = Number(f.page) || 1;
+    while (cur < pg) { cur++; out.push({ id: 'f_' + Math.random().toString(36).slice(2, 8), type: 'page_break', label: 'Page break', description: '', required: false, options: [], validation: {}, conditional: null, page: cur, width: 'full' }); }
+    out.push(f);
+  });
+  oxyForms.fields = out;
+}
 const FORM_CHOICE_TYPES = ['dropdown', 'multiselect', 'radio', 'checkboxes'];
 const FORM_REPEATABLE_TYPES = ['text', 'textarea', 'email', 'phone', 'number', 'date', 'time', 'url', 'address', 'signature', 'dropdown', 'rating', 'yes_no'];
 
@@ -16530,6 +16558,9 @@ function bindFormsBuilderEvents() {
     else if (prop === 'max') { f.validation = { ...(f.validation || {}), max: e.target.value === '' ? undefined : Number(e.target.value) }; }
     else if (prop === 'maxSizeMb') { f.validation = { ...(f.validation || {}), maxSizeMb: e.target.value ? Number(e.target.value) : undefined }; }
     else if (prop === 'maxRating') { f.validation = { ...(f.validation || {}), max: e.target.value ? Number(e.target.value) : 5 }; }
+    else if (prop === 'scaleMin') { f.validation = { ...(f.validation || {}), min: Number(e.target.value) === 0 ? 0 : 1 }; }
+    else if (prop === 'scaleMax') { f.validation = { ...(f.validation || {}), max: Math.max(2, Math.min(10, parseInt(e.target.value || '5', 10) || 5)) }; }
+    else if (prop === 'mapTo') { if (e.target.value) f.mapTo = e.target.value; else delete f.mapTo; }
     else { f[prop] = e.target.type === 'checkbox' ? !!e.target.checked : e.target.value; }
     oxyForms.dirty = true;
   });
@@ -16629,17 +16660,26 @@ function renderFormPalette() {
     if (!btn) return;
     const type = btn.dataset.addFieldType;
     const label = type === 'terms' ? 'I accept the terms and privacy policy' : (FORM_FIELD_TYPES.find(x => x[0] === type) || [type, type])[1];
+    if (type === 'page_break') { window.addFormPageBreak(); return; }
     const maxPage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
     const activePage = Math.max(1, Math.min(maxPage, Number(oxyForms.activePage) || 1));
     const field = {
       id: 'f_' + Math.random().toString(36).slice(2, 8),
       type, label, required: ['consent', 'terms'].includes(type), description: '', placeholder: '', defaultValue: '',
       options: FORM_CHOICE_TYPES.includes(type) ? [{ label: 'Option 1', value: 'Option 1' }] : [],
-      page: activePage, width: 'full', validation: type === 'rating' ? { max: 5 } : (['file', 'image'].includes(type) ? { maxSizeMb: 5 } : {}),
+      page: activePage, width: 'full', validation: type === 'rating' ? { max: 5 } : (type === 'scale' ? { min: 1, max: 5 } : (['file', 'image'].includes(type) ? { maxSizeMb: 5 } : {})),
       conditional: null
     };
     if (type === 'terms') field.termsLabel = label;
-    oxyForms.fields.push(field);
+    if (type === 'consent') field.consentText = '';
+    let insertAt = oxyForms.fields.length;
+    if (oxyForms.fields.some(f => f.type === 'page_break')) {
+      let breaks = 0;
+      for (let i = 0; i < oxyForms.fields.length; i++) {
+        if (oxyForms.fields[i].type === 'page_break') { breaks++; if (breaks === activePage) { insertAt = i; break; } }
+      }
+    }
+    oxyForms.fields.splice(insertAt, 0, field);
     oxyForms.dirty = true;
     renderFormBuilderFields();
   };
@@ -16655,16 +16695,21 @@ function renderFormActivePageSelect() {
 }
 
 window.addFormPageBreak = function () {
+  formLegacyPagesToBreaks();
   const maxPage = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
-  oxyForms.activePage = Math.min(50, maxPage + 1);
+  if (maxPage >= 50) { showToast('A form can have at most 50 pages.'); return; }
+  oxyForms.fields.push({ id: 'f_' + Math.random().toString(36).slice(2, 8), type: 'page_break', label: 'Page break', description: '', required: false, options: [], validation: {}, conditional: null, page: maxPage + 1, width: 'full' });
+  formApplyPageBreaks();
+  oxyForms.activePage = maxPage + 1;
   oxyForms.dirty = true;
   renderFormBuilderFields();
-  showToast(`Page ${oxyForms.activePage} added. New fields are placed on this page; use the Page control to move existing fields.`);
+  showToast(`Page ${oxyForms.activePage} added. Drag fields above or below the page break to move them between pages.`);
 };
 
 function renderFormBuilderFields() {
   const wrap = document.getElementById('fb-fields-list');
   if (!wrap) return;
+  const byBreaks = formApplyPageBreaks();
   const count = Math.max(1, ...oxyForms.fields.map(f => Number(f.page) || 1));
   const info = document.getElementById('fb-page-info');
   if (info) info.textContent = `${count} page${count === 1 ? '' : 's'} · ${oxyForms.fields.length} field${oxyForms.fields.length === 1 ? '' : 's'}`;
@@ -16677,11 +16722,13 @@ function renderFormBuilderFields() {
   wrap.innerHTML = oxyForms.fields.map((f, idx) => {
     const isChoice = FORM_CHOICE_TYPES.includes(f.type);
     const cond = f.conditional || null;
-    const otherFields = oxyForms.fields.filter((x, i) => i !== idx && !['section', 'description'].includes(x.type));
+    const otherFields = oxyForms.fields.filter((x, i) => i !== idx && !FORM_DISPLAY_TYPES.includes(x.type));
+    const isDisplay = FORM_DISPLAY_TYPES.includes(f.type);
+    const canCondition = !isDisplay || FORM_SECTION_TYPES.includes(f.type);
     const v = f.validation || {};
     const page = Number(f.page) || 1;
     let pageBreak = '';
-    if (page > lastPage) {
+    if (!byBreaks && page > lastPage) {
       for (let pg = lastPage + 1; pg <= page; pg++) {
         if (pg > 1) pageBreak += `<div class="flex items-center gap-2 py-1"><div class="h-px flex-1 bg-slate-300"></div><span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Page break · Page ${pg}</span><div class="h-px flex-1 bg-slate-300"></div></div>`;
       }
@@ -16694,13 +16741,21 @@ function renderFormBuilderFields() {
     if (f.type === 'terms') {
       extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Terms acceptance text</label><input type="text" data-fb-prop="termsLabel" maxlength="300" value="${platformEsc(f.termsLabel || f.label || '')}" class="w-full" /></div>`;
     }
+    if (f.type === 'consent') extra += `<div class="md:col-span-2"><label class="block text-[11px] font-semibold text-slate-600 mb-1">Consent text shown above the checkbox</label><textarea data-fb-prop="consentText" rows="3" maxlength="1000" class="w-full">${platformEsc(f.consentText || '')}</textarea></div>`;
+    if (f.type === 'scale') {
+      extra += `<div class="grid grid-cols-2 gap-2"><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">From</label><select data-fb-prop="scaleMin" class="w-full"><option value="1" ${Number(v.min ?? 1) === 1 ? 'selected' : ''}>1</option><option value="0" ${Number(v.min ?? 1) === 0 ? 'selected' : ''}>0</option></select></div><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">To</label><input type="number" min="2" max="10" data-fb-prop="scaleMax" value="${platformEsc(v.max || 5)}" class="w-full" /></div></div>`;
+      extra += `<div class="grid grid-cols-2 gap-2"><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Low label</label><input type="text" maxlength="60" data-fb-prop="minLabel" value="${platformEsc(f.minLabel || '')}" class="w-full" placeholder="e.g. Poor" /></div><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">High label</label><input type="text" maxlength="60" data-fb-prop="maxLabel" value="${platformEsc(f.maxLabel || '')}" class="w-full" placeholder="e.g. Excellent" /></div></div>`;
+    }
+    if (!isDisplay) extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Maps to (for CRM / registration)</label><select data-fb-prop="mapTo" class="w-full">${FORM_MAP_TARGETS.map(([val, lbl]) => `<option value="${val}" ${(f.mapTo || '') === val ? 'selected' : ''}>${platformEsc(lbl)}</option>`).join('')}</select></div>`;
     if (f.type === 'rating') extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max rating</label><input type="number" min="1" max="10" data-fb-prop="maxRating" value="${platformEsc(v.max || 5)}" class="w-full" /></div>`;
     if (['file', 'image'].includes(f.type)) extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max size (MB)</label><input type="number" min="1" max="5" data-fb-prop="maxSizeMb" value="${platformEsc(v.maxSizeMb || 5)}" class="w-full" /></div>`;
     if (['text', 'textarea', 'address'].includes(f.type)) extra += `<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max length</label><input type="number" min="1" max="10000" data-fb-prop="maxLength" value="${platformEsc(v.maxLength || '')}" class="w-full" /></div>`;
     if (['number', 'rating'].includes(f.type)) {
       extra += `<div class="grid grid-cols-2 gap-2"><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Min</label><input type="number" data-fb-prop="min" value="${platformEsc(v.min ?? '')}" class="w-full" /></div><div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Max</label><input type="number" data-fb-prop="max" value="${platformEsc(v.max ?? '')}" class="w-full" /></div></div>`;
     }
-    if (f.type === 'signature') extra += `<div class="text-[11px] text-slate-500">Secure signature: accepts typed full name or a validated image data URI (stored as data, never executable).</div>`;
+    if (f.type === 'signature') extra += `<div class="text-[11px] text-slate-500">Respondents can draw a signature or type their full name. Drawn signatures are validated as images and stored as data, never executed.</div>`;
+    if (f.type === 'page_break') extra += `<div class="text-[11px] text-slate-500 md:col-span-2">Everything below this break is on page ${platformEsc(page)}. Add a condition to show this whole page only for certain answers.</div>`;
+    if (f.type === 'section') extra += `<div class="text-[11px] text-slate-500 md:col-span-2">Fields below this section (until the next section or page break) belong to it. A condition on the section shows or hides all of them.</div>`;
     const canRepeat = FORM_REPEATABLE_TYPES.includes(f.type);
     const repeatControls = canRepeat ? `<div class="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px]">
       <label class="inline-flex items-center gap-1.5 font-semibold text-slate-700"><input type="checkbox" data-fb-prop="repeatable" ${f.repeatable ? 'checked' : ''} class="accent-red-600" /> Repeatable field (add more rows)</label>
@@ -16726,15 +16781,15 @@ function renderFormBuilderFields() {
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Placeholder</label><input type="text" data-fb-prop="placeholder" value="${platformEsc(f.placeholder || '')}" class="w-full" /></div>
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Help / description</label><input type="text" data-fb-prop="description" value="${platformEsc(f.description || '')}" class="w-full" /></div>
         <div class="flex items-end gap-3 flex-wrap pb-1">
-          ${!['section', 'description'].includes(f.type) ? `<label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"><input type="checkbox" data-fb-prop="required" ${f.required ? 'checked' : ''} class="accent-red-600" /> Required</label>` : ''}
-          <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">Page <input type="number" min="1" max="50" data-fb-prop="page" value="${platformEsc(page)}" class="w-16" /></label>
+          ${!isDisplay ? `<label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"><input type="checkbox" data-fb-prop="required" ${f.required ? 'checked' : ''} class="accent-red-600" /> Required</label>` : ''}
+          ${byBreaks ? `<span class="text-[11px] font-semibold text-slate-500">Page ${platformEsc(page)}</span>` : `<label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">Page <input type="number" min="1" max="50" data-fb-prop="page" value="${platformEsc(page)}" class="w-16" /></label>`}
           <select data-fb-prop="width" class="text-[11px]"><option value="full" ${f.width === 'full' ? 'selected' : ''}>Full width</option><option value="half" ${(f.width || '') === 'half' ? 'selected' : ''}>Half width</option><option value="third" ${(f.width || '') === 'third' ? 'selected' : ''}>Third width</option></select>
         </div>
       </div>
       ${extra ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2">${extra}</div>` : ''}
       ${repeatControls}
-      ${!['section', 'description'].includes(f.type) ? `<div class="grid grid-cols-1 md:grid-cols-4 gap-2 items-end border-t border-slate-100 pt-2">
-        <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Show only if field</label><select data-fb-prop="condField" class="w-full"><option value="">Always visible</option>${otherFields.map(o => `<option value="${platformEsc(o.id)}" ${cond && cond.fieldId === o.id ? 'selected' : ''}>${platformEsc(o.label || o.id)}</option>`).join('')}</select></div>
+      ${canCondition ? `<div class="grid grid-cols-1 md:grid-cols-4 gap-2 items-end border-t border-slate-100 pt-2">
+        <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">${FORM_SECTION_TYPES.includes(f.type) ? 'Show this ' + (f.type === 'page_break' ? 'page' : 'section') + ' only if' : 'Show only if field'}</label><select data-fb-prop="condField" class="w-full"><option value="">Always visible</option>${otherFields.map(o => `<option value="${platformEsc(o.id)}" ${cond && cond.fieldId === o.id ? 'selected' : ''}>${platformEsc(o.label || o.id)}</option>`).join('')}</select></div>
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Condition</label><select data-fb-prop="condOp" class="w-full" ${cond ? '' : 'disabled'}>${['equals','not_equals','contains','not_empty','is_empty','gt','lt'].map(op => `<option value="${op}" ${cond && cond.operator === op ? 'selected' : ''}>${op.replace(/_/g, ' ')}</option>`).join('')}</select></div>
         <div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Value</label><input type="text" data-fb-prop="condValue" value="${platformEsc(cond && cond.value !== undefined ? (typeof cond.value === 'object' ? JSON.stringify(cond.value) : cond.value) : '')}" class="w-full" ${cond ? '' : 'disabled'} /></div>
         <div>${cond ? `<button type="button" data-fb-prop="condRemove" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold">Remove condition</button>` : ''}</div>
@@ -16772,6 +16827,7 @@ function loadFormIntoBuilder(form) {
   set('fb-max-submissions', form?.maxSubmissions ?? 0);
   chk('fb-one-per-member', !!form?.onePerMember);
   chk('fb-create-crm-lead', !!(form?.settings && form.settings.createCrmLead));
+  set('fb-purpose', (form?.settings && form.settings.purpose) || 'general');
   const theme = form?.theme || {};
   set('fb-theme-primary', theme.primaryColor || '');
   set('fb-theme-secondary', theme.secondaryColor || '');
@@ -16916,7 +16972,8 @@ function collectFormPayload() {
     maxSubmissions: Math.max(0, parseInt(document.getElementById('fb-max-submissions')?.value || '0', 10) || 0),
     onePerMember: !!document.getElementById('fb-one-per-member')?.checked,
     settings: Object.assign({}, (oxyForms.forms.find(f => f.id === oxyForms.currentId) || {}).settings || {}, {
-      createCrmLead: !!document.getElementById('fb-create-crm-lead')?.checked
+      createCrmLead: !!document.getElementById('fb-create-crm-lead')?.checked,
+      purpose: document.getElementById('fb-purpose')?.value || 'general'
     }),
     theme,
     fields: oxyForms.fields
@@ -17007,21 +17064,29 @@ function renderFormFieldHtml(f, val = '', editable = false) {
   const repeatNote = f.repeatable ? `<div class="text-[10px] text-slate-500 mt-1">Repeatable field (${Number(f.minRepeats || 1)}–${Number(f.maxRepeats || 10)} rows) — respondents can add or remove rows.</div>` : '';
   if (f.type === 'section') return `<div class="md:col-span-2 border-b border-slate-200 pb-1 pt-2"><h4 class="text-sm font-bold text-slate-900">${platformEsc(f.label)}</h4>${desc}</div>`;
   if (f.type === 'description') return `<div class="md:col-span-2 text-xs text-slate-600">${desc || platformEsc(f.label)}</div>`;
+  if (f.type === 'heading') return `<div class="md:col-span-2 pt-2"><h3 class="text-base font-bold text-slate-900">${platformEsc(f.label)}</h3>${desc}</div>`;
+  if (f.type === 'page_break') return f.label && f.label !== 'Page break' ? `<div class="md:col-span-2 border-b border-slate-200 pb-1"><h4 class="text-sm font-bold text-slate-900">${platformEsc(f.label)}</h4>${desc}</div>` : (desc ? `<div class="md:col-span-2">${desc}</div>` : '');
+  if (f.type === 'scale') {
+    const smin = Number((f.validation && f.validation.min) || 0) === 0 ? 0 : 1;
+    const smax = Number((f.validation && f.validation.max) || 5);
+    const pts = []; for (let i = smin; i <= smax; i++) pts.push(`<label class="flex flex-col items-center text-[11px]"><input type="radio" name="preview_${platformEsc(f.id)}" value="${i}" class="accent-red-600" />${i}</label>`);
+    return `<div class="md:col-span-2">${label}${desc}<div class="flex items-center gap-3 flex-wrap">${f.minLabel ? `<span class="text-[11px] text-slate-500">${platformEsc(f.minLabel)}</span>` : ''}${pts.join('')}${f.maxLabel ? `<span class="text-[11px] text-slate-500">${platformEsc(f.maxLabel)}</span>` : ''}</div></div>`;
+  }
   if (f.type === 'textarea' || f.type === 'address') return `<div class="md:col-span-2">${label}${desc}<textarea rows="${f.type === 'address' ? 3 : 4}" ${req} placeholder="${platformEsc(f.placeholder || '')}" class="w-full">${platformEsc(v)}</textarea>${repeatNote}</div>`;
   if (f.type === 'dropdown') return `<div>${label}${desc}<select ${req} class="w-full"><option value="">Select…</option>${(f.options || []).map(o => `<option value="${platformEsc(o.value)}" ${String(v) === String(o.value) ? 'selected' : ''}>${platformEsc(o.label)}</option>`).join('')}</select>${repeatNote}</div>`;
   if (f.type === 'multiselect') return `<div>${label}${desc}<select multiple ${req} class="w-full">${(f.options || []).map(o => `<option value="${platformEsc(o.value)}" ${Array.isArray(v) && v.includes(o.value) ? 'selected' : ''}>${platformEsc(o.label)}</option>`).join('')}</select></div>`;
   if (f.type === 'radio') return `<div>${label}${desc}<div class="space-y-1">${(f.options || []).map(o => `<label class="flex items-center gap-2"><input type="radio" name="preview_${platformEsc(f.id)}" value="${platformEsc(o.value)}" ${req} class="accent-red-600" /> ${platformEsc(o.label)}</label>`).join('')}</div>${repeatNote}</div>`;
   if (f.type === 'checkboxes') return `<div>${label}${desc}<div class="space-y-1">${(f.options || []).map(o => `<label class="flex items-center gap-2"><input type="checkbox" value="${platformEsc(o.value)}" class="accent-red-600" /> ${platformEsc(o.label)}</label>`).join('')}</div></div>`;
   if (f.type === 'yes_no') return `<div>${label}${desc}<select ${req} class="w-full"><option value="">Select…</option><option value="true">Yes</option><option value="false">No</option></select>${repeatNote}</div>`;
-  if (f.type === 'consent') return `<div class="md:col-span-2">${desc}<label class="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" ${req} class="accent-red-600 mt-0.5" /> <span>${platformEsc(f.label)}</span></label></div>`;
+  if (f.type === 'consent') return `<div class="md:col-span-2">${f.consentText ? `<div class="text-[11px] text-slate-600 whitespace-pre-line mb-1 max-h-32 overflow-auto">${platformEsc(f.consentText)}</div>` : ''}${desc}<label class="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" ${req} class="accent-red-600 mt-0.5" /> <span>${platformEsc(f.label)}</span></label></div>`;
   if (f.type === 'terms') return `<div class="md:col-span-2">${desc}<label class="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" ${req} class="accent-red-600 mt-0.5" /> <span>${platformEsc(f.termsLabel || f.label || 'I accept the terms')}</span></label></div>`;
   if (f.type === 'rating') {
     const max = Number((f.validation && f.validation.max) || 5);
     return `<div>${label}${desc}<div class="flex gap-1">${Array.from({ length: max }, () => `<span class="material-symbols-outlined text-amber-500">star</span>`).join('')}<input type="number" min="1" max="${max}" ${req} class="w-20 ml-2" /></div>${repeatNote}</div>`;
   }
   if (f.type === 'file' || f.type === 'image') return `<div>${label}${desc}<input type="${editable ? 'file' : 'text'}" ${f.type === 'image' ? 'accept="image/*"' : ''} ${req} class="w-full" ${editable && f.accept ? `data-accept="${platformEsc(f.accept)}"` : ''} /></div>`;
-  if (f.type === 'signature') return `<div>${label}${desc}<input type="text" ${req} placeholder="Type your full name to sign" class="w-full" />${repeatNote}</div>`;
-  const inputType = f.type === 'phone' ? 'tel' : (['email','number','date','time','url'].includes(f.type) ? f.type : 'text');
+  if (f.type === 'signature') return `<div>${label}${desc}<div class="h-20 rounded-lg border border-dashed border-slate-300 bg-white text-[11px] text-slate-400 flex items-center justify-center mb-1">Signature pad</div><input type="text" placeholder="Or type your full name to sign" class="w-full" />${repeatNote}</div>`;
+  const inputType = f.type === 'phone' ? 'tel' : (f.type === 'datetime' ? 'datetime-local' : (['email','number','date','time','url'].includes(f.type) ? f.type : 'text'));
   const minAttr = f.validation && f.validation.min !== undefined ? `min="${platformEsc(f.validation.min)}"` : '';
   const maxAttr = f.validation && f.validation.max !== undefined && f.type !== 'rating' ? `max="${platformEsc(f.validation.max)}"` : '';
   const maxLen = f.validation && f.validation.maxLength ? `maxlength="${platformEsc(f.validation.maxLength)}"` : '';

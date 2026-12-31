@@ -10,6 +10,7 @@ require_once __DIR__ . '/../includes/services/workflows.php';
 require_once __DIR__ . '/../includes/demo_data.php';
 require_once __DIR__ . '/../includes/deployment.php';
 require_once __DIR__ . '/../includes/services/refunds.php';
+require_once __DIR__ . '/../includes/services/crm_enterprise.php';
 
 $isAuthorizedCron = (php_sapi_name() === 'cli');
 if (!$isAuthorizedCron) {
@@ -62,6 +63,15 @@ if ($db) {
             }
         } catch (Throwable $t) {
             error_log('[Cron Reconciliation Error] ' . $t->getMessage());
+        }
+        try {
+            $crmReturns = oxyfitCrmProcessDueReturns($db);
+            $crmTriggers = oxyfitCrmRunScheduledTriggers($db, null, 300);
+            if (($crmReturns['returned'] ?? 0) + ($crmTriggers['rulesExecuted'] ?? 0) > 0) {
+                logActivity('CRM Automation', "Returned " . (int)($crmReturns['returned'] ?? 0) . " covered lead(s); executed {$crmTriggers['rulesExecuted']} scheduled rule run(s).", 'system', 'cPanel Cron');
+            }
+        } catch (Throwable $t) {
+            error_log('[Cron CRM Error] ' . $t->getMessage());
         }
         $demoNote = !empty($demoStats['ran'])
             ? " demo restore: {$demoStats['status']} ({$demoStats['message']})"

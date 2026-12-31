@@ -119,7 +119,52 @@ function oxyfitHandlePublicPricingRoutes(PDO $db, string $path, string $method):
 // Dynamic Form Builder
 // ---------------------------------------------------------------------------
 function oxyfitFormTypes(): array {
-    return ['text', 'textarea', 'email', 'phone', 'number', 'date', 'time', 'dropdown', 'multiselect', 'radio', 'checkboxes', 'file', 'image', 'url', 'address', 'section', 'description', 'rating', 'yes_no', 'consent', 'terms', 'signature'];
+    return ['text', 'textarea', 'email', 'phone', 'number', 'date', 'time', 'datetime', 'dropdown', 'multiselect', 'radio', 'checkboxes', 'file', 'image', 'url', 'address', 'section', 'heading', 'description', 'page_break', 'rating', 'scale', 'yes_no', 'consent', 'terms', 'signature'];
+}
+
+/** Layout-only field types: never validated or stored as answers. */
+function oxyfitFormDisplayTypes(): array {
+    return ['section', 'heading', 'description', 'page_break'];
+}
+
+function oxyfitFormPurposes(): array {
+    return ['general', 'enquiry', 'membership_registration', 'feedback', 'pt_assessment', 'staff_onboarding', 'custom_workflow'];
+}
+
+/** Answer keys a field can map to, so integrations never guess from labels. */
+function oxyfitFormMapTargets(): array {
+    return ['name', 'first_name', 'last_name', 'email', 'phone', 'dob', 'gender', 'address', 'city', 'plan', 'interest', 'notes'];
+}
+
+function oxyfitFormCleanSettings($raw): array {
+    $settings = oxyfitPlatformCleanArray(is_array($raw) ? $raw : [], 0, 2, 500, 30);
+    $purpose = strtolower(trim((string)($settings['purpose'] ?? 'general')));
+    $settings['purpose'] = in_array($purpose, oxyfitFormPurposes(), true) ? $purpose : 'general';
+    if ($settings['purpose'] === 'enquiry') $settings['createCrmLead'] = true;
+    return $settings;
+}
+
+/** Collects mapped answers (explicit mapTo first, then type-based fallbacks). */
+function oxyfitFormMappedValues(array $form, array $clean): array {
+    $out = [];
+    foreach ($form['fields'] ?? [] as $f) {
+        $key = (string)($f['mapTo'] ?? '');
+        $v = $clean[$f['id']] ?? null;
+        if ($key === '' || $v === null || $v === '' || $v === []) continue;
+        if (is_array($v)) $v = implode(', ', array_map(static fn($x) => is_scalar($x) ? (string)$x : '', $v));
+        if (!isset($out[$key])) $out[$key] = trim((string)$v);
+    }
+    foreach ($form['fields'] ?? [] as $f) {
+        $v = $clean[$f['id']] ?? null;
+        if (!is_string($v) || $v === '') continue;
+        $t = (string)($f['type'] ?? '');
+        if ($t === 'email' && empty($out['email'])) $out['email'] = $v;
+        if ($t === 'phone' && empty($out['phone'])) $out['phone'] = $v;
+    }
+    if (empty($out['name']) && (!empty($out['first_name']) || !empty($out['last_name']))) {
+        $out['name'] = trim(($out['first_name'] ?? '') . ' ' . ($out['last_name'] ?? ''));
+    }
+    return $out;
 }
 
 function oxyfitFormCan(array $user, string $action): bool {
@@ -168,14 +213,17 @@ function oxyfitFormUniqueSlug(PDO $db, string $base, string $excludeId = ''): st
  */
 function oxyfitFormCreateCrmLead(PDO $db, array $form, array $clean, string $subId, string $instId, ?string $branchId, string $name, string $email): ?array {
     require_once __DIR__ . '/../../includes/services/crm.php';
-    $phone = '';
-    $interest = '';
-    foreach ($form['fields'] as $f) {
-        $v = $clean[$f['id']] ?? null;
-        if (!is_string($v) || $v === '') continue;
-        if ($phone === '' && ($f['type'] ?? '') === 'phone') $phone = $v;
-        if ($interest === '' && in_array($f['type'] ?? '', ['dropdown', 'radio'], true) && preg_match('/interest|plan|programme|program|service/i', (string)($f['label'] ?? ''))) $interest = $v;
+    $mapped = oxyfitFormMappedValues($form, $clean);
+    $phone = (string)($mapped['phone'] ?? '');
+    $interest = (string)($mapped['interest'] ?? ($mapped['plan'] ?? ''));
+    if ($interest === '') {
+        foreach ($form['fields'] as $f) {
+            $v = $clean[$f['id']] ?? null;
+            if (is_string($v) && $v !== '' && in_array($f['type'] ?? '', ['dropdown', 'radio'], true) && preg_match('/interest|plan|programme|program|service/i', (string)($f['label'] ?? ''))) { $interest = $v; break; }
+        }
     }
+    if (!empty($mapped['name'])) $name = (string)$mapped['name'];
+    if ($email === '' && !empty($mapped['email'])) $email = (string)$mapped['email'];
     if ($name === '') $name = $email !== '' ? $email : $phone;
     if ($name === '' || ($phone === '' && $email === '')) return null;
     $actor = ['id' => 'system', 'name' => 'Form: ' . ($form['title'] ?? 'Online form'), 'role' => 'system', 'institutionId' => $instId];
@@ -209,6 +257,66 @@ function oxyfitFormCreateCrmLead(PDO $db, array $form, array $clean, string $sub
     }
 }
 
+/**
+ * Routes a saved submission into its workflow according to the form purpose.
+ * Never activates memberships or payments: registrations become pending applications for staff review.
+ */
+function oxyfitFormApplyPurpose(PDO $db, array $form, array $clean, string $subId, string $instId, ?string $branchId, ?array $user, string $name, string $email): ?array {
+    $purpose = (string)($form['settings']['purpose'] ?? 'general');
+    $mapped = oxyfitFormMappedValues($form, $clean);
+    $now = date('c');
+    try {
+        if ($purpose === 'membership_registration') {
+            $fullName = trim((string)($mapped['name'] ?? '')) ?: $name;
+            $mail = (string)($mapped['email'] ?? '') ?: $email;
+            $phone = (string)($mapped['phone'] ?? '');
+            if ($fullName === '' || ($mail === '' && $phone === '')) return null;
+            $parts = preg_split('/\s+/', $fullName, 3) ?: [$fullName];
+            $first = (string)($mapped['first_name'] ?? '') ?: $parts[0];
+            $last = (string)($mapped['last_name'] ?? '') ?: (count($parts) > 1 ? (string)end($parts) : '');
+            $branch = $branchId ?: (string)($form['branchId'] ?? '') ?: 'HQ';
+            if ($branch === 'all') $branch = 'HQ';
+            $appId = function_exists('generateAdmissionId') ? generateAdmissionId($branch, $instId) : ('ADM' . strtoupper(bin2hex(random_bytes(4))));
+            $id = 'padm_' . bin2hex(random_bytes(6));
+            $db->prepare("INSERT INTO pending_admissions (id, institutionId, formId, applicationId, name, firstName, lastName, email, phone, branchId, membershipPlan, status, submittedAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)")
+                ->execute([$id, $instId, $form['id'], $appId, $fullName, $first, $last, $mail ?: null, $phone ?: null, $branch, (string)($mapped['plan'] ?? '') ?: 'Monthly', $now, $now]);
+            foreach (['dob' => 'dob', 'gender' => 'gender', 'address' => 'address', 'city' => 'city'] as $k => $col) {
+                if (!empty($mapped[$k])) { try { $db->prepare("UPDATE pending_admissions SET {$col} = ? WHERE id = ?")->execute([$mapped[$k], $id]); } catch (Throwable $ignored) {} }
+            }
+            return ['type' => 'pending_admission', 'id' => $appId];
+        }
+        if ($purpose === 'pt_assessment' && $user) {
+            $memberId = (string)($user['linkedStudentId'] ?? '');
+            if ($memberId === '') return ['type' => 'user', 'id' => (string)($user['id'] ?? '')];
+            $a = $db->prepare("SELECT * FROM pt_assignments WHERE institutionId = ? AND memberId = ? AND status = 'active' ORDER BY startDate DESC LIMIT 1");
+            $a->execute([$instId, $memberId]);
+            $asg = $a->fetch(PDO::FETCH_ASSOC);
+            if (!$asg) return ['type' => 'member', 'id' => $memberId];
+            $p = $db->prepare("SELECT id, assessmentsJson FROM pt_member_profiles WHERE institutionId = ? AND assignmentId = ? LIMIT 1");
+            $p->execute([$instId, $asg['id']]);
+            $prof = $p->fetch(PDO::FETCH_ASSOC);
+            $entry = ['source' => 'form', 'formId' => $form['id'], 'formTitle' => $form['title'] ?? '', 'submissionId' => $subId, 'submittedAt' => $now];
+            if ($prof) {
+                $list = json_decode((string)($prof['assessmentsJson'] ?? '[]'), true);
+                $list = is_array($list) ? $list : [];
+                $list[] = $entry;
+                $db->prepare("UPDATE pt_member_profiles SET assessmentsJson = ?, updatedAt = ?, updatedBy = ? WHERE id = ?")->execute([json_encode($list), $now, (string)($user['id'] ?? ''), $prof['id']]);
+            } else {
+                $db->prepare("INSERT INTO pt_member_profiles (id, institutionId, branchId, assignmentId, memberId, trainerId, assessmentsJson, updatedBy, updatedAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    ->execute([generateUuid('ptprof'), $instId, $asg['branchId'] ?? $branchId, $asg['id'], $memberId, $asg['trainerId'], json_encode([$entry]), (string)($user['id'] ?? ''), $now, $now]);
+            }
+            return ['type' => 'pt_assignment', 'id' => (string)$asg['id']];
+        }
+        if ($purpose === 'staff_onboarding' && $user) {
+            logAudit('forms', 'staff_onboarding_submitted', 'user', (string)($user['id'] ?? ''), "Staff onboarding form '{$form['title']}' submitted.", ['formId' => $form['id'], 'submissionId' => $subId], $user, $instId, $branchId);
+            return ['type' => 'user', 'id' => (string)($user['id'] ?? '')];
+        }
+    } catch (Throwable $e) {
+        error_log('[FormPurpose] ' . $e->getMessage());
+    }
+    return null;
+}
+
 function oxyfitFormCleanOptions($raw): array {
     $out = [];
     if (!is_array($raw)) return $out;
@@ -235,6 +343,12 @@ function oxyfitNormalizeFormSchema($raw, array &$errors = []): array {
     $allowed = oxyfitFormTypes();
     $pageCount = 1;
     $idx = 0;
+    $byBreaks = false;
+    foreach ($fieldsIn as $probe) {
+        if (is_array($probe) && strtolower((string)($probe['type'] ?? '')) === 'page_break') { $byBreaks = true; break; }
+    }
+    $breakPage = 1;
+    $currentSection = '';
     foreach ($fieldsIn as $f) {
         $idx++;
         if (!is_array($f)) continue;
@@ -263,6 +377,16 @@ function oxyfitNormalizeFormSchema($raw, array &$errors = []): array {
             'page' => max(1, min(50, (int)($f['page'] ?? 1))),
             'width' => in_array(($f['width'] ?? 'full'), ['full', 'half', 'third'], true) ? (string)$f['width'] : 'full',
         ];
+        if ($type === 'page_break') {
+            $breakPage = min(50, $breakPage + 1);
+            $currentSection = $id;
+        }
+        if ($byBreaks) $field['page'] = $breakPage;
+        if ($type === 'section') $currentSection = $id;
+        elseif ($type !== 'page_break' && $currentSection !== '') $field['sectionId'] = $currentSection;
+        $mapTo = strtolower(trim((string)($f['mapTo'] ?? '')));
+        if ($mapTo !== '' && in_array($mapTo, oxyfitFormMapTargets(), true) && !in_array($type, oxyfitFormDisplayTypes(), true)) $field['mapTo'] = $mapTo;
+        if ($type === 'consent') $field['consentText'] = oxyfitSafeText($f['consentText'] ?? '', 1000);
         $pageCount = max($pageCount, $field['page']);
         $validationIn = is_array($f['validation'] ?? null) ? $f['validation'] : [];
         $validation = [];
@@ -277,6 +401,12 @@ function oxyfitNormalizeFormSchema($raw, array &$errors = []): array {
         }
         if ($type === 'rating') {
             $validation['max'] = isset($validation['max']) && $validation['max'] >= 1 && $validation['max'] <= 10 ? (int)$validation['max'] : 5;
+        }
+        if ($type === 'scale') {
+            $validation['min'] = isset($validation['min']) && in_array((int)$validation['min'], [0, 1], true) ? (int)$validation['min'] : 1;
+            $validation['max'] = isset($validation['max']) && $validation['max'] >= 2 && $validation['max'] <= 10 ? (int)$validation['max'] : 5;
+            $field['minLabel'] = oxyfitSafeText($f['minLabel'] ?? '', 60);
+            $field['maxLabel'] = oxyfitSafeText($f['maxLabel'] ?? '', 60);
         }
         if (in_array($type, ['file', 'image'], true)) {
             $validation['maxSizeMb'] = isset($validationIn['maxSizeMb']) && is_numeric($validationIn['maxSizeMb']) ? max(1, min(5, (int)$validationIn['maxSizeMb'])) : 5;
@@ -315,9 +445,15 @@ function oxyfitNormalizeFormSchema($raw, array &$errors = []): array {
     }
     $hasInput = false;
     foreach ($fields as $f) {
-        if (!in_array($f['type'], ['section', 'description'], true)) { $hasInput = true; break; }
+        if (!in_array($f['type'], oxyfitFormDisplayTypes(), true)) { $hasInput = true; break; }
     }
     if ($fields && !$hasInput) $errors[] = 'A form needs at least one input field (not only headings or descriptions).';
+    $ids = array_column($fields, 'id');
+    foreach ($fields as $f) {
+        if (!empty($f['conditional']['fieldId']) && !in_array($f['conditional']['fieldId'], $ids, true)) {
+            $errors[] = "Field '{$f['label']}' has a condition on a question that does not exist.";
+        }
+    }
     return ['fields' => $fields, 'pageCount' => $pageCount];
 }
 
@@ -325,6 +461,9 @@ function oxyfitFormRowToDto(array $row, bool $withSchema = true): array {
     $schema = json_decode((string)($row['schemaJson'] ?? ($row['fieldsJson'] ?? '')), true);
     if (!is_array($schema)) {
         $schema = ['fields' => json_decode((string)($row['fieldsJson'] ?? '[]'), true) ?: [], 'pageCount' => 1];
+    } elseif (!isset($schema['fields']) && array_is_list($schema)) {
+        $pages = array_map(static fn($f) => is_array($f) ? (int)($f['page'] ?? 1) : 1, $schema);
+        $schema = ['fields' => $schema, 'pageCount' => max(1, ...($pages ?: [1]))];
     }
     $out = [
         'id' => $row['id'],
@@ -509,6 +648,10 @@ function oxyfitFormPublicDto(array $form): array {
             'minRepeats' => !empty($f['repeatable']) ? (int)($f['minRepeats'] ?? 1) : 1,
             'maxRepeats' => !empty($f['repeatable']) ? (int)($f['maxRepeats'] ?? 10) : 1,
             'termsLabel' => $f['termsLabel'] ?? '',
+            'consentText' => $f['consentText'] ?? '',
+            'sectionId' => $f['sectionId'] ?? '',
+            'minLabel' => $f['minLabel'] ?? '',
+            'maxLabel' => $f['maxLabel'] ?? '',
         ];
     }
     return [
@@ -534,6 +677,16 @@ function oxyfitFormPublicDto(array $form): array {
         'theme' => $form['theme'] ?? [],
         'fields' => $fields,
     ];
+}
+
+/** A field is shown when its own condition and its section's condition both hold. */
+function oxyfitFormFieldVisibleInSchema(array $field, array $data, array $byId): bool {
+    if (!oxyfitFormFieldVisible($field, $data)) return false;
+    $sec = (string)($field['sectionId'] ?? '');
+    if ($sec !== '' && isset($byId[$sec]) && !oxyfitFormFieldVisible($byId[$sec], $data)) return false;
+    $dep = (string)($field['conditional']['fieldId'] ?? '');
+    if ($dep !== '' && isset($byId[$dep]) && $dep !== $field['id'] && !empty($byId[$dep]['sectionId']) && isset($byId[$byId[$dep]['sectionId']]) && !oxyfitFormFieldVisible($byId[$byId[$dep]['sectionId']], $data)) return false;
+    return true;
 }
 
 function oxyfitFormFieldVisible(array $field, array $data): bool {
@@ -629,11 +782,13 @@ function oxyfitFormCleanupUploads(array $clean): void {
 function oxyfitValidateFormSubmission(array $schema, array $input, string $formId, array &$fieldErrors): array {
     $clean = [];
     $fields = $schema['fields'] ?? [];
+    $byId = [];
+    foreach ($fields as $bf) if (is_array($bf) && isset($bf['id'])) $byId[$bf['id']] = $bf;
     foreach ($fields as $field) {
         $id = $field['id'];
         $type = $field['type'];
-        if (in_array($type, ['section', 'description'], true)) continue;
-        if (!oxyfitFormFieldVisible($field, $input)) continue;
+        if (in_array($type, oxyfitFormDisplayTypes(), true)) continue;
+        if (!oxyfitFormFieldVisibleInSchema($field, $input, $byId)) continue;
         $rawVal = $input[$id] ?? null;
         $required = !empty($field['required']);
         $isEmpty = $rawVal === null || $rawVal === '' || (is_array($rawVal) && count($rawVal) === 0) || $rawVal === false;
@@ -704,6 +859,18 @@ function oxyfitValidateFormSubmission(array $schema, array $input, string $formI
                 break;
             case 'time':
                 if (!preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]$/', (string)$val)) $error = 'Please enter a valid time (HH:MM).';
+                break;
+            case 'datetime':
+                $dtv = substr(str_replace(' ', 'T', (string)$val), 0, 16);
+                $dt = DateTime::createFromFormat('Y-m-d\TH:i', $dtv);
+                if (!$dt || $dt->format('Y-m-d\TH:i') !== $dtv) $error = 'Please enter a valid date and time.';
+                else $val = $dtv;
+                break;
+            case 'scale':
+                $smin = (int)($validation['min'] ?? 1);
+                $smax = (int)($validation['max'] ?? 5);
+                if (!is_numeric($val) || (float)$val != (int)$val || (int)$val < $smin || (int)$val > $smax) $error = "Choose a value from {$smin} to {$smax}.";
+                else $val = (int)$val;
                 break;
             case 'dropdown':
             case 'radio':
@@ -851,6 +1018,9 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
 
         $user = getCurrentUser();
         if (($form['requireAuth'] || !$form['allowPublic']) && !$user) jsonError('Please sign in to submit this form.', 401);
+        $formPurpose = (string)($form['settings']['purpose'] ?? 'general');
+        if (in_array($formPurpose, ['pt_assessment', 'staff_onboarding'], true) && !$user) jsonError('Please sign in to submit this form.', 401);
+        if ($formPurpose === 'staff_onboarding' && normalizeRoleKey($user['role'] ?? '') === 'member') jsonError('403 Forbidden. Staff onboarding forms are for staff accounts.', 403);
         if ($user && (string)($user['institutionId'] ?? 'inst_default') !== (string)$form['institutionId'] && !isRootUser($user)) {
             jsonError('403 Forbidden. This form belongs to another organisation.', 403);
         }
@@ -963,6 +1133,14 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
         if (!empty($form['settings']['createCrmLead'])) {
             $crmLead = oxyfitFormCreateCrmLead($db, $form, $clean, $subId, $instId, $branchId, $responderName, $responderEmail);
         }
+        $link = oxyfitFormApplyPurpose($db, $form, $clean, $subId, $instId, $branchId, $user, $responderName, $responderEmail);
+        if (!$link && $crmLead && !empty($crmLead['id'])) $link = ['type' => 'enquiry', 'id' => $crmLead['id']];
+        try {
+            $db->prepare("UPDATE dynamic_form_submissions SET purpose = ?, linkedEntityType = ?, linkedEntityId = ? WHERE id = ?")
+                ->execute([$formPurpose, $link['type'] ?? null, $link['id'] ?? null, $subId]);
+        } catch (Throwable $e) {
+            error_log('[FormSubmitLink] ' . $e->getMessage());
+        }
         try {
             $notifyTo = trim((string)($form['notifyEmail'] ?? ''));
             if ($notifyTo === '' || !filter_var($notifyTo, FILTER_VALIDATE_EMAIL)) {
@@ -972,7 +1150,7 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             $esc = static fn($v) => htmlspecialchars(is_scalar($v) ? (string)$v : json_encode($v), ENT_QUOTES, 'UTF-8');
             $rowsHtml = '';
             foreach ($form['fields'] as $f) {
-                if (in_array($f['type'], ['section', 'description'], true)) continue;
+                if (in_array($f['type'], oxyfitFormDisplayTypes(), true)) continue;
                 $v = $clean[$f['id']] ?? '';
                 if (is_array($v) && isset($v['storedName'])) $v = '[Upload] ' . ($v['name'] ?? 'file');
                 elseif (is_array($v)) $v = json_encode($v);
@@ -992,8 +1170,38 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             'success' => true,
             'submissionId' => $subId,
             'reference' => strtoupper(substr($subId, -8)),
+            'linkedType' => $link['type'] ?? null,
+            'applicationId' => ($link['type'] ?? '') === 'pending_admission' ? $link['id'] : null,
             'message' => trim((string)($form['submitMessage'] ?? '')) ?: 'Thank you. Your response has been received.',
         ]);
+    }
+
+    // ----- Forms the signed-in member or staff user can fill in -----
+    if ($path === '/forms/available' && $method === 'GET') {
+        $user = requireAuth();
+        $instId = (string)($user['institutionId'] ?? 'inst_default');
+        $role = oxyfitPlatformUserRole($user);
+        $stmt = $db->prepare("SELECT * FROM dynamic_forms WHERE institutionId = ? AND status = 'published' ORDER BY title ASC LIMIT 200");
+        $stmt->execute([$instId]);
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $form = oxyfitFormRowToDto($row, false);
+            if (!empty($form['allowedRoles']) && !in_array($role, array_map('normalizeRoleKey', $form['allowedRoles']), true)) continue;
+            if (!empty($form['branchId']) && !oxyfitPlatformCanAccessBranch($user, $instId, (string)$form['branchId'])) continue;
+            $purpose = (string)($form['settings']['purpose'] ?? 'general');
+            if ($purpose === 'staff_onboarding' && $role === 'member') continue;
+            $availability = oxyfitFormAvailabilityCheck($db, $row, true);
+            if (empty($availability['available'])) continue;
+            $mine = $db->prepare("SELECT COUNT(*) FROM dynamic_form_submissions WHERE formId = ? AND userId = ?");
+            $mine->execute([$row['id'], (string)($user['id'] ?? '')]);
+            $count = (int)$mine->fetchColumn();
+            $out[] = [
+                'id' => $form['id'], 'slug' => $form['slug'], 'title' => $form['title'], 'description' => $form['description'],
+                'purpose' => $purpose, 'endsAt' => $form['endsAt'], 'mySubmissions' => $count,
+                'canSubmit' => !($form['onePerMember'] && $count > 0),
+            ];
+        }
+        jsonResponse(['success' => true, 'forms' => $out]);
     }
 
     // ----- Authenticated management -----
@@ -1114,7 +1322,7 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             $slug = oxyfitFormUniqueSlug($db, (string)($body['slug'] ?? $title));
             $status = strtolower(trim((string)($body['status'] ?? 'draft')));
             if (!in_array($status, ['draft', 'published'], true)) $status = 'draft';
-            $settings = oxyfitPlatformCleanArray(is_array($body['settings'] ?? null) ? $body['settings'] : [], 0, 2, 500, 30);
+            $settings = oxyfitFormCleanSettings($body['settings'] ?? []);
             $schedule = oxyfitFormNormalizeScheduleFields($body, null, $errors);
             if (!empty($errors)) jsonError(implode(' ', array_unique($errors)), 400, ['fieldErrors' => ['fields' => implode(' ', array_unique($errors))]]);
             $id = generateUuid('frm');
@@ -1182,7 +1390,7 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             if ($branchId !== '' && !oxyfitPlatformCanAccessBranch($user, $row['institutionId'], $branchId)) $errors[] = 'You cannot assign that branch.';
             if (!empty($errors)) jsonError(implode(' ', $errors), 400, ['fieldErrors' => ['fields' => implode(' ', $errors)]]);
             $settings = array_key_exists('settings', $body) && is_array($body['settings'])
-                ? oxyfitPlatformCleanArray($body['settings'], 0, 2, 500, 30)
+                ? oxyfitFormCleanSettings($body['settings'])
                 : (json_decode((string)($row['settingsJson'] ?? ''), true) ?: []);
             $scheduleErrors = [];
             $schedule = oxyfitFormNormalizeScheduleFields($body, $row, $scheduleErrors);
@@ -1382,7 +1590,7 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
         $latest = $db->prepare("SELECT schemaJson FROM dynamic_form_versions WHERE formId = ? ORDER BY version DESC LIMIT 1");
         $latest->execute([$formRow['id']]);
         $schema = json_decode((string)$latest->fetchColumn(), true) ?: [];
-        $fields = array_values(array_filter($schema['fields'] ?? [], static fn($f) => is_array($f) && !in_array($f['type'] ?? '', ['section', 'description'], true)));
+        $fields = array_values(array_filter($schema['fields'] ?? [], static fn($f) => is_array($f) && !in_array($f['type'] ?? '', oxyfitFormDisplayTypes(), true)));
         $fieldStats = [];
         $total = count($all);
         foreach ($fields as $f) {
@@ -1555,7 +1763,7 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
         $latest->execute([$formRow['id']]);
         $schema = json_decode((string)$latest->fetchColumn(), true) ?: [];
         $fields = $schema['fields'] ?? [];
-        $inputFields = array_values(array_filter($fields, static fn($f) => is_array($f) && !in_array($f['type'] ?? '', ['section', 'description'], true)));
+        $inputFields = array_values(array_filter($fields, static fn($f) => is_array($f) && !in_array($f['type'] ?? '', oxyfitFormDisplayTypes(), true)));
         $stmt = $db->prepare("SELECT * FROM dynamic_form_submissions WHERE formId = ? ORDER BY createdAt DESC LIMIT 5000");
         $stmt->execute([$formRow['id']]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);

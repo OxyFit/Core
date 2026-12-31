@@ -376,6 +376,14 @@ function updateEnquiry(PDO $db, $idOrCode, array $patch, array $actor = []) {
         'channel' => $patch['channel'] ?? null
     ], $actor);
 
+    if ($statusTo && $statusTo !== $statusFrom && function_exists('oxyfitCrmApplyOutcomeTransition')) {
+        try {
+            oxyfitCrmApplyOutcomeTransition($db, (string)$existing['id'], strtolower((string)$statusFrom), strtolower((string)$statusTo), $actor + ['institutionId' => $existing['institutionId']], ['lostReason' => (string)($patch['lostReason'] ?? '')]);
+        } catch (Throwable $e) {
+            error_log('[CRM Conversion] ' . $e->getMessage());
+        }
+    }
+
     return getEnquiryById($db, $existing['id']);
 }
 
@@ -438,3 +446,5 @@ function convertEnquiryToAdmission(PDO $db, $enquiryId, array $actor = [], array
 
     return ['enquiry' => $updated, 'admissionId' => $appId, 'pendingAdmissionId' => $id];
 }
+
+require_once __DIR__ . '/crm_enterprise.php';

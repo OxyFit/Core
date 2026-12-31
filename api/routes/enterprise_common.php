@@ -50,6 +50,15 @@ function oxyfitEntSectionAccess(array $user): array {
     return $map;
 }
 
+/** Team manager must be an active CRM-capable user of the same tenant (never ROOT or a member); empty clears it. */
+function oxyfitCrmValidTeamManager(PDO $db, $managerUserId, string $instId): ?string {
+    $id = trim((string)$managerUserId);
+    if ($id === '') return null;
+    $u = oxyfitCrmUserSummary($db, $id, $instId);
+    if (!$u || !oxyfitIsCrmAssignableUser($u)) jsonError('Team manager not found or cannot manage CRM work.', 400);
+    return (string)$u['id'];
+}
+
 function oxyfitEntRequire(array $user, string $module, string $action = 'view', ?string $fallbackModule = null): void {
     if (!oxyfitEntCan($user, $module, $action, $fallbackModule)) {
         logAudit('rbac', 'permission_denied', $module, '', "Denied '{$action}' on '{$module}' for {$user['username']} ({$user['role']}).", [], $user);

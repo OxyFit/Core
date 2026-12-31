@@ -35,6 +35,8 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['crm_pipelines'] = "CREATE TABLE IF NOT EXISTS crm_pipelines (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', pipelineKey {$v(60)} NOT NULL DEFAULT 'default', name {$v(160)} NOT NULL, isDefault {$int} DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'active', createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
     $tables['crm_pipeline_stages'] = "CREATE TABLE IF NOT EXISTS crm_pipeline_stages (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', pipelineKey {$v(60)} NOT NULL DEFAULT 'default', stageKey {$v(60)} NOT NULL, label {$v(80)} NOT NULL, color {$v(10)} DEFAULT '#64748B', stageType {$v(20)} NOT NULL DEFAULT 'open', probability {$int} DEFAULT 0, sortOrder {$int} DEFAULT 0, isActive {$int} NOT NULL DEFAULT 1, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
     $tables['crm_lead_code_sequences'] = "CREATE TABLE IF NOT EXISTS crm_lead_code_sequences (id {$pk}, nextNumber {$int} NOT NULL DEFAULT 1, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['crm_conversions'] = "CREATE TABLE IF NOT EXISTS crm_conversions (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'HQ', enquiryId {$v()} NOT NULL, teamId {$v()} NULL, originalOwnerId {$v()} NULL, originalOwnerName {$v(160)} NULL, closerId {$v()} NULL, closerName {$v(160)} NULL, contributorsJson {$txt} NULL, conversionValue {$dec} DEFAULT 0, commissionPolicyJson {$txt} NULL, commissionJson {$txt} NULL, commissionTotal {$dec} DEFAULT 0, status {$v(20)} NOT NULL DEFAULT 'active', convertedBy {$v()} NULL, convertedAt {$v(40)} NULL, reversedAt {$v(40)} NULL, reversedBy {$v()} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['crm_commission_policies'] = "CREATE TABLE IF NOT EXISTS crm_commission_policies (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', teamId {$v()} NULL, mode {$v(30)} NOT NULL DEFAULT 'closer', ratePercent {$dec} DEFAULT 0, ownerSharePercent {$dec} DEFAULT 0, closerSharePercent {$dec} DEFAULT 100, contributorSharePercent {$dec} DEFAULT 0, status {$v(20)} NOT NULL DEFAULT 'active', updatedBy {$v()} NULL, updatedAt {$v(40)} NULL, createdAt {$v(40)} NULL){$suffix}";
 
     // ---- Coupons and promotional codes ----
     $tables['coupons'] = "CREATE TABLE IF NOT EXISTS coupons (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} DEFAULT 'all', code {$v(60)} NOT NULL, batchId {$v()} NULL, discountType {$v(20)} NOT NULL DEFAULT 'percent', discountValue {$dec} NOT NULL DEFAULT 0, appliesTo {$v(30)} NOT NULL DEFAULT 'any', planId {$v()} NULL, audience {$v(30)} NOT NULL DEFAULT 'any', campaign {$v(120)} NULL, isReferral {$int} DEFAULT 0, referrerStudentId {$v()} NULL, startsAt {$v(40)} NULL, expiresAt {$v(40)} NULL, usageLimit {$int} NULL, perCustomerLimit {$int} DEFAULT 1, usedCount {$int} NOT NULL DEFAULT 0, minPurchase {$dec} DEFAULT 0, maxDiscount {$dec} NULL, status {$v(20)} NOT NULL DEFAULT 'active', description TEXT NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
@@ -104,6 +106,8 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $idx['idx_crm_automation_runs_key'] = ['crm_automation_runs', ['actionKey'], true];
     $idx['idx_crm_saved_views_user'] = ['crm_saved_views', ['institutionId', 'userId']];
     $idx['idx_crm_team_members_team'] = ['crm_team_members', ['teamId', 'userId'], true];
+    $idx['idx_crm_conversions_enquiry'] = ['crm_conversions', ['institutionId', 'enquiryId', 'status']];
+    $idx['idx_crm_commission_policies_scope'] = ['crm_commission_policies', ['institutionId', 'teamId']];
     $idx['idx_pt_session_events_session'] = ['pt_session_events', ['sessionId', 'createdAt']];
     $idx['idx_pt_invoices_no'] = ['pt_client_invoices', ['institutionId', 'invoiceNo'], true];
     $idx['idx_pt_invoice_items_invoice'] = ['pt_invoice_items', ['invoiceId']];
@@ -198,6 +202,16 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
         ['enquiries', 'formSubmissionId', 'VARCHAR(80) NULL'],
         ['enquiry_activities', 'performerId', 'VARCHAR(80) NULL'],
         ['enquiry_activities', 'performerName', 'VARCHAR(160) NULL'],
+        ['crm_teams', 'pipelineKey', 'VARCHAR(60) NULL'],
+        ['dynamic_form_submissions', 'purpose', 'VARCHAR(40) NULL'],
+        ['dynamic_form_submissions', 'linkedEntityType', 'VARCHAR(40) NULL'],
+        ['dynamic_form_submissions', 'linkedEntityId', 'VARCHAR(80) NULL'],
+        ['crm_teams', 'distributionRule', "VARCHAR(30) DEFAULT 'manual'"],
+        ['crm_teams', 'targetPeriod', "VARCHAR(20) DEFAULT 'monthly'"],
+        ['crm_teams', 'targetLeads', 'INT DEFAULT 0'],
+        ['crm_teams', 'targetWon', 'INT DEFAULT 0'],
+        ['crm_teams', 'targetValue', 'DECIMAL(14,2) DEFAULT 0'],
+        ['crm_teams', 'lastAssignedUserId', 'VARCHAR(80) NULL'],
         ['enquiry_activities', 'ownershipSnapshotJson', 'LONGTEXT NULL'],
         ['enquiry_activities', 'completedAt', 'VARCHAR(40) NULL'],
         ['enquiry_activities', 'dueAt', 'VARCHAR(40) NULL'],

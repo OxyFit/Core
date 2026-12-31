@@ -132,12 +132,21 @@ function oxyfitCrmHandover(PDO $db, array $body, array $user): array {
     $fromOwnerId = (string)($ownership['currentOwnerId'] ?? '');
     $fromOwnerName = (string)($ownership['currentOwnerName'] ?? '');
 
+    $actorId = (string)($user['id'] ?? '');
+    $actorIsManager = isRootUser($user) || isTenantAdmin($user) || in_array(normalizeRoleKey($user['role'] ?? ''), ['global_manager', 'branch_manager'], true);
+    $actorIsSystem = in_array(strtolower((string)($user['username'] ?? '')), ['automation', 'system'], true) || $actorId === 'system';
+    $actorHolds = $actorId !== '' && in_array($actorId, array_filter([$fromOwnerId, (string)($ownership['currentResponsibleId'] ?? ''), (string)($ownership['temporaryAssigneeId'] ?? '')]), true);
+    if (!$actorIsManager && !$actorIsSystem && !$actorHolds && !hasPermission($user, 'enquiries', 'reassign') && !hasPermission($user, 'crm_handover', 'reassign')) {
+        throw new RuntimeException('403 Forbidden. Only the current owner, the covering salesperson or a manager can hand over this lead.');
+    }
+    if (in_array(strtolower((string)($enq['status'] ?? '')), OXYFIT_CRM_CLOSED_STATUSES, true) && ($actorIsSystem || !$actorIsManager)) {
+        throw new RuntimeException('403 Forbidden. Won leads keep their closing record and can only be reassigned manually by a manager.');
+    }
+
     $toOwnerId = trim((string)($body['toOwnerId'] ?? ($body['toOwner'] ?? '')));
     $teamId = trim((string)($body['teamId'] ?? ($ownership['teamId'] ?? '')));
     if ($toOwnerId === '' && $type === 'team' && $teamId !== '') {
-        $m = $db->prepare("SELECT userId FROM crm_team_members WHERE teamId = ? AND institutionId = ? AND status = 'active' ORDER BY createdAt ASC LIMIT 1");
-        $m->execute([$teamId, $instId]);
-        $toOwnerId = (string)($m->fetchColumn() ?: '');
+        $toOwnerId = oxyfitCrmPickTeamAssignee($db, $instId, $teamId, $fromOwnerId);
     }
     if ($toOwnerId === '' && !in_array($type, ['auto_return', 'permanent'], true) && empty($body['unassign'])) {
         throw new InvalidArgumentException('Target owner is required for this handover.');
@@ -254,6 +263,9 @@ function oxyfitCrmHandover(PDO $db, array $body, array $user): array {
         logAudit('crm', $approvalStatus === 'pending' ? 'handover_requested' : 'handover_completed', 'enquiry', (string)$enq['id'], "Lead handover ({$type}) from {$fromOwnerName} to {$effectiveOwnerName}", $meta, $user, $instId, $enq['branchId'] ?? null);
         if ($approvalStatus === 'approved' && $effectiveOwnerId) {
             oxyfitCrmRunAutomations($db, 'handover_completed', $enq['id'], ['toOwnerId' => $effectiveOwnerId, 'handoverType' => $type], $user, $instId);
+            if (in_array($type, ['leave', 'absence'], true)) {
+                oxyfitCrmRunAutomations($db, 'owner_leave', $enq['id'], ['fromOwnerId' => $fromOwnerId, 'toOwnerId' => $effectiveOwnerId, 'handoverType' => $type], $user, $instId);
+            }
         }
         if ($startedOwnTx) $db->commit();
     } catch (Throwable $e) {
@@ -323,9 +335,24 @@ function oxyfitCrmProcessDueReturns(PDO $db, ?string $institutionId = null, ?str
     if ($enquiryId) { $where[] = 'enquiryId = ?'; $params[] = $enquiryId; }
     $st = $db->prepare("SELECT * FROM crm_lead_ownership WHERE " . implode(' AND ', $where) . " LIMIT 200");
     $st->execute($params);
-    $out = ['returned' => 0, 'escalated' => 0, 'items' => []];
+    $out = ['returned' => 0, 'escalated' => 0, 'closed' => 0, 'items' => []];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $own) {
         $instId = (string)$own['institutionId'];
+        $leadSt = $db->prepare("SELECT status, archivedAt FROM enquiries WHERE id = ? AND institutionId = ? LIMIT 1");
+        $leadSt->execute([$own['enquiryId'], $instId]);
+        $leadRow = $leadSt->fetch(PDO::FETCH_ASSOC) ?: [];
+        if (in_array(strtolower((string)($leadRow['status'] ?? '')), ['converted', 'won', 'lost', 'closed', 'archived'], true) || !empty($leadRow['archivedAt'])) {
+            // A closed lead keeps its closing owner: end the cover without reassigning anything.
+            $nowStr = date('c');
+            $db->prepare("UPDATE crm_lead_ownership SET autoReturnAt = NULL, updatedAt = ? WHERE id = ?")->execute([$nowStr, $own['id']]);
+            try {
+                $db->prepare("UPDATE crm_handovers SET status = 'ended', endedAt = ?, endedReason = ? WHERE institutionId = ? AND enquiryId = ? AND status = 'active' AND handoverType <> 'permanent'")
+                    ->execute([$nowStr, 'Temporary cover ended; lead already closed so it was not returned', $instId, $own['enquiryId']]);
+            } catch (Throwable $e) {}
+            logAudit('crm', 'handover_return_skipped_closed', 'enquiry', (string)$own['enquiryId'], 'Temporary cover ended without return because the lead is already closed.', ['ownershipId' => $own['id'], 'leadStatus' => $leadRow['status'] ?? ''], null, $instId, $own['branchId'] ?? null);
+            $out['closed']++;
+            continue;
+        }
         $returnId = (string)($own['returnToOwnerId'] ?: ($own['originalOwnerId'] ?? ''));
         $returnUser = $returnId !== '' ? oxyfitCrmUserSummary($db, $returnId, $instId) : null;
         $available = $returnUser && strtolower((string)($returnUser['status'] ?? 'active')) === 'active';
@@ -476,6 +503,10 @@ function oxyfitCrmAddActivity(PDO $db, array $body, array $user): array {
         ->execute([$now, $type, $now, $now, $enq['id']]);
     logAudit('crm', 'activity_logged', 'enquiry', (string)$enq['id'], "CRM activity logged: {$type} - {$subject}", ['activityId' => $id, 'type' => $type], $user, $instId, $enq['branchId'] ?? null);
     try { oxyfitCrmRunAutomations($db, 'activity_logged', (string)$enq['id'], ['activityType' => $type], $user, $instId); } catch (Throwable $e) {}
+    if (empty($enq['lastContactedAt']) && in_array($type, ['call', 'meeting', 'email', 'whatsapp', 'sms'], true)) {
+        $minutes = !empty($enq['createdAt']) ? max(0, (int)round((time() - strtotime((string)$enq['createdAt'])) / 60)) : null;
+        try { oxyfitCrmRunAutomations($db, 'first_response', (string)$enq['id'], ['activityType' => $type, 'responseMinutes' => $minutes], $user, $instId); } catch (Throwable $e) {}
+    }
     return ['id' => $id];
 }
 
@@ -533,7 +564,7 @@ function oxyfitCrmRunAutomations(PDO $db, string $trigger, string $enquiryId, ar
                 if (!is_array($action)) continue;
                 $type = strtolower(trim((string)($action['type'] ?? '')));
                 if ($type === '') continue;
-                $actionKey = hash('sha256', implode('|', [$rule['id'], $enq['id'], $trigger, $type, json_encode($action['params'] ?? $action)]));
+                $actionKey = hash('sha256', implode('|', [$rule['id'], $enq['id'], $trigger, $type, json_encode($action['params'] ?? $action), (string)($context['runKey'] ?? '')]));
                 // Idempotent insert: unique index on actionKey blocks duplicate execution.
                 try {
                     $db->prepare("INSERT INTO crm_automation_runs (id, ruleId, institutionId, entityType, entityId, actionKey, status, detailsJson, createdAt) VALUES (?, ?, ?, 'enquiry', ?, ?, 'executed', ?, ?)")
@@ -592,6 +623,7 @@ function oxyfitCrmAutomationApply(PDO $db, string $type, array $params, array $e
     switch ($type) {
         case 'assign_owner':
         case 'assign_lead':
+            if (in_array(strtolower((string)($enq['status'] ?? '')), OXYFIT_CRM_CLOSED_STATUSES, true)) return ['skipped' => 'closed_lead'];
             $target = trim((string)($params['userId'] ?? ($params['toOwnerId'] ?? '')));
             if ($target === '' || $target === (string)($enq['currentOwnerId'] ?? '')) return ['skipped' => 'same_or_missing_owner'];
             // Prevent automation loops: never reassign back to a user who was owner earlier in this same run chain.
@@ -736,6 +768,7 @@ function oxyfitCrmPatchLead(PDO $db, string $enquiryId, array $body, array $user
         $fields[] = "status = ?";
         $params[] = 'archived';
     }
+    oxyfitCrmAssertValidCloser($db, $instId, $body);
     if (!empty($body['status'])) {
         $st = strtolower(trim((string)$body['status']));
         if (in_array($st, ['new', 'contacted', 'qualified', 'proposal', 'negotiation', 'converted', 'won', 'lost', 'unqualified', 'archived', 'follow_up'], true)) {
@@ -755,15 +788,11 @@ function oxyfitCrmPatchLead(PDO $db, string $enquiryId, array $body, array $user
     $params[] = $enq['id'];
     $db->prepare("UPDATE enquiries SET " . implode(', ', $fields) . " WHERE id = ?")->execute($params);
 
-    // Actual closer is preserved for performance/commission when the lead is won/converted.
-    $newStatus = strtolower((string)($body['status'] ?? ($enq['status'] ?? '')));
-    $ownership = oxyfitCrmEnsureOwnership($db, $enq, $user);
-    if (in_array($newStatus, ['converted', 'won'], true)) {
-        $db->prepare("UPDATE crm_lead_ownership SET actualCloserId = COALESCE(actualCloserId, ?), updatedAt = ? WHERE institutionId = ? AND enquiryId = ? AND isActive = 1")
-            ->execute([(string)($user['id'] ?? ''), $now, $instId, $enq['id']]);
-        try { $db->prepare("UPDATE enquiries SET actualCloserId = COALESCE(actualCloserId, ?) WHERE id = ?")->execute([(string)($user['id'] ?? ''), $enq['id']]); } catch (Throwable $e) {}
-    }
+    $oldStatus = strtolower((string)($enq['status'] ?? ''));
+    $newStatus = strtolower((string)($body['status'] ?? ($body['archive'] ?? false ? 'archived' : $oldStatus)));
+    oxyfitCrmEnsureOwnership($db, $enq, $user);
     logAudit('crm', 'lead_updated', 'enquiry', (string)$enq['id'], 'Lead attributes updated.', ['fields' => array_keys($body)], $user, $instId, $enq['branchId'] ?? null);
+    oxyfitCrmApplyOutcomeTransition($db, (string)$enq['id'], $oldStatus, $newStatus, $user, $body);
     try { oxyfitCrmRunAutomations($db, 'lead_updated', (string)$enq['id'], $body, $user, $instId); } catch (Throwable $e) {}
     return oxyfitCrmFindEnquiry($db, (string)$enq['id'], $instId) ?? [];
 }
@@ -790,6 +819,7 @@ function oxyfitCrmBuildReports(PDO $db, array $user, array $filters = []): array
     $leads = $rows->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
     $bySales = []; $byTeam = []; $bySource = []; $originalVsCurrent = []; $followups = [];
+    $byBranch = []; $lostReasons = []; $forecastByStage = []; $stageCache = [];
     $summary = ['totalLeads' => 0, 'won' => 0, 'lost' => 0, 'converted' => 0, 'unqualified' => 0, 'pipelineValue' => 0.0, 'wonValue' => 0.0, 'conversionRate' => 0.0];
     $userNames = [];
     $userLabel = function ($id) use (&$userNames, $db, $instId) {
@@ -835,6 +865,32 @@ function oxyfitCrmBuildReports(PDO $db, array $user, array $filters = []): array
             $originalVsCurrent[$origKey]['currentCount']++;
         } else {
             $originalVsCurrent[$origKey]['moved']++;
+        }
+
+        $br = (string)($l['branchId'] ?? 'HQ') ?: 'HQ';
+        if (!isset($byBranch[$br])) $byBranch[$br] = ['branchId' => $br, 'total' => 0, 'won' => 0, 'lost' => 0, 'pipelineValue' => 0.0, 'wonValue' => 0.0, 'conversionRate' => 0.0];
+        $byBranch[$br]['total']++;
+        if (in_array($status, ['won', 'converted'], true)) { $byBranch[$br]['won']++; $byBranch[$br]['wonValue'] += $value; }
+        if ($status === 'lost') {
+            $byBranch[$br]['lost']++;
+            $reason = trim((string)($l['lostReason'] ?? '')) ?: 'Not recorded';
+            $rk = strtolower($reason);
+            if (!isset($lostReasons[$rk])) $lostReasons[$rk] = ['reason' => $reason, 'count' => 0, 'value' => 0.0];
+            $lostReasons[$rk]['count']++;
+            $lostReasons[$rk]['value'] += $value;
+        }
+        if (!in_array($status, ['won', 'converted', 'lost', 'unqualified', 'archived'], true)) {
+            $byBranch[$br]['pipelineValue'] += $value;
+            $pk = (string)($l['pipelineKey'] ?? '') ?: 'default';
+            if (!isset($stageCache[$pk])) { try { $stageCache[$pk] = oxyfitCrmStages($db, $instId, $pk); } catch (Throwable $e) { $stageCache[$pk] = []; } }
+            $sk = $stageCache[$pk] ? oxyfitCrmLeadStageKey($l, $stageCache[$pk]) : ((string)($l['stage'] ?? '') ?: 'new');
+            $prob = 0.0; $label = $sk;
+            foreach ($stageCache[$pk] as $stg) if ($stg['stageKey'] === $sk) { $prob = (float)($stg['probability'] ?? 0); $label = (string)($stg['label'] ?? $stg['name'] ?? $sk); }
+            $fk = $pk . ':' . $sk;
+            if (!isset($forecastByStage[$fk])) $forecastByStage[$fk] = ['pipelineKey' => $pk, 'stage' => $sk, 'label' => $label, 'probability' => $prob, 'count' => 0, 'value' => 0.0, 'weightedValue' => 0.0];
+            $forecastByStage[$fk]['count']++;
+            $forecastByStage[$fk]['value'] += $value;
+            $forecastByStage[$fk]['weightedValue'] += $value * $prob / 100;
         }
 
         $src = (string)($l['source'] ?? 'unknown') ?: 'unknown';
@@ -937,8 +993,84 @@ function oxyfitCrmBuildReports(PDO $db, array $user, array $filters = []): array
         $transfers = $tStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     } catch (Throwable $e) {}
 
+    foreach ($byBranch as &$r) { $r['conversionRate'] = $r['total'] > 0 ? round($r['won'] / $r['total'] * 100, 1) : 0.0; $r['pipelineValue'] = round($r['pipelineValue'], 2); $r['wonValue'] = round($r['wonValue'], 2); }
+    unset($r);
+    usort($lostReasons, static fn($a, $b) => $b['count'] <=> $a['count']);
+    $forecastTotal = 0.0; $forecastUnweighted = 0.0;
+    foreach ($forecastByStage as &$r) { $r['value'] = round($r['value'], 2); $r['weightedValue'] = round($r['weightedValue'], 2); $forecastTotal += $r['weightedValue']; $forecastUnweighted += $r['value']; }
+    unset($r);
+
+    // Commission attribution from active (non-reversed) conversion records
+    $commissionByUser = [];
+    $conversionCount = 0;
+    try {
+        $cWhere = ['institutionId = ?', "status = 'active'"];
+        $cParams = [$instId];
+        if (!empty($filters['branch']) && $filters['branch'] !== 'all') { $cWhere[] = 'branchId = ?'; $cParams[] = $filters['branch']; }
+        if (!isRootUser($user) && !isTenantAdmin($user)) {
+            $scoped = getScopedBranchIds($user, $db);
+            if (is_array($scoped)) {
+                if (empty($scoped)) $cWhere[] = '1=0';
+                else { $cWhere[] = 'branchId IN (' . implode(',', array_fill(0, count($scoped), '?')) . ')'; foreach ($scoped as $b) $cParams[] = $b; }
+            }
+        }
+        $cStmt = $db->prepare("SELECT closerId, originalOwnerId, conversionValue, commissionJson FROM crm_conversions WHERE " . implode(' AND ', $cWhere));
+        $cStmt->execute($cParams);
+        foreach ($cStmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $c) {
+            $conversionCount++;
+            $comm = json_decode((string)($c['commissionJson'] ?? '{}'), true) ?: [];
+            foreach (($comm['allocations'] ?? []) as $a) {
+                $uid = (string)($a['userId'] ?? '');
+                if ($uid === '') continue;
+                if (!isset($commissionByUser[$uid])) $commissionByUser[$uid] = ['userId' => $uid, 'userName' => $userLabel($uid), 'conversions' => 0, 'commission' => 0.0, 'asCloser' => 0, 'asOriginalOwner' => 0, 'asContributor' => 0];
+                $commissionByUser[$uid]['conversions']++;
+                $commissionByUser[$uid]['commission'] = round($commissionByUser[$uid]['commission'] + (float)($a['amount'] ?? 0), 2);
+                foreach (explode(',', (string)($a['basis'] ?? '')) as $basis) {
+                    if ($basis === 'closer') $commissionByUser[$uid]['asCloser']++;
+                    elseif ($basis === 'original_owner') $commissionByUser[$uid]['asOriginalOwner']++;
+                    elseif ($basis === 'contributor') $commissionByUser[$uid]['asContributor']++;
+                }
+            }
+        }
+    } catch (Throwable $e) {}
+    usort($commissionByUser, static fn($a, $b) => $b['commission'] <=> $a['commission']);
+
+    // Team targets for the current period
+    $teamTargets = [];
+    try {
+        $ttWhere = "institutionId = ? AND status = 'active' AND (COALESCE(targetLeads,0) > 0 OR COALESCE(targetWon,0) > 0 OR COALESCE(targetValue,0) > 0)";
+        $ttParams = [$instId];
+        if (!isRootUser($user) && !isTenantAdmin($user)) {
+            $scoped = getScopedBranchIds($user, $db);
+            if (is_array($scoped)) {
+                if (empty($scoped)) $ttWhere .= ' AND 1=0';
+                else { $ttWhere .= ' AND branchId IN (' . implode(',', array_fill(0, count($scoped), '?')) . ')'; foreach ($scoped as $b) $ttParams[] = $b; }
+            }
+        }
+        if (!empty($filters['branch']) && $filters['branch'] !== 'all') { $ttWhere .= ' AND branchId = ?'; $ttParams[] = $filters['branch']; }
+        $tt = $db->prepare("SELECT id, name, targetPeriod, targetLeads, targetWon, targetValue FROM crm_teams WHERE {$ttWhere}");
+        $tt->execute($ttParams);
+        foreach ($tt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $t) {
+            $period = (string)($t['targetPeriod'] ?: 'monthly');
+            $start = $period === 'yearly' ? date('Y-01-01') : ($period === 'quarterly' ? date('Y-') . str_pad((string)(intdiv((int)date('n') - 1, 3) * 3 + 1), 2, '0', STR_PAD_LEFT) . '-01' : date('Y-m-01'));
+            $q = $db->prepare("SELECT COUNT(*) AS leads, SUM(CASE WHEN e.status IN ('won','converted') THEN 1 ELSE 0 END) AS won, SUM(CASE WHEN e.status IN ('won','converted') THEN COALESCE(e.estimatedValue,0) ELSE 0 END) AS wonValue FROM enquiries e LEFT JOIN crm_lead_ownership o ON o.enquiryId = e.id AND o.isActive = 1 AND o.institutionId = e.institutionId WHERE e.institutionId = ? AND COALESCE(o.teamId, e.teamId) = ? AND e.createdAt >= ?");
+            $q->execute([$instId, $t['id'], $start]);
+            $a = $q->fetch(PDO::FETCH_ASSOC) ?: [];
+            $teamTargets[] = ['teamId' => $t['id'], 'teamName' => $t['name'], 'period' => $period, 'periodStart' => $start,
+                'targetLeads' => (int)$t['targetLeads'], 'actualLeads' => (int)($a['leads'] ?? 0),
+                'targetWon' => (int)$t['targetWon'], 'actualWon' => (int)($a['won'] ?? 0),
+                'targetValue' => (float)$t['targetValue'], 'actualValue' => round((float)($a['wonValue'] ?? 0), 2)];
+        }
+    } catch (Throwable $e) {}
+
     return [
         'summary' => $summary,
+        'byBranch' => array_values($byBranch),
+        'lostReasons' => array_values($lostReasons),
+        'forecast' => ['weightedValue' => round($forecastTotal, 2), 'openValue' => round($forecastUnweighted, 2), 'byStage' => array_values($forecastByStage)],
+        'commissionBySalesperson' => array_values($commissionByUser),
+        'conversionCount' => $conversionCount,
+        'teamTargets' => $teamTargets,
         'bySalesperson' => array_values($bySales),
         'byTeam' => array_values($byTeam),
         'originalVsCurrent' => array_values($originalVsCurrent),
@@ -980,4 +1112,370 @@ function oxyfitCrmFollowupList(PDO $db, array $user, array $filters = []): array
     }
     unset($r);
     return $rows;
+}
+
+// ---------------------------------------------------------------------------
+// Conversions, contributors and commission attribution
+// ---------------------------------------------------------------------------
+
+const OXYFIT_CRM_CLOSED_STATUSES = ['converted', 'won'];
+const OXYFIT_CRM_COMMISSION_MODES = ['closer', 'original_owner', 'split'];
+
+/** Active commission policy: a team-specific policy overrides the tenant default. */
+function oxyfitCrmCommissionPolicy(PDO $db, string $instId, ?string $teamId = null): ?array {
+    if ($teamId) {
+        $st = $db->prepare("SELECT * FROM crm_commission_policies WHERE institutionId = ? AND teamId = ? AND status = 'active' ORDER BY updatedAt DESC LIMIT 1");
+        $st->execute([$instId, $teamId]);
+        if ($row = $st->fetch(PDO::FETCH_ASSOC)) return $row;
+    }
+    $st = $db->prepare("SELECT * FROM crm_commission_policies WHERE institutionId = ? AND (teamId IS NULL OR teamId = '') AND status = 'active' ORDER BY updatedAt DESC LIMIT 1");
+    $st->execute([$instId]);
+    return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+function oxyfitCrmCanConfigureCommission(array $user): bool {
+    return isRootUser($user) || isTenantAdmin($user) || normalizeRoleKey($user['role'] ?? '') === 'global_manager' || hasPermission($user, 'crm_commissions', 'configure');
+}
+
+function oxyfitCrmSaveCommissionPolicy(PDO $db, string $instId, array $body, array $actor): array {
+    if (!oxyfitCrmCanConfigureCommission($actor)) throw new RuntimeException('403 Forbidden. Configuring commission policy requires Administrator or Global Manager authority.');
+    $mode = strtolower(trim((string)($body['mode'] ?? 'closer')));
+    if (!in_array($mode, OXYFIT_CRM_COMMISSION_MODES, true)) throw new InvalidArgumentException('Commission mode must be closer, original_owner or split.');
+    $rate = round((float)($body['ratePercent'] ?? 0), 2);
+    if ($rate < 0 || $rate > 100) throw new InvalidArgumentException('Commission rate must be between 0 and 100 percent.');
+    $owner = round((float)($body['ownerSharePercent'] ?? 0), 2);
+    $closer = round((float)($body['closerSharePercent'] ?? ($mode === 'split' ? 0 : 100)), 2);
+    $contrib = round((float)($body['contributorSharePercent'] ?? 0), 2);
+    if ($mode === 'split') {
+        foreach ([$owner, $closer, $contrib] as $p) if ($p < 0 || $p > 100) throw new InvalidArgumentException('Each share must be between 0 and 100 percent.');
+        if (abs(($owner + $closer + $contrib) - 100) > 0.01) throw new InvalidArgumentException('Owner, closer and contributor shares must add up to 100 percent.');
+    } else {
+        $owner = $mode === 'original_owner' ? 100 : 0;
+        $closer = $mode === 'closer' ? 100 : 0;
+        $contrib = 0;
+    }
+    $teamId = trim((string)($body['teamId'] ?? ''));
+    if ($teamId !== '') {
+        $t = $db->prepare("SELECT id FROM crm_teams WHERE id = ? AND institutionId = ? LIMIT 1");
+        $t->execute([$teamId, $instId]);
+        if (!$t->fetchColumn()) throw new InvalidArgumentException('Sales team not found.');
+    }
+    $now = date('c');
+    $db->prepare("UPDATE crm_commission_policies SET status = 'superseded', updatedAt = ? WHERE institutionId = ? AND COALESCE(teamId, '') = ? AND status = 'active'")->execute([$now, $instId, $teamId]);
+    $id = generateUuid('crmcp');
+    $db->prepare("INSERT INTO crm_commission_policies (id, institutionId, teamId, mode, ratePercent, ownerSharePercent, closerSharePercent, contributorSharePercent, status, updatedBy, updatedAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)")
+        ->execute([$id, $instId, $teamId !== '' ? $teamId : null, $mode, $rate, $owner, $closer, $contrib, (string)($actor['id'] ?? ''), $now, $now]);
+    logAudit('crm', 'commission_policy_updated', 'crm_commission_policy', $id, "CRM commission policy set to {$mode} at {$rate}%.", ['teamId' => $teamId, 'owner' => $owner, 'closer' => $closer, 'contributors' => $contrib], $actor, $instId);
+    return oxyfitCrmCommissionPolicy($db, $instId, $teamId !== '' ? $teamId : null) ?? [];
+}
+
+/** Everyone who owned, covered or worked the lead, with the roles they played. */
+function oxyfitCrmContributors(PDO $db, string $instId, string $enquiryId): array {
+    $roles = [];
+    $add = static function ($id, string $role) use (&$roles) {
+        $id = trim((string)$id);
+        if ($id === '' || in_array(strtolower($id), ['system', 'automation'], true)) return;
+        $roles[$id][$role] = true;
+    };
+    $own = $db->prepare("SELECT originalOwnerId, currentOwnerId, currentResponsibleId, temporaryAssigneeId, actualFollowerId FROM crm_lead_ownership WHERE institutionId = ? AND enquiryId = ?");
+    $own->execute([$instId, $enquiryId]);
+    foreach ($own->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+        $add($r['originalOwnerId'], 'original_owner');
+        $add($r['currentOwnerId'], 'owner');
+        $add($r['currentResponsibleId'], 'owner');
+        $add($r['temporaryAssigneeId'], 'temporary_cover');
+        $add($r['actualFollowerId'], 'follow_up');
+    }
+    $act = $db->prepare("SELECT DISTINCT performerId FROM enquiry_activities WHERE institutionId = ? AND enquiryId = ? AND performerId IS NOT NULL AND activityType IN ('call','meeting','email','whatsapp','sms','note','followup','task','reminder','internal_comment','stage_changed')");
+    $act->execute([$instId, $enquiryId]);
+    foreach ($act->fetchAll(PDO::FETCH_COLUMN) ?: [] as $pid) $add($pid, 'interaction');
+    $fu = $db->prepare("SELECT DISTINCT completedBy FROM crm_followups WHERE institutionId = ? AND enquiryId = ? AND status = 'completed' AND completedBy IS NOT NULL");
+    $fu->execute([$instId, $enquiryId]);
+    foreach ($fu->fetchAll(PDO::FETCH_COLUMN) ?: [] as $cid) $add($cid, 'follow_up');
+    $out = [];
+    foreach ($roles as $id => $set) {
+        $u = oxyfitCrmUserSummary($db, (string)$id, $instId);
+        if (!$u || !oxyfitIsCrmAssignableUser(array_merge($u, ['status' => 'active']))) continue;
+        $out[] = ['userId' => (string)$id, 'name' => (string)$u['name'], 'roles' => array_keys($set)];
+    }
+    return $out;
+}
+
+function oxyfitCrmAssertValidCloser(PDO $db, string $instId, array $body): void {
+    $explicit = trim((string)($body['closerId'] ?? ''));
+    if ($explicit === '') return;
+    $u = oxyfitCrmUserSummary($db, $explicit, $instId);
+    if (!$u || !oxyfitIsCrmAssignableUser($u)) throw new InvalidArgumentException('Closing salesperson must be an active CRM user of this organisation.');
+}
+
+/** Closer: explicit valid closerId, else the actor when they hold or originally owned the lead, else the current responsible owner. */
+function oxyfitCrmResolveCloser(PDO $db, string $instId, array $enq, ?array $ownership, array $user, array $body = []): array {
+    $explicit = trim((string)($body['closerId'] ?? ''));
+    if ($explicit !== '') {
+        $u = oxyfitCrmUserSummary($db, $explicit, $instId);
+        if (!$u || !oxyfitIsCrmAssignableUser($u)) throw new InvalidArgumentException('Closing salesperson must be an active CRM user of this organisation.');
+        return ['id' => (string)$u['id'], 'name' => (string)$u['name']];
+    }
+    $actorId = (string)($user['id'] ?? '');
+    $holders = array_filter([(string)($ownership['currentOwnerId'] ?? ''), (string)($ownership['temporaryAssigneeId'] ?? ''), (string)($ownership['currentResponsibleId'] ?? '')]);
+    $attributable = array_merge($holders, array_filter([(string)($ownership['originalOwnerId'] ?? '')]));
+    if ($actorId !== '' && in_array($actorId, $attributable, true) && oxyfitIsCrmAssignableUser($user)) {
+        return ['id' => $actorId, 'name' => (string)($user['name'] ?? $user['username'] ?? '')];
+    }
+    foreach ($holders as $hid) {
+        $u = oxyfitCrmUserSummary($db, $hid, $instId);
+        if ($u) return ['id' => (string)$u['id'], 'name' => (string)$u['name']];
+    }
+    $fallback = (string)($enq['assignedTo'] ?? '') ?: $actorId;
+    $u = oxyfitCrmUserSummary($db, $fallback, $instId);
+    return ['id' => $fallback, 'name' => (string)($u['name'] ?? ($user['name'] ?? ''))];
+}
+
+function oxyfitCrmAllocateCommission(?array $policy, float $value, string $ownerId, string $closerId, array $contributors): array {
+    if (!$policy || (float)$policy['ratePercent'] <= 0 || $value <= 0) {
+        return ['status' => $policy ? 'zero' : 'no_policy', 'total' => 0.0, 'allocations' => []];
+    }
+    $total = round($value * (float)$policy['ratePercent'] / 100, 2);
+    $shares = [];
+    $credit = static function (string $id, float $pct, string $basis) use (&$shares) {
+        if ($id === '' || $pct <= 0) return;
+        if (!isset($shares[$id])) $shares[$id] = ['userId' => $id, 'sharePercent' => 0.0, 'basis' => []];
+        $shares[$id]['sharePercent'] += $pct;
+        $shares[$id]['basis'][] = $basis;
+    };
+    $mode = (string)$policy['mode'];
+    if ($mode === 'original_owner') {
+        $credit($ownerId !== '' ? $ownerId : $closerId, 100, 'original_owner');
+    } elseif ($mode === 'split') {
+        $others = array_values(array_filter(array_map(static fn($c) => $c['userId'], $contributors), static fn($id) => $id !== $ownerId && $id !== $closerId));
+        $contribPct = (float)$policy['contributorSharePercent'];
+        $closerPct = (float)$policy['closerSharePercent'] + (empty($others) ? $contribPct : 0);
+        $credit($ownerId !== '' ? $ownerId : $closerId, (float)$policy['ownerSharePercent'], 'original_owner');
+        $credit($closerId, $closerPct, 'closer');
+        if (!empty($others)) foreach ($others as $oid) $credit($oid, $contribPct / count($others), 'contributor');
+    } else {
+        $credit($closerId, 100, 'closer');
+    }
+    $allocations = [];
+    $assigned = 0.0;
+    foreach ($shares as $s) {
+        $amount = round($total * $s['sharePercent'] / 100, 2);
+        $assigned += $amount;
+        $allocations[] = ['userId' => $s['userId'], 'sharePercent' => round($s['sharePercent'], 2), 'amount' => $amount, 'basis' => implode(',', array_unique($s['basis']))];
+    }
+    $diff = round($total - $assigned, 2);
+    if ($diff != 0.0 && !empty($allocations)) {
+        foreach ($allocations as &$a) { if ($a['userId'] === $closerId) { $a['amount'] = round($a['amount'] + $diff, 2); $diff = 0.0; break; } }
+        unset($a);
+        if ($diff != 0.0) $allocations[0]['amount'] = round($allocations[0]['amount'] + $diff, 2);
+    }
+    return ['status' => 'calculated', 'total' => $total, 'allocations' => $allocations];
+}
+
+/** Records the won event once (idempotent while active). Never overwrites the original owner. */
+function oxyfitCrmRecordConversion(PDO $db, string $enquiryId, array $user, array $body = []): array {
+    $instId = (string)($user['institutionId'] ?? 'inst_default');
+    $enq = oxyfitCrmFindEnquiry($db, $enquiryId, $instId);
+    if (!$enq) throw new InvalidArgumentException('Lead/enquiry not found.');
+    $existing = $db->prepare("SELECT * FROM crm_conversions WHERE institutionId = ? AND enquiryId = ? AND status = 'active' LIMIT 1");
+    $existing->execute([$instId, $enq['id']]);
+    if ($row = $existing->fetch(PDO::FETCH_ASSOC)) return $row;
+
+    $ownership = oxyfitCrmEnsureOwnership($db, $enq, $user);
+    $closer = !empty($enq['actualCloserId']) && trim((string)($body['closerId'] ?? '')) === ''
+        ? ['id' => (string)$enq['actualCloserId'], 'name' => (string)(oxyfitCrmUserSummary($db, (string)$enq['actualCloserId'], $instId)['name'] ?? '')]
+        : oxyfitCrmResolveCloser($db, $instId, $enq, $ownership, $user, $body);
+    $ownerId = (string)($ownership['originalOwnerId'] ?? ($enq['ownerUserId'] ?? ''));
+    $ownerName = (string)($ownership['originalOwnerName'] ?? '');
+    $contributors = oxyfitCrmContributors($db, $instId, (string)$enq['id']);
+    if ($closer['id'] !== '' && !in_array($closer['id'], array_column($contributors, 'userId'), true)) {
+        $contributors[] = ['userId' => $closer['id'], 'name' => $closer['name'], 'roles' => ['closer']];
+    } else {
+        foreach ($contributors as &$c) if ($c['userId'] === $closer['id'] && !in_array('closer', $c['roles'], true)) $c['roles'][] = 'closer';
+        unset($c);
+    }
+    $value = round(max(0, (float)($body['conversionValue'] ?? ($enq['estimatedValue'] ?? 0))), 2);
+    $teamId = (string)($ownership['teamId'] ?? ($enq['teamId'] ?? ''));
+    $policy = oxyfitCrmCommissionPolicy($db, $instId, $teamId !== '' ? $teamId : null);
+    $commission = oxyfitCrmAllocateCommission($policy, $value, $ownerId, $closer['id'], $contributors);
+    $now = date('c');
+    $id = generateUuid('crmconv');
+    $db->prepare("INSERT INTO crm_conversions (id, institutionId, branchId, enquiryId, teamId, originalOwnerId, originalOwnerName, closerId, closerName, contributorsJson, conversionValue, commissionPolicyJson, commissionJson, commissionTotal, status, convertedBy, convertedAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)")
+        ->execute([$id, $instId, $enq['branchId'] ?? 'HQ', $enq['id'], $teamId !== '' ? $teamId : null, $ownerId ?: null, $ownerName ?: null, $closer['id'] ?: null, $closer['name'] ?: null, json_encode($contributors), $value, $policy ? json_encode(array_intersect_key($policy, array_flip(['id', 'mode', 'ratePercent', 'ownerSharePercent', 'closerSharePercent', 'contributorSharePercent', 'teamId']))) : null, json_encode($commission), $commission['total'], (string)($user['id'] ?? ''), $now, $now]);
+    if ($closer['id'] !== '') {
+        $db->prepare("UPDATE enquiries SET actualCloserId = COALESCE(actualCloserId, ?), convertedAt = COALESCE(convertedAt, ?) WHERE id = ? AND institutionId = ?")->execute([$closer['id'], $now, $enq['id'], $instId]);
+        $db->prepare("UPDATE crm_lead_ownership SET actualCloserId = COALESCE(actualCloserId, ?), updatedAt = ? WHERE institutionId = ? AND enquiryId = ? AND isActive = 1")->execute([$closer['id'], $now, $instId, $enq['id']]);
+    }
+    $actorName = (string)($user['name'] ?? ($user['username'] ?? ''));
+    $db->prepare("INSERT INTO enquiry_activities (id, enquiryId, institutionId, branchId, activityType, subject, note, actorId, actorName, performerId, performerName, ownershipSnapshotJson, createdAt) VALUES (?, ?, ?, ?, 'conversion', ?, ?, ?, ?, ?, ?, ?, ?)")
+        ->execute([generateUuid('ena'), $enq['id'], $instId, $enq['branchId'] ?? 'HQ', 'Lead won', 'Closed by ' . ($closer['name'] ?: 'unknown') . '; original owner ' . ($ownerName ?: 'unassigned') . '; ' . count($contributors) . ' contributor(s).', (string)($user['id'] ?? ''), $actorName, $closer['id'] ?: (string)($user['id'] ?? ''), $closer['name'] ?: $actorName, json_encode(['originalOwnerId' => $ownerId, 'closerId' => $closer['id'], 'conversionId' => $id]), $now]);
+    logAudit('crm', 'lead_converted', 'enquiry', (string)$enq['id'], "Lead {$enq['enquiryId']} won; closer {$closer['name']}, original owner {$ownerName}.", ['conversionId' => $id, 'closerId' => $closer['id'], 'originalOwnerId' => $ownerId, 'contributors' => array_column($contributors, 'userId'), 'commissionTotal' => $commission['total']], $user, $instId, $enq['branchId'] ?? null);
+    $st = $db->prepare("SELECT * FROM crm_conversions WHERE id = ?");
+    $st->execute([$id]);
+    return $st->fetch(PDO::FETCH_ASSOC) ?: [];
+}
+
+/** Reopening a won lead reverses (never deletes) its active conversion record. */
+function oxyfitCrmReverseConversion(PDO $db, string $enquiryId, array $user, string $reason = 'Lead reopened'): int {
+    $instId = (string)($user['institutionId'] ?? 'inst_default');
+    $now = date('c');
+    $st = $db->prepare("UPDATE crm_conversions SET status = 'reversed', reversedAt = ?, reversedBy = ? WHERE institutionId = ? AND enquiryId = ? AND status = 'active'");
+    $st->execute([$now, (string)($user['id'] ?? ''), $instId, $enquiryId]);
+    $n = $st->rowCount();
+    if ($n > 0) logAudit('crm', 'conversion_reversed', 'enquiry', $enquiryId, "Conversion reversed: {$reason}.", [], $user, $instId);
+    return $n;
+}
+
+/** Shared by lead patch and pipeline moves: records/reverses conversions and fires won/lost automations. */
+function oxyfitCrmApplyOutcomeTransition(PDO $db, string $enquiryId, string $oldStatus, string $newStatus, array $user, array $body = []): ?array {
+    $instId = (string)($user['institutionId'] ?? 'inst_default');
+    $wasWon = in_array($oldStatus, OXYFIT_CRM_CLOSED_STATUSES, true);
+    $isWon = in_array($newStatus, OXYFIT_CRM_CLOSED_STATUSES, true);
+    $conversion = null;
+    if ($isWon && !$wasWon) {
+        $conversion = oxyfitCrmRecordConversion($db, $enquiryId, $user, $body);
+        try { oxyfitCrmRunAutomations($db, 'lead_won', $enquiryId, ['conversionId' => $conversion['id'] ?? null, 'closerId' => $conversion['closerId'] ?? null], $user, $instId); } catch (Throwable $e) {}
+    } elseif ($wasWon && !$isWon) {
+        if (oxyfitCrmReverseConversion($db, $enquiryId, $user, "Status changed from {$oldStatus} to {$newStatus}") > 0) {
+            $db->prepare("UPDATE enquiries SET actualCloserId = NULL WHERE id = ? AND institutionId = ?")->execute([$enquiryId, $instId]);
+            $db->prepare("UPDATE crm_lead_ownership SET actualCloserId = NULL WHERE institutionId = ? AND enquiryId = ? AND isActive = 1")->execute([$instId, $enquiryId]);
+        }
+    }
+    if ($newStatus === 'lost' && $oldStatus !== 'lost') {
+        try { oxyfitCrmRunAutomations($db, 'lead_lost', $enquiryId, ['lostReason' => (string)($body['lostReason'] ?? '')], $user, $instId); } catch (Throwable $e) {}
+    }
+    return $conversion;
+}
+
+const OXYFIT_CRM_AUTOMATION_TRIGGERS = [
+    'lead_created', 'lead_updated', 'handover_completed', 'followup_created', 'activity_logged',
+    'stage_changed', 'lead_won', 'lead_lost', 'first_response', 'owner_leave',
+    'no_contact', 'followup_overdue', 'lead_inactive', 'membership_purchased', 'membership_renewed',
+];
+
+/**
+ * Time-based and membership triggers. Bounded per run; each event carries a runKey so a
+ * rule fires once per event (per overdue follow-up, per inactivity window, per payment).
+ */
+function oxyfitCrmRunScheduledTriggers(PDO $db, ?string $institutionId = null, int $limit = 300): array {
+    $limit = max(1, min(1000, $limit));
+    $stats = ['followup_overdue' => 0, 'no_contact' => 0, 'lead_inactive' => 0, 'membership_purchased' => 0, 'membership_renewed' => 0, 'rulesExecuted' => 0];
+    $instSql = $institutionId !== null ? ' AND institutionId = ?' : '';
+    $rulesSt = $db->prepare("SELECT institutionId, triggerEvent, conditionsJson FROM crm_automation_rules WHERE isActive = 1 AND triggerEvent IN ('followup_overdue','no_contact','lead_inactive','membership_purchased','membership_renewed'){$instSql}");
+    $rulesSt->execute($institutionId !== null ? [$institutionId] : []);
+    $byInst = [];
+    foreach ($rulesSt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+        $cond = json_decode((string)($r['conditionsJson'] ?? '{}'), true) ?: [];
+        $hours = max(1, (int)($cond['afterHours'] ?? 24));
+        $byInst[(string)$r['institutionId']][(string)$r['triggerEvent']] = min($byInst[(string)$r['institutionId']][(string)$r['triggerEvent']] ?? PHP_INT_MAX, $hours);
+    }
+    $system = static fn(string $inst) => ['id' => 'system', 'username' => 'automation', 'name' => 'Automation', 'role' => 'root', 'institutionId' => $inst];
+    $open = "status NOT IN ('converted','won','lost','unqualified','archived') AND archivedAt IS NULL";
+    $fire = static function (string $trigger, string $inst, string $enqId, array $ctx) use ($db, $system, &$stats) {
+        $res = oxyfitCrmRunAutomations($db, $trigger, $enqId, $ctx, $system($inst), $inst);
+        $stats[$trigger]++;
+        $stats['rulesExecuted'] += count($res);
+    };
+    foreach ($byInst as $inst => $triggers) {
+        $inst = (string)$inst;
+        if (isset($triggers['followup_overdue'])) {
+            $st = $db->prepare("SELECT f.id, f.enquiryId, f.dueAt FROM crm_followups f JOIN enquiries e ON e.id = f.enquiryId WHERE f.institutionId = ? AND f.status = 'pending' AND f.dueAt IS NOT NULL AND f.dueAt < ? AND e.status NOT IN ('converted','won','lost','unqualified','archived') ORDER BY f.dueAt ASC LIMIT {$limit}");
+            $st->execute([$inst, date('c')]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $f) $fire('followup_overdue', $inst, (string)$f['enquiryId'], ['followupId' => $f['id'], 'dueAt' => $f['dueAt'], 'runKey' => 'fu:' . $f['id']]);
+        }
+        if (isset($triggers['no_contact'])) {
+            $cut = date('c', time() - $triggers['no_contact'] * 3600);
+            $st = $db->prepare("SELECT id, createdAt FROM enquiries WHERE institutionId = ? AND {$open} AND lastContactedAt IS NULL AND createdAt < ? ORDER BY createdAt ASC LIMIT {$limit}");
+            $st->execute([$inst, $cut]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $e) $fire('no_contact', $inst, (string)$e['id'], ['runKey' => 'nc']);
+        }
+        if (isset($triggers['lead_inactive'])) {
+            $cut = date('c', time() - $triggers['lead_inactive'] * 3600);
+            $st = $db->prepare("SELECT id, COALESCE(lastActivityAt, updatedAt, createdAt) AS lastAt FROM enquiries WHERE institutionId = ? AND {$open} AND COALESCE(lastActivityAt, updatedAt, createdAt) < ? ORDER BY lastAt ASC LIMIT {$limit}");
+            $st->execute([$inst, $cut]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $e) $fire('lead_inactive', $inst, (string)$e['id'], ['lastActivityAt' => $e['lastAt'], 'runKey' => 'ia:' . $e['lastAt']]);
+        }
+        if (isset($triggers['membership_purchased']) || isset($triggers['membership_renewed'])) {
+            $since = date('c', time() - 7 * 86400);
+            $st = $db->prepare("SELECT f.id, f.feeType, f.finalPaid, e.id AS enquiryId FROM financials f JOIN students s ON s.studentId = f.studentId AND s.institutionId = f.institutionId JOIN enquiries e ON e.convertedAdmissionId = s.admissionRef AND e.institutionId = s.institutionId WHERE f.institutionId = ? AND f.createdAt >= ? AND COALESCE(f.status, 'paid') NOT IN ('void','cancelled','refunded','failed') ORDER BY f.createdAt ASC LIMIT {$limit}");
+            $st->execute([$inst, $since]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $trigger = strtolower((string)$row['feeType']) === 'admission' ? 'membership_purchased' : 'membership_renewed';
+                if (isset($triggers[$trigger])) $fire($trigger, $inst, (string)$row['enquiryId'], ['financialId' => $row['id'], 'amount' => (float)$row['finalPaid'], 'runKey' => 'fin:' . $row['id']]);
+            }
+        }
+    }
+    return $stats;
+}
+
+const OXYFIT_CRM_DISTRIBUTION_RULES = ['manual', 'round_robin', 'least_loaded'];
+
+function oxyfitCrmTeamSettings(PDO $db, string $instId, array $body, array $existing = []): array {
+    $out = [];
+    if (array_key_exists('distributionRule', $body)) {
+        $rule = strtolower(trim((string)$body['distributionRule']));
+        if (!in_array($rule, OXYFIT_CRM_DISTRIBUTION_RULES, true)) throw new InvalidArgumentException('Distribution rule must be manual, round_robin or least_loaded.');
+        $out['distributionRule'] = $rule;
+    }
+    if (array_key_exists('targetPeriod', $body)) {
+        $p = strtolower(trim((string)$body['targetPeriod']));
+        if (!in_array($p, ['monthly', 'quarterly', 'yearly'], true)) throw new InvalidArgumentException('Target period must be monthly, quarterly or yearly.');
+        $out['targetPeriod'] = $p;
+    }
+    foreach (['targetLeads', 'targetWon'] as $k) {
+        if (array_key_exists($k, $body)) {
+            $n = (int)$body[$k];
+            if ($n < 0 || $n > 1000000) throw new InvalidArgumentException('Targets must be zero or a positive number.');
+            $out[$k] = $n;
+        }
+    }
+    if (array_key_exists('targetValue', $body)) {
+        $v = round((float)$body['targetValue'], 2);
+        if ($v < 0) throw new InvalidArgumentException('Revenue target cannot be negative.');
+        $out['targetValue'] = $v;
+    }
+    if (array_key_exists('pipelineKey', $body)) {
+        $key = trim((string)$body['pipelineKey']);
+        if ($key !== '' && $key !== 'default') {
+            $st = $db->prepare("SELECT COUNT(*) FROM crm_pipelines WHERE institutionId = ? AND pipelineKey = ?");
+            $st->execute([$instId, $key]);
+            if (!(int)$st->fetchColumn()) throw new InvalidArgumentException('Pipeline not found.');
+        }
+        $out['pipelineKey'] = $key !== '' ? $key : null;
+    }
+    return $out;
+}
+
+/** Next owner for a team handover according to the team's distribution rule. */
+function oxyfitCrmPickTeamAssignee(PDO $db, string $instId, string $teamId, string $excludeUserId = ''): string {
+    $t = $db->prepare("SELECT * FROM crm_teams WHERE id = ? AND institutionId = ? LIMIT 1");
+    $t->execute([$teamId, $instId]);
+    $team = $t->fetch(PDO::FETCH_ASSOC);
+    if (!$team) return '';
+    $m = $db->prepare("SELECT m.userId FROM crm_team_members m JOIN users u ON u.id = m.userId AND u.institutionId = m.institutionId WHERE m.teamId = ? AND m.institutionId = ? AND m.status = 'active' AND LOWER(COALESCE(u.status, 'active')) = 'active' ORDER BY m.createdAt ASC, m.userId ASC");
+    $m->execute([$teamId, $instId]);
+    $members = [];
+    foreach ($m->fetchAll(PDO::FETCH_COLUMN) ?: [] as $uid) {
+        $u = oxyfitCrmUserSummary($db, (string)$uid, $instId);
+        if ($u && oxyfitIsCrmAssignableUser($u) && (string)$uid !== $excludeUserId) $members[] = (string)$uid;
+    }
+    if (empty($members)) return '';
+    $rule = (string)($team['distributionRule'] ?? 'manual');
+    if ($rule === 'least_loaded') {
+        $in = implode(',', array_fill(0, count($members), '?'));
+        $w = $db->prepare("SELECT o.currentOwnerId, COUNT(*) AS n FROM crm_lead_ownership o JOIN enquiries e ON e.id = o.enquiryId WHERE o.institutionId = ? AND o.isActive = 1 AND o.currentOwnerId IN ($in) AND e.status NOT IN ('converted','won','lost','unqualified','archived') GROUP BY o.currentOwnerId");
+        $w->execute(array_merge([$instId], $members));
+        $load = array_fill_keys($members, 0);
+        foreach ($w->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) $load[(string)$r['currentOwnerId']] = (int)$r['n'];
+        $pick = $members[0];
+        foreach ($members as $uid) if ($load[$uid] < $load[$pick]) $pick = $uid;
+    } elseif ($rule === 'round_robin') {
+        $last = (string)($team['lastAssignedUserId'] ?? '');
+        $idx = array_search($last, $members, true);
+        $pick = $members[$idx === false ? 0 : ($idx + 1) % count($members)];
+    } else {
+        $pick = $members[0];
+    }
+    $db->prepare("UPDATE crm_teams SET lastAssignedUserId = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")->execute([$pick, date('c'), $teamId, $instId]);
+    return $pick;
 }

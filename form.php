@@ -99,6 +99,14 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
     .repeat-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .terms-box { border: 1px solid var(--border); background: #f8fafc; border-radius: 10px; padding: 12px; grid-column: 1 / -1; }
     .terms-box .choice { padding: 0; }
+    .consent-text { font-size: 12px; color: #475569; white-space: pre-line; max-height: 180px; overflow: auto; margin-bottom: 8px; }
+    .scale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .scale-points { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .scale-point { flex-direction: column; align-items: center; gap: 2px; min-width: 32px; }
+    .scale-label { font-size: 12px; color: #64748b; }
+    .heading-block h2 { font-size: 18px; margin: 6px 0 2px; }
+    .sig canvas { width: 100%; max-width: 520px; height: 150px; border: 1px dashed var(--border); border-radius: 10px; background: #fff; touch-action: none; display: block; }
+    .sig-actions { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
     .cover-image { width: 100%; height: 150px; object-fit: cover; display: block; }
     body.layout-minimal { background: #fff; }
     body.layout-minimal .card { box-shadow: none; border-radius: 0; border-left: 0; border-right: 0; }
@@ -157,7 +165,9 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
 
     function $(sel) { return document.querySelector(sel); }
     function esc(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+    var DISPLAY_TYPES = ['section', 'heading', 'description', 'page_break'];
     function fieldId(f) { return 'pf_' + f.id; }
+    function fieldById(id) { return (state.form.fields || []).find(function (x) { return x.id === id; }); }
     function fieldEl(f) { return document.querySelector('[data-field-id="' + (window.CSS && CSS.escape ? CSS.escape(f.id) : f.id) + '"]'); }
 
     function showAlert(msg, kind) {
@@ -202,9 +212,15 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         var c = wrap.querySelector('input[type=checkbox]');
         return c && c.checked ? true : false;
       }
-      if (f.type === 'radio') {
+      if (f.type === 'radio' || f.type === 'scale') {
         var r = wrap.querySelector('input[type=radio]:checked');
         return r ? r.value : '';
+      }
+      if (f.type === 'signature') {
+        var pad = wrap.querySelector('canvas[data-sig-pad]');
+        if (pad && pad.getAttribute('data-drawn') === '1') return pad.toDataURL('image/png');
+        var typed = wrap.querySelector('[name="' + f.id + '"]');
+        return typed ? String(typed.value || '').trim() : '';
       }
       var el = wrap.querySelector('[name="' + f.id + '"]');
       if (!el) return '';
@@ -232,10 +248,21 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       }
     }
 
+    function visibleIn(f, data) {
+      if (!fieldVisible(f, data)) return false;
+      var sec = f.sectionId ? fieldById(f.sectionId) : null;
+      return !sec || fieldVisible(sec, data);
+    }
+
+    function pageVisible(pg, data) {
+      var brk = (state.form.fields || []).find(function (x) { return x.type === 'page_break' && Number(x.page || 1) === pg; });
+      return !brk || fieldVisible(brk, data || allData());
+    }
+
     function allData() {
       var data = {};
       if (!state.form) return data;
-      state.form.fields.forEach(function (f) { if (!['section', 'description'].includes(f.type)) data[f.id] = getValue(f); });
+      state.form.fields.forEach(function (f) { if (!DISPLAY_TYPES.includes(f.type)) data[f.id] = getValue(f); });
       return data;
     }
 
@@ -243,7 +270,7 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       var data = allData();
       state.form.fields.forEach(function (f) {
         var wrap = fieldEl(f);
-        if (wrap && !['section', 'description'].includes(f.type)) wrap.classList.toggle('hidden', !fieldVisible(f, data));
+        if (wrap) wrap.classList.toggle('hidden', !visibleIn(f, data));
       });
     }
 
@@ -269,15 +296,23 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         body = '<div class="choices">' + optsList.map(function (o) { return '<label class="choice"><input type="checkbox" name="' + esc(opts.name || f.id) + '" value="' + esc(o.value) + '" /><span>' + esc(o.label || o.value) + '</span></label>'; }).join('') + '</div>';
       } else if (type === 'yes_no') {
         body = '<select' + idAttr + nameAttr + aria + req + '><option value="">Select…</option>' + (String(v) === 'true' ? '<option value="true" selected>Yes</option>' : '<option value="true">Yes</option>') + (String(v) === 'false' ? '<option value="false" selected>No</option>' : '<option value="false">No</option>') + '</select>';
+      } else if (type === 'scale') {
+        var smin = Number((f.validation && f.validation.min) || 0) === 0 ? 0 : 1;
+        var smax = Number((f.validation && f.validation.max) || 5);
+        var pts = [];
+        for (var sv = smin; sv <= smax; sv++) pts.push('<label class="choice scale-point"><input type="radio" name="' + esc(opts.name || f.id) + '" value="' + sv + '"' + (sv === smin && req ? ' required' : '') + (String(v) === String(sv) ? ' checked' : '') + ' /><span>' + sv + '</span></label>');
+        body = '<div class="scale" role="radiogroup">' + (f.minLabel ? '<span class="scale-label">' + esc(f.minLabel) + '</span>' : '') + '<div class="choices scale-points">' + pts.join('') + '</div>' + (f.maxLabel ? '<span class="scale-label">' + esc(f.maxLabel) + '</span>' : '') + '</div>';
       } else if (type === 'rating') {
         var max = Number((f.validation && f.validation.max) || 5);
         body = '<select' + idAttr + nameAttr + aria + req + '><option value="">Select rating…</option>' + Array.from({ length: max }, function (_, i) { return '<option value="' + (i + 1) + '"' + (String(v) === String(i + 1) ? ' selected' : '') + '>' + (i + 1) + ' / ' + max + '</option>'; }).join('') + '</select>';
       } else if (type === 'file' || type === 'image') {
         body = '<input' + idAttr + nameAttr + aria + ' type="file"' + (type === 'image' ? ' accept="image/jpeg,image/png,image/webp,image/gif"' : ' accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.doc,.docx"') + req + ' />';
       } else if (type === 'signature') {
-        body = '<input' + idAttr + nameAttr + aria + ' type="text" maxlength="200" placeholder="Type your full name to sign"' + req + ' value="' + esc(v) + '" />';
+        body = '<div class="sig"><canvas data-sig-pad width="520" height="150" aria-label="Draw your signature"></canvas>' +
+          '<div class="sig-actions"><button type="button" class="btn btn-secondary" data-sig-clear>Clear drawing</button><span class="desc">Draw above, or type your full name below.</span></div>' +
+          '<input' + idAttr + nameAttr + aria + ' type="text" maxlength="200" placeholder="Type your full name to sign" value="' + esc(v) + '" /></div>';
       } else {
-        var inputType = type === 'phone' ? 'tel' : (['email', 'number', 'date', 'time', 'url'].includes(type) ? type : 'text');
+        var inputType = type === 'phone' ? 'tel' : (type === 'datetime' ? 'datetime-local' : (['email', 'number', 'date', 'time', 'url'].includes(type) ? type : 'text'));
         var minA = (f.validation && f.validation.min !== undefined && f.validation.min !== '') ? ' min="' + esc(f.validation.min) + '"' : '';
         var maxA = (f.validation && f.validation.max !== undefined && f.validation.max !== '' && type === 'number') ? ' max="' + esc(f.validation.max) + '"' : '';
         var maxL = (f.validation && f.validation.maxLength) ? ' maxlength="' + esc(f.validation.maxLength) + '"' : '';
@@ -310,20 +345,26 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       if (type === 'description') {
         return '<div class="description-block" data-field-id="' + esc(f.id) + '">' + esc(f.description || f.label || '') + '</div>';
       }
+      if (type === 'heading') {
+        return '<div class="section-head heading-block" data-field-id="' + esc(f.id) + '"><h2>' + esc(f.label || '') + '</h2>' + (f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '') + '</div>';
+      }
+      if (type === 'page_break') {
+        return '<div class="section-head" data-field-id="' + esc(f.id) + '">' + (f.label && f.label !== 'Page break' ? '<h3>' + esc(f.label) + '</h3>' : '') + (f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '') + '</div>';
+      }
       if (f.repeatable) return renderRepeatableField(f);
       var req = f.required ? ' required' : '';
       var label = '<label class="lbl" for="' + esc(fieldId(f)) + '">' + esc(f.label || '') + (f.required ? ' <span class="req">*</span>' : '') + '</label>';
       var desc = f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '';
       var body = '';
       if (type === 'consent') {
-        body = '<div class="terms-box"><label class="choice"><input type="checkbox" id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + ' /><span>' + esc(f.label || 'I consent') + '</span></label>' + desc + '</div>';
+        body = '<div class="terms-box">' + (f.consentText ? '<div class="consent-text">' + esc(f.consentText) + '</div>' : '') + '<label class="choice"><input type="checkbox" id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + ' /><span>' + esc(f.label || 'I consent') + '</span></label>' + desc + '</div>';
         label = '';
       } else if (type === 'terms') {
         body = '<div class="terms-box"><label class="choice"><input type="checkbox" id="' + esc(fieldId(f)) + '" name="' + esc(f.id) + '"' + req + ' /><span>' + esc(f.termsLabel || f.label || 'I accept the terms') + '</span></label>' + desc + '</div>';
         label = '';
       } else {
         body = fieldControlHtml(f, { id: fieldId(f), name: f.id });
-        if (type === 'signature') body += '<div class="desc">Typed signature is stored securely as text.</div>';
+        if (type === 'signature') body += '<div class="desc">Your signature is stored securely with this response.</div>';
         else if (type === 'file' || type === 'image') body += '<div class="desc">Max ' + esc((f.validation && f.validation.maxSizeMb) || 5) + ' MB. ' + esc(type === 'image' ? 'JPG, PNG, WebP or GIF.' : 'JPG, PNG, WebP, PDF, TXT, CSV, DOC or DOCX.') + '</div>';
       }
       var col = f.width === 'half' || f.width === 'third' ? 'half' : 'full';
@@ -342,8 +383,9 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
         $('#form-progress-label').textContent = 'Page ' + state.currentPage + ' of ' + form.pageCount;
         $('#form-progress-fill').style.width = Math.round(((state.currentPage - 1) / Math.max(1, form.pageCount - 1)) * 100) + '%';
         $('#form-back').classList.toggle('hidden', state.currentPage <= 1);
-        $('#form-next').classList.toggle('hidden', state.currentPage >= form.pageCount);
-        $('#form-submit').classList.toggle('hidden', state.currentPage < form.pageCount);
+        var lastPage = lastVisiblePage();
+        $('#form-next').classList.toggle('hidden', state.currentPage >= lastPage);
+        $('#form-submit').classList.toggle('hidden', state.currentPage < lastPage);
       } else {
         $('#form-progress').classList.add('hidden');
         $('#form-back').classList.add('hidden');
@@ -369,9 +411,10 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       var ok = true;
       var data = allData();
       (state.form.fields || []).forEach(function (f) {
-        if (['section', 'description'].includes(f.type)) return;
+        if (DISPLAY_TYPES.includes(f.type)) return;
         if (page && Number(f.page || 1) !== page) return;
-        if (!fieldVisible(f, data)) return;
+        if (page && !pageVisible(page, data)) return;
+        if (!visibleIn(f, data)) return;
         var val = data[f.id];
         var empty = val === '' || val === null || val === undefined || val === false || (Array.isArray(val) && val.length === 0);
         if (empty) {
@@ -499,11 +542,39 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
       }
       hideAlert();
       var pages = state.form.pageCount || 1;
-      if (state.currentPage < pages) { state.currentPage += 1; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      var data = allData();
+      var next = state.currentPage + 1;
+      while (next <= pages && !pageVisible(next, data)) next++;
+      if (next <= pages) { state.currentPage = next; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
     }
     function goBack() {
       clearErrors(); hideAlert();
-      if (state.currentPage > 1) { state.currentPage -= 1; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      var data = allData();
+      var prev = state.currentPage - 1;
+      while (prev > 1 && !pageVisible(prev, data)) prev--;
+      if (prev >= 1) { state.currentPage = prev; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    }
+
+    function lastVisiblePage() {
+      var data = allData();
+      var last = state.form.pageCount || 1;
+      while (last > 1 && !pageVisible(last, data)) last--;
+      return last;
+    }
+
+    function wireSignaturePads(root) {
+      root.querySelectorAll('canvas[data-sig-pad]').forEach(function (cv) {
+        var ctx = cv.getContext('2d');
+        ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#0f172a';
+        var drawing = false;
+        function pos(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) }; }
+        cv.addEventListener('pointerdown', function (e) { drawing = true; cv.setPointerCapture(e.pointerId); var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); });
+        cv.addEventListener('pointermove', function (e) { if (!drawing) return; var p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); cv.setAttribute('data-drawn', '1'); });
+        cv.addEventListener('pointerup', function () { drawing = false; });
+        cv.addEventListener('pointercancel', function () { drawing = false; });
+        var clear = cv.parentNode.querySelector('[data-sig-clear]');
+        if (clear) clear.addEventListener('click', function () { ctx.clearRect(0, 0, cv.width, cv.height); cv.removeAttribute('data-drawn'); });
+      });
     }
 
     async function init() {
@@ -550,7 +621,8 @@ if ($slug === '' && preg_match('#^/forms/([A-Za-z0-9_\-]+)/?$#', (string)(parse_
           if (wrap) { wrap.classList.remove('has-error'); var fe = wrap.querySelector('.field-error'); if (fe) fe.classList.remove('show'); }
           applyConditions();
         });
-        container.addEventListener('change', applyConditions);
+        container.addEventListener('change', function () { applyConditions(); if ((state.form.pageCount || 1) > 1) render(); });
+        wireSignaturePads(container);
         container.addEventListener('click', function (e) {
           var addBtn = e.target.closest('[data-repeat-add]');
           var remBtn = e.target.closest('[data-repeat-remove]');

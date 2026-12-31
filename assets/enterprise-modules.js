@@ -413,6 +413,8 @@
       '<button type="button" class="oxy-kb-name" data-kb-open="' + H.esc(l.id) + '">' + H.esc(l.name || 'Unnamed lead') + '</button>' +
       '<div class="oxy-kb-meta">' + H.esc([l.phone, H.prettyLabel(l.source || '')].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="oxy-kb-meta"><span class="material-symbols-outlined">person</span>' + H.esc(l.currentOwnerName || l.assignedName || 'Unassigned') + (l.originalOwnerName && l.originalOwnerName !== (l.currentOwnerName || l.assignedName) ? ' <span class="text-slate-400">(orig. ' + H.esc(l.originalOwnerName) + ')</span>' : '') + '</div>' +
+      '<div class="oxy-kb-meta"><span class="material-symbols-outlined">store</span>' + H.esc(l.branchId || 'HQ') +
+        ' · <span class="material-symbols-outlined">history</span>' + H.esc(l.lastActivityAt ? 'Last activity ' + H.fmtDate(l.lastActivityAt) : 'No activity yet') + '</div>' +
       '<div class="oxy-kb-foot">' +
         '<span class="oxy-kb-fu' + (l.followupOverdue ? ' is-overdue' : '') + '"><span class="material-symbols-outlined">event</span>' + H.esc(l.nextFollowUpAt ? H.fmtDate(l.nextFollowUpAt) : 'No follow-up') + '</span>' +
         (Number(l.estimatedValue) ? '<span class="oxy-kb-value">' + H.esc(H.fmtMoney(l.estimatedValue, CURRENCY)) + '</span>' : '') +
@@ -1069,6 +1071,27 @@
     return ['global_manager', 'branch_manager', 'front_desk'].indexOf(API.role()) !== -1 || API.hasModulePerm('enquiries', 'view');
   }
 
+  var FORM_PURPOSE_LABELS = { general: 'Form', enquiry: 'Enquiry', membership_registration: 'Membership registration', feedback: 'Feedback', pt_assessment: 'PT assessment', staff_onboarding: 'Staff onboarding', custom_workflow: 'Workflow' };
+
+  async function renderMyForms() {
+    var res = await API.api('/forms/available');
+    var forms = res.forms || [];
+    var html = H.pageHeader('My Forms', 'Forms your organisation has published for you. Responses are validated and saved securely.', '');
+    if (!forms.length) return html + H.card('Available forms', H.emptyHtml('No forms are open for you right now.'));
+    var rows = forms.map(function (f) {
+      var status = f.canSubmit ? (f.mySubmissions ? H.badge('Submitted ' + f.mySubmissions + 'x', 'slate') : H.badge('Open', 'green')) : H.badge('Already submitted', 'slate');
+      var open = f.canSubmit ? '<a class="oxy-btn oxy-btn-primary oxy-btn-sm" href="/form?slug=' + encodeURIComponent(f.slug) + '" target="_blank" rel="noopener">Open form</a>' : '';
+      return [
+        '<div class="font-semibold">' + H.esc(f.title) + '</div>' + (f.description ? '<div class="text-[11px] text-slate-500">' + H.esc(f.description) + '</div>' : ''),
+        H.esc(FORM_PURPOSE_LABELS[f.purpose] || 'Form'),
+        H.esc(f.endsAt ? H.fmtDate(f.endsAt) : 'No end date'),
+        status,
+        open
+      ];
+    });
+    return html + H.card('Available forms', H.tableHtml(['Form', 'Type', 'Closes', 'Status', ''], rows));
+  }
+
   function boot() {
     if (API) return true;
     if (!window.oxyfitEnterpriseApi) return false;
@@ -1081,6 +1104,7 @@
     API.registerSection({ key: 'coupons', label: 'Coupons & Offers', icon: 'confirmation_number', group: 'Finance', after: 'invoices', allowed: function () { return !API.isMember() && couponCan('view'); }, render: renderCoupons });
     API.registerSection({ key: 'refunds', label: 'Refunds', icon: 'currency_exchange', group: 'Finance', after: 'coupons', allowed: function () { return !API.isMember() && finCan('view'); }, render: renderRefunds });
     API.registerSection({ key: 'reconciliation', label: 'Payment Reconciliation', icon: 'rule', group: 'Finance', after: 'refunds', allowed: function () { return !API.isMember() && finCan('reconcile'); }, render: renderReconciliation });
+    API.registerSection({ key: 'my-forms', label: 'My Forms', icon: 'assignment', group: 'Overview', allowed: function () { return !API.isRoot(); }, render: renderMyForms });
     API.registerSection({ key: 'lead-code-format', label: 'Lead Code Format', icon: 'pin', group: 'Platform', allowed: function () { return API.isRoot(); }, render: renderLeadCodeFormat });
     return true;
   }

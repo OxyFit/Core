@@ -416,6 +416,7 @@ function oxyfitCrmMoveStage(PDO $db, array $user, string $enquiryId, string $toS
     if ($fromStage === $toStage) return ['lead' => $lead, 'changed' => false, 'fromStage' => $fromStage, 'toStage' => $toStage];
     $lostReason = trim(strip_tags((string)($body['lostReason'] ?? '')));
     if ($target['stageType'] === 'lost' && $lostReason === '') throw new InvalidArgumentException('A reason is required when marking a lead as lost.');
+    if ($target['stageType'] === 'won' && function_exists('oxyfitCrmAssertValidCloser')) oxyfitCrmAssertValidCloser($db, $instId, $body);
 
     $now = gmdate('c');
     $status = (string)($lead['status'] ?? 'new');
@@ -427,21 +428,21 @@ function oxyfitCrmMoveStage(PDO $db, array $user, string $enquiryId, string $toS
     dbRunInTransactionOn($db, static function (PDO $tx) use ($lead, $toStage, $status, $target, $lostReason, $now, $user, $instId, $fromStage) {
         $sql = "UPDATE enquiries SET stage = ?, status = ?, lastActivityAt = ?, updatedAt = ?";
         $params = [$toStage, $status, $now, $now];
-        if ($target['stageType'] === 'won') { $sql .= ', convertedAt = COALESCE(convertedAt, ?), actualCloserId = COALESCE(actualCloserId, ?)'; $params[] = $now; $params[] = (string)($user['id'] ?? ''); }
+        if ($target['stageType'] === 'won') { $sql .= ', convertedAt = COALESCE(convertedAt, ?)'; $params[] = $now; }
         if ($target['stageType'] === 'lost') { $sql .= ', lostReason = ?'; $params[] = $lostReason; }
         $sql .= ' WHERE id = ? AND institutionId = ?';
         $params[] = $lead['id'];
         $params[] = $instId;
         $tx->prepare($sql)->execute($params);
-        if ($target['stageType'] === 'won') {
-            $tx->prepare("UPDATE crm_lead_ownership SET actualCloserId = COALESCE(actualCloserId, ?), updatedAt = ? WHERE institutionId = ? AND enquiryId = ? AND isActive = 1")
-                ->execute([(string)($user['id'] ?? ''), $now, $instId, $lead['id']]);
-        }
         $actorName = (string)($user['name'] ?? ($user['username'] ?? ''));
         $tx->prepare("INSERT INTO enquiry_activities (id, enquiryId, institutionId, branchId, activityType, statusFrom, statusTo, note, actorId, actorName, actorRole, performerId, performerName, createdAt) VALUES (?, ?, ?, ?, 'stage_changed', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([generateUuid('act'), $lead['id'], $instId, $lead['branchId'] ?? 'HQ', $fromStage, $toStage, $lostReason !== '' ? 'Lost reason: ' . $lostReason : 'Stage changed on pipeline board.', (string)($user['id'] ?? ''), $actorName, (string)($user['role'] ?? ''), (string)($user['id'] ?? ''), $actorName, $now]);
     });
     logAudit('crm', 'stage_changed', 'enquiry', (string)$lead['id'], "Lead {$lead['enquiryId']} moved from {$fromStage} to {$toStage}.", ['before' => ['stage' => $fromStage, 'status' => $lead['status']], 'after' => ['stage' => $toStage, 'status' => $status]], $user, $instId, $lead['branchId'] ?? null);
+    $conversion = null;
+    if (function_exists('oxyfitCrmApplyOutcomeTransition')) {
+        $conversion = oxyfitCrmApplyOutcomeTransition($db, (string)$lead['id'], strtolower((string)($lead['status'] ?? '')), strtolower($status), $user, $body + ['lostReason' => $lostReason]);
+    }
     $automation = [];
     if (function_exists('oxyfitCrmRunAutomations')) {
         try {
@@ -451,5 +452,5 @@ function oxyfitCrmMoveStage(PDO $db, array $user, string $enquiryId, string $toS
         }
     }
     $st->execute([$lead['id'], $lead['id'], $instId]);
-    return ['lead' => $st->fetch(PDO::FETCH_ASSOC) ?: $lead, 'changed' => true, 'fromStage' => $fromStage, 'toStage' => $toStage, 'automation' => $automation];
+    return ['lead' => $st->fetch(PDO::FETCH_ASSOC) ?: $lead, 'changed' => true, 'fromStage' => $fromStage, 'toStage' => $toStage, 'automation' => $automation, 'conversion' => $conversion];
 }

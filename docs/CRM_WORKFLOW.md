@@ -22,6 +22,8 @@ Primary API routes (`api/routes/enterprise_crm.php`):
 `crm_teams` and `crm_team_members` support multiple teams, team managers and representative membership. Routes:
 `GET/POST /enterprise/crm/teams`, `PUT/PATCH/DELETE /enterprise/crm/teams/{id}`, `POST /enterprise/crm/teams/members`, `DELETE /enterprise/crm/teams/{id}/members/{userId}`.
 
+Each team can also carry a pipeline key, a lead distribution rule (`manual`, `round_robin`, `least_loaded`) and targets (leads, won leads and won value per month, quarter or year). The distribution rule is used by `oxyfitCrmPickTeamAssignee()` when a lead is handed over to a team without a named owner: round robin rotates through active, CRM-assignable members from `lastAssignedUserId`; least loaded picks the member holding the fewest open leads. New leads are not distributed automatically at creation. Team target progress is reported in CRM reports.
+
 ## 3. Ownership and handover model
 
 ### Ownership snapshot (`crm_lead_ownership`)
@@ -55,6 +57,18 @@ Non-managers requesting `manager_approved`, `leave`, `absence` or permanent tran
 - Cross-tenant leads/targets denied; cross-tenant lead IDs resolve as not found.
 - Circular reassignment guard blocks non-managers and automation/system actors from immediately assigning back to the transferring owner within a short window; managers can use the audited flow.
 - Handover processing runs transactionally and is audit-logged.
+- Won leads are never moved by automation or auto-return, and only managers can hand them over manually; the closing record is not changed by a later handover.
+
+### Conversions and commission (`crm_conversions`, `crm_commission_policies`)
+When a lead becomes won (board stage, lead status or conversion to admission), `oxyfitCrmApplyOutcomeTransition()` records one active conversion containing:
+- the original owner (never overwritten);
+- the closing salesperson: an explicit `closerId` supplied by the user (validated before any change is saved; ROOT, members and other tenants' users are rejected), otherwise the acting user if they hold or originally owned the lead, otherwise the current holder;
+- contributors: everyone who owned the lead plus anyone who logged a call, meeting, email, WhatsApp, SMS, note, follow-up, task or stage change, with ROOT and system actors excluded;
+- the lead value and the commission split under the active policy, plus `convertedBy` (the user who performed the action).
+
+Commission policies are set per tenant or per team (team overrides tenant) at `GET/PUT /enterprise/crm/commission-policy` by ROOT, the Administrator, Global Managers or holders of `crm_commissions:configure`. Modes: `closer` (all to the closing salesperson), `original_owner`, or `split` (owner, closer and contributor shares totalling 100%). Rounding remainders go to the closer. Policy changes supersede the old row and are audited. Commission is calculated for attribution and reporting only; nothing is paid out or posted to payroll.
+
+Reopening a won lead marks the conversion `reversed` (kept for history) and clears the current closer; winning it again records a new conversion. `GET /enterprise/crm/conversions` lists conversions within the caller's scope.
 
 ## 4. Follow-ups, calendar and activities
 
@@ -76,7 +90,9 @@ Tables: `crm_automation_rules`, `crm_automation_runs`.
 - Rules have a trigger event, JSON conditions, JSON actions, active/disabled flag, execution count and last-run timestamp.
 - `oxyfitCrmRunAutomations()` evaluates active tenant/branch-applicable rules; `oxyfitCrmAutomationMatches()` evaluates conditions; `oxyfitCrmAutomationApply()` executes supported actions (assignment/reassignment, follow-up, notification, stage/outcome-related actions, etc.).
 - `crm_automation_runs` has a unique `actionKey` index for idempotency (no duplicate action execution).
-- Automation reassignment is subject to circular-reassignment protection.
+- Automation reassignment is subject to circular-reassignment protection; owner-assignment actions skip won leads.
+
+Triggers: `lead_created`, `stage_changed`, `lead_won`, `lead_lost`, `first_response`, `no_contact`, `followup_overdue`, `lead_inactive`, `owner_leave`, `handover`, `membership_purchased`, `membership_renewed` and related lead events. Event triggers fire inline. Time-based triggers (no contact, overdue follow-up, inactive lead; `conditionsJson.afterHours` sets the delay) and membership triggers run from `oxyfitCrmRunScheduledTriggers()`, which `api/cron.php` calls and administrators can run with `POST /enterprise/crm/automation/scan`. Each scan is bounded (300 leads by default) and fires a rule only once per event. Membership triggers find fee records through the student admission linked to the converted enquiry.
 
 Routes: `GET/POST /enterprise/crm/automation`, `PUT/PATCH/DELETE /enterprise/crm/automation/{id}`, `POST /enterprise/crm/automation/run`, `GET /enterprise/crm/automation/runs`.
 
@@ -90,7 +106,12 @@ Routes: `GET/POST /enterprise/crm/automation`, `PUT/PATCH/DELETE /enterprise/crm
 - won/lost outcomes, conversion rate and pipeline value;
 - actual closer performance;
 - salesperson workload;
-- source performance.
+- source performance;
+- leads, won and value by branch;
+- lost reasons;
+- forecast: open value and value weighted by stage probability, per stage;
+- commission per salesperson from active conversions;
+- team target progress for the current period.
 
 Routes: `GET /enterprise/crm/reports`, `GET /enterprise/crm/reports/export`. Tenant/branch scope is applied in queries; reports/exports are permission-filtered.
 
@@ -100,4 +121,4 @@ CRM access is restricted to CRM-capable roles (`admin`, `global_manager`, `branc
 
 ## 8. Verification
 
-`tests/test_enterprise.php` (221 assertions) covers ownership/handovers/modes/approval/auto-return/unavailable owner/follow-up realignment/actual closer/automation/WhatsApp/attachment/reports. `tests/test_enterprise_vapt.php` (95 assertions) covers cross-tenant isolation, target-owner validation, branch-scoped lists, approval authorization, circular reassignment blocking and report isolation.
+`tests/test_enterprise.php` (270 assertions) covers ownership/handovers/modes/approval/auto-return/unavailable owner/follow-up realignment/actual closer, conversion records, commission policies and splits, reversal on reopening, won-lead protection, team distribution rules, scheduled and membership triggers, automation/WhatsApp/attachment/reports. `tests/run_tests.php` covers the commission-policy, conversions, team-settings and automation-scan routes over HTTP. `tests/test_enterprise_vapt.php` (107 assertions) covers cross-tenant isolation, target-owner validation, branch-scoped lists, approval authorization, circular reassignment blocking and report isolation.

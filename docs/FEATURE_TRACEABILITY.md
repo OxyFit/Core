@@ -106,6 +106,25 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | Snapshot on issue (customer and PT invoices) | `oxyfitInvoiceCreate`, `oxyfitPtCreateClientInvoice` | `tests/test_gst.php` §5–6 |
 | PDFs: template tax rows kept, split rows added, tenant footer | `oxyfitInvoiceTemplatePdf`, `oxyfitPayslipTemplatePdf` (`includes/services/pdf.php`) | `tests/test_gst.php` §6–7, `tests/test_enterprise.php` template checks |
 
+## 7b. Chunk 2: provisioning, CRM and form builder
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| No fixed built-in passwords; random temporary passwords, forced change at first sign-in | `includes/provisioning.php`, `setup.php`, `includes/deployment.php`, `includes/security_policy.php` | `tests/test_setup_recovery.php`, `tests/test_deployment_engine.php`, `tests/test_security_policy.php` |
+| Conversion record on won: original owner kept, closer, contributors, value, commission | `oxyfitCrmRecordConversion`, `oxyfitCrmResolveCloser`, `oxyfitCrmContributors`, `oxyfitCrmApplyOutcomeTransition` (`includes/services/crm_enterprise.php`); called from `crm_pipeline.php` and `crm.php`; `/enterprise/crm/conversions` | `tests/test_enterprise.php`, `tests/test_core_platform.php`, `tests/run_tests.php` |
+| Invalid closer rejected before any change is saved | `oxyfitCrmAssertValidCloser` | `tests/test_enterprise.php` |
+| Reopening a won lead reverses (keeps) the conversion | `oxyfitCrmReverseConversion` | `tests/test_enterprise.php` |
+| Commission policy per tenant/team (closer, original owner, split) | `oxyfitCrmCommissionPolicy`, `oxyfitCrmSaveCommissionPolicy`, `oxyfitCrmAllocateCommission`; `/enterprise/crm/commission-policy` | `tests/test_enterprise.php`, `tests/run_tests.php` |
+| Won leads not auto-reassigned or auto-returned; manual handover managers only | `oxyfitCrmHandover`, `oxyfitCrmProcessDueReturns`, `assign_owner` automation | `tests/test_enterprise.php` |
+| Team distribution rules and targets | `oxyfitCrmTeamSettings`, `oxyfitCrmPickTeamAssignee`; team routes in `api/routes/enterprise_crm.php`; team modal in `assets/enterprise.js` | `tests/test_enterprise.php`, `tests/run_tests.php` |
+| Automation triggers incl. first response, no contact, overdue, inactive, leave, won, lost, membership purchase/renewal | `OXYFIT_CRM_AUTOMATION_TRIGGERS`, `oxyfitCrmRunScheduledTriggers`; `api/cron.php`; `/enterprise/crm/automation/scan` | `tests/test_enterprise.php`, `tests/run_tests.php` |
+| Reports: branch, lost reasons, forecast, commission, team targets | `oxyfitCrmBuildReports`; report cards in `assets/enterprise.js` | `tests/test_enterprise.php` |
+| Pipeline card shows branch and last activity | `assets/enterprise-modules.js` board card | UI audit |
+| Form field types incl. date & time, scale, heading, page break, signature (drawn or typed) | `oxyfitFormTypes`, normaliser and validator (`api/routes/platform_modules.php`); `form.php`; builder in `app.js` | `tests/run_tests.php` form-builder checks |
+| Pages by page break, conditional sections and pages | `oxyfitFormFieldVisibleInSchema`, normaliser `sectionId`; `form.php` page visibility | `tests/run_tests.php` |
+| Form purposes and field mapping (enquiry/CRM, membership registration, feedback, PT assessment, staff onboarding, custom workflow) | `oxyfitFormCleanSettings`, `oxyfitFormMappedValues`, `oxyfitFormApplyPurpose` | `tests/run_tests.php` |
+| My Forms page for signed-in users | `/forms/available`; `renderMyForms` in `assets/enterprise-modules.js` | `tests/run_tests.php`, UI audit |
+
 ## 8. Deployment and test traceability
 
 - Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/browser_smoke.mjs`.
