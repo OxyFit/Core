@@ -145,7 +145,7 @@ function oxyfitSaveBranchPaymentOverride(PDO $db, string $institutionId, string 
 
     if ($revertAll) {
         $db->prepare("UPDATE branches SET paymentConfigJson = NULL, updatedAt = ? WHERE institutionId = ? AND (id = ? OR code = ? OR LOWER(id) = LOWER(?) OR LOWER(code) = LOWER(?))")
-            ->execute([date('c'), $institutionId, $branchId, $branchId, $branchId, $branchId]);
+            ->execute([gmdate('c'), $institutionId, $branchId, $branchId, $branchId, $branchId]);
         return oxyfitResolveEffectivePaymentConfig($db, $institutionId, $branchId);
     }
 
@@ -182,7 +182,7 @@ function oxyfitSaveBranchPaymentOverride(PDO $db, string $institutionId, string 
 
     $json = empty($cfg) ? null : json_encode($cfg, JSON_UNESCAPED_UNICODE);
     $db->prepare("UPDATE branches SET paymentConfigJson = ?, updatedAt = ? WHERE institutionId = ? AND (id = ? OR code = ? OR LOWER(id) = LOWER(?) OR LOWER(code) = LOWER(?))")
-        ->execute([$json, date('c'), $institutionId, $branchId, $branchId, $branchId, $branchId]);
+        ->execute([$json, gmdate('c'), $institutionId, $branchId, $branchId, $branchId, $branchId]);
 
     return oxyfitResolveEffectivePaymentConfig($db, $institutionId, $branchId);
 }

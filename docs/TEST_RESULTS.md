@@ -7,17 +7,17 @@
 
 | Suite | Command | Result |
 |---|---|---|
-| Enterprise functional (adds PT arrival/substitution/leave/session balance/invoice cancellation, receipts, credit notes, refund vouchers, branch legal entities, tax-inclusive pricing, invoice snapshots, GST report, coupons on PT and customer invoices) | `php tests/test_enterprise.php` | **339 passed, 0 failed** |
+| Enterprise functional (adds PT arrival/substitution/leave/session balance/invoice cancellation, receipts, credit notes, refund vouchers, branch legal entities, tax-inclusive pricing, invoice snapshots, GST report, coupons on PT and customer invoices) | `php tests/test_enterprise.php` | **369 passed, 0 failed** |
 | Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **107 passed, 0 failed** |
-| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes, coupon checkout, consent/unsubscribe/opt-out, Meta webhook signature, inventory, equipment, export centre, 20-category demo data) | `php tests/run_tests.php` | **371 passed, 0 failed** |
+| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes, coupon checkout, consent/unsubscribe/opt-out, Meta webhook signature, inventory, equipment, export centre, 20-category demo data) | `php tests/run_tests.php` | **374 passed, 0 failed** |
 | Migration/RBAC compatibility | `php tests/test_migration_rbac.php` | **26 passed, 0 failed** |
-| Security policy | `php tests/test_security_policy.php` | **16 passed, 0 failed** |
+| Security policy | `php tests/test_security_policy.php` | **28 passed, 0 failed** |
 | Hardening regressions | `php tests/test_hardening_regressions.php` | **129 passed, 0 failed** |
 | Fitness platform | `php tests/test_fitness_platform.php` | **29 passed, 0 failed** |
-| Deployment engine | `php tests/test_deployment_engine.php` | **232 passed, 0 failed** |
+| Deployment engine | `php tests/test_deployment_engine.php` | **243 passed, 0 failed** |
 | Setup safe recovery & repair | `php tests/test_setup_recovery.php` | **59 passed, 0 failed** |
 | Deployment API | `php tests/test_deployment_api.php` | **37 passed, 0 failed** |
-| Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **134 passed, 0 failed** |
+| Core platform (analytics, CRM board, lead codes, coupons, demo data, Danger Zone, form→CRM, payment proofs, UTC audit stamps, CSP/SRI, net banking availability) | `php tests/test_core_platform.php` | **139 passed, 0 failed** |
 | Refunds, gateway adapters and reconciliation (provider HTTP stubbed; no live or sandbox gateway) | `php tests/test_refunds.php` | **99 passed, 0 failed** |
 | Memberships and check-in (renewal, plan change, freeze, access decisions, reports) | `php tests/test_memberships.php` | **32 passed, 0 failed** |
 | Branch-wise GST (GSTIN checksum, per-tenant supplier identity, CGST/SGST/IGST split, invoice/PT snapshots, PDFs, payslip employer) | `php tests/test_gst.php` | **38 passed, 0 failed** |
@@ -25,13 +25,14 @@
 | Browser smoke (headless Chrome, real login form, refunds, reconciliation, modal stacking, GST invoice, global sidebar groups) | `node tests/browser_smoke.mjs` | **35 passed, 0 failed** |
 | UI layout audit (headless Chrome; 7 roles × desktop 1440×900, tablet 834×1112, phone 390×844; every visible sidebar destination checked for horizontal overflow, whole-page scroll, missing/misaligned page header and icon, off-screen or overlapping buttons, bottom bar covering content, JavaScript errors) | `node tests/ui_audit.mjs` | **843 page views, 0 issues** (includes Inventory, Equipment, Data Export Centre, Messaging Consent, Message Preferences and Logs & Activity) |
 
-All suites exited with code `0`. **Total: 1758 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 843 page views.** No live or sandbox payment transaction was performed.
+All suites exited with code `0`. **Total: 1819 PHP assertions/checks plus 35 browser checks passed, 0 failed; the UI audit reported 0 issues across 843 page views.** No live or sandbox payment transaction was performed.
 
 ## 2. Coverage added by enterprise suites
 
-### `tests/test_enterprise.php` (327)
+### `tests/test_enterprise.php` (369)
 - Custom role create/update/duplicate/status, assignment/history, base-role ceiling clamping, legacy compatibility.
 - Geolocation consent, radius boundary, replay, stale timestamp, poor accuracy, invalid/missing payload, overrides scope/expiry, non-sales unaffected, validation logging.
+- Geo exception requests: only a denied login from the last 15 minutes qualifies, one request per refusal, branch-scoped manager list and decision, no self-approval, 1–72 hour login-only override, rejection needs a reason, decisions are final and audited; coordinates stored to 3 decimals and cleared after 90 days; override expiry compared across UTC offsets.
 - CRM ownership bootstrap, handover modes/permanent/temporary/pending approval, auto-return/unavailable owner, actual closer preservation, follow-up realignment, circular guard, automation idempotency/disabled rules, WhatsApp gating, attachments, reports.
 - CRM conversion records (closer resolution, original owner kept, contributors, explicit/invalid closer, idempotency), commission policies and splits, reversal on reopening, won-lead handover and auto-return protection, team distribution rules and targets, scheduled and membership automation triggers, branch/lost-reason/forecast/commission/target reports.
 - PT scheduling/confirm/dispute/start/outcome/completion confirmation, trainer gate, deadlines/reminders/escalation, reschedule, manager verification, invalid transitions.
@@ -50,6 +51,12 @@ All suites exited with code `0`. **Total: 1758 PHP assertions/checks plus 35 bro
 - Payroll negative salary/invalid PAN, tenant lookup, Member denial, self-only payslips.
 - Customer invoice tenant isolation, overpayment, partial payment, immutability, paid cancellation guard, numbering isolation, PDF escaping, Staff payment denial.
 - Audit status/metadata/timestamp/request ID/injection/redaction/export ledger assertions.
+
+### Chunk 5 additions in other suites
+- `tests/run_tests.php`: maintenance mode returns 503 to non-ROOT users while the matching deployment lock is held (ROOT and `/api/version` stay available, a lock from another run is ignored); the bulk `POST /api/db` sync returns 410 and writes nothing; the public geo exception endpoint rejects unknown attempts; the manual version bump returns 410 without touching `version.txt`.
+- `tests/test_core_platform.php`: no wipe scope includes the ledger, expenses, salaries, coupon redemptions or refunds; the finance wipe keeps paid, partly paid and refunded rows; the members wipe keeps invoiced PT sessions; demo reset is a separate scope previewing demo-flagged rows.
+- `tests/test_security_policy.php`: baseline written once, customised policy survives ordinary updates, migrations apply once, change only their own known keys and are recorded.
+- `tests/test_deployment_engine.php`: upgrade records cache and per-organisation steps, maintenance clears after the run, packages without an active ROOT uploader are refused, maintenance is lock-bound and expires with the lease.
 
 ## 3. Static verification
 

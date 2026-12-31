@@ -4,7 +4,7 @@ Multi-branch management for gyms, fitness studios and sports or martial-arts aca
 
 ## Try it on your computer
 
-Requires PHP 7.4 or newer (PHP 8 recommended).
+Requires PHP 8.0 or newer (PHP 8.1+ recommended).
 
 ```bash
 ./start.sh          # macOS / Linux  (Windows: double-click start.bat)

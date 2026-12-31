@@ -17,6 +17,7 @@
 if (!defined('OXYFIT_DEPLOYMENT_LOCK_FILE')) {
     define('OXYFIT_DEPLOYMENT_LOCK_FILE', 'config/deployment.lock');
 }
+require_once __DIR__ . '/maintenance.php';
 
 /* =========================================================================
  * Path, storage, filesystem & safe-logging helpers
@@ -116,7 +117,7 @@ function oxyfitDeploymentIsProtectedRelativePath(string $relPath): bool {
     if (preg_match('/\.(zip|tar|gz|tgz|rar|7z|phar)$/', $base)) return true;
     if ($p === 'config/database.php' || $p === 'config/app_key.php' || $p === 'config/installed.lock' || $p === 'config/local_dev_password.txt') return true;
     if (strpos($p, 'config/.bootstrap_credentials.json') === 0) return true;
-    if ($p === 'config/deployment.lock') return true;
+    if ($p === 'config/deployment.lock' || $p === 'config/maintenance.json') return true;
     foreach (['uploads/', 'backups/', 'audit/', '.git/', '.agents/', 'whatsapp-bridge/sessions/', 'node_modules/', 'vendor/'] as $prefix) {
         if (strpos($p, $prefix) === 0) return true;
     }
@@ -750,6 +751,9 @@ function oxyfitDeploymentAcquireLock(string $runId, array $opts = []): array {
     $GLOBALS['__oxyfit_deployment_lock_handle'] = $fp;
     $GLOBALS['__oxyfit_deployment_lock_path'] = $path;
     $GLOBALS['__oxyfit_deployment_lock_run'] = $runId;
+    $GLOBALS['__oxyfit_deployment_lock_root'] = oxyfitDeploymentRoot($opts);
+    // Every locked operation (deploy, restore, repair, reset) runs in maintenance mode.
+    oxyfitMaintenanceStart($runId, (string)$data['mode'], ['root' => oxyfitDeploymentRoot($opts)]);
     return ['ok' => true, 'runId' => $runId, 'path' => $path, 'data' => $data];
 }
 
@@ -757,6 +761,8 @@ function oxyfitDeploymentReleaseLock(?string $runId = null): void {
     $fp = $GLOBALS['__oxyfit_deployment_lock_handle'] ?? null;
     $path = $GLOBALS['__oxyfit_deployment_lock_path'] ?? '';
     $owned = $GLOBALS['__oxyfit_deployment_lock_run'] ?? '';
+    $lockRoot = $GLOBALS['__oxyfit_deployment_lock_root'] ?? ($path !== '' ? dirname($path, 2) : '');
+    if ($lockRoot !== '') oxyfitMaintenanceEnd(($runId ?? $owned) ?: null, ['root' => $lockRoot]);
     if (is_resource($fp)) {
         if ($path !== '' && is_file($path)) {
             $current = oxyfitDeploymentReadJson($path);
@@ -770,7 +776,7 @@ function oxyfitDeploymentReleaseLock(?string $runId = null): void {
         $current = oxyfitDeploymentReadJson($path);
         if (is_array($current) && (string)($current['runId'] ?? '') === $runId) @unlink($path);
     }
-    unset($GLOBALS['__oxyfit_deployment_lock_handle'], $GLOBALS['__oxyfit_deployment_lock_path'], $GLOBALS['__oxyfit_deployment_lock_run']);
+    unset($GLOBALS['__oxyfit_deployment_lock_handle'], $GLOBALS['__oxyfit_deployment_lock_path'], $GLOBALS['__oxyfit_deployment_lock_run'], $GLOBALS['__oxyfit_deployment_lock_root']);
 }
 
 /* =========================================================================
@@ -1933,8 +1939,8 @@ function oxyfitDeploymentValidateZipArchive(string $zipPath, array $opts = []): 
     }
 
     // Hosting / runtime compatibility.
-    $minPhp = (string)($pkgMeta['minimumPhpVersion'] ?? ($pkgMeta['phpMinVersion'] ?? '7.4.0'));
-    if (!preg_match('/^[0-9]+(\.[0-9]+){1,2}$/', $minPhp)) $minPhp = '7.4.0';
+    $minPhp = (string)($pkgMeta['minimumPhpVersion'] ?? ($pkgMeta['phpMinVersion'] ?? '8.0.0'));
+    if (!preg_match('/^[0-9]+(\.[0-9]+){1,2}$/', $minPhp)) $minPhp = '8.0.0';
     $phpOk = version_compare(PHP_VERSION, $minPhp, '>=');
     if (!$phpOk) $errors[] = "This release requires PHP {$minPhp} or newer (current " . PHP_VERSION . ').';
     $addCheck('php_version', 'PHP version', $phpOk, 'PHP ' . PHP_VERSION . ' (requires ' . $minPhp . '+)');
@@ -2116,7 +2122,7 @@ function oxyfitDeploymentRuntimeCompatibility(array $opts = []): array {
             else $warnings[] = $label . ': ' . $detail;
         }
     };
-    $phpOk = version_compare(PHP_VERSION, '7.4.0', '>=');
+    $phpOk = version_compare(PHP_VERSION, '8.0.0', '>=');
     $add('php_version', 'PHP runtime', $phpOk, 'PHP ' . PHP_VERSION);
     $exts = ['json', 'mbstring', 'openssl', 'curl', 'zip'];
     $missing = [];
@@ -2331,6 +2337,7 @@ function oxyfitDeploymentStoreUpload(array $file, array $opts = []): array {
         'sha256' => $sha,
         'uploadedAt' => date('c'),
         'uploadedBy' => (string)($opts['actorUsername'] ?? 'root'),
+        'uploadedById' => (string)($opts['actor']['id'] ?? ''),
         'status' => $validation['ok'] ? 'validated' : 'rejected',
         'version' => (string)$validation['version'],
         'ecosystemRelease' => (string)$validation['ecosystemRelease'],
@@ -3616,6 +3623,54 @@ function oxyfitDeploymentListReleases(array $opts = []): array {
     return $out;
 }
 
+/** Clears PHP's compiled-code cache so the new release files are used immediately. */
+function oxyfitDeploymentResetCaches(): array {
+    if (function_exists('opcache_get_status') && function_exists('opcache_reset')) {
+        $st = @opcache_get_status(false);
+        if (is_array($st) && !empty($st['opcache_enabled'])) {
+            return ['reset' => @opcache_reset(), 'detail' => 'PHP OPcache reset; browser assets are versioned by build.'];
+        }
+    }
+    return ['reset' => false, 'detail' => 'PHP OPcache not enabled; browser assets are versioned by build.'];
+}
+
+/**
+ * Per-organisation post-migration checks. All organisations share one schema, so schema migrations
+ * apply to every tenant at once; this verifies each tenant's own records are consistent afterwards.
+ */
+function oxyfitDeploymentTenantMigrationStatus(?PDO $pdo): array {
+    if (!$pdo) return [];
+    $out = [];
+    try {
+        $insts = $pdo->query("SELECT id, name, status FROM institutions ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return [];
+    }
+    $count = function (string $sql, array $p) use ($pdo): ?int {
+        try {
+            $st = $pdo->prepare($sql);
+            $st->execute($p);
+            return (int)$st->fetchColumn();
+        } catch (Throwable $e) {
+            return null;
+        }
+    };
+    foreach ($insts as $i) {
+        $id = (string)$i['id'];
+        $checks = [
+            'branches' => $count("SELECT COUNT(*) FROM branches WHERE institutionId = ?", [$id]),
+            'administrators' => $count("SELECT COUNT(*) FROM users WHERE institutionId = ? AND LOWER(role) IN ('admin','tenant_admin') AND LOWER(COALESCE(status, 'active')) = 'active'", [$id]),
+            'messageTemplates' => $count("SELECT COUNT(*) FROM message_templates WHERE institutionId = ?", [$id]),
+        ];
+        $issues = [];
+        if (($checks['branches'] ?? 0) < 1) $issues[] = 'No branch';
+        if (($checks['administrators'] ?? 0) < 1) $issues[] = 'No active administrator';
+        if ($checks['messageTemplates'] === null) $issues[] = 'Message templates table unavailable';
+        $out[] = ['institutionId' => $id, 'name' => (string)($i['name'] ?? $id), 'status' => (string)($i['status'] ?? ''), 'checks' => $checks, 'issues' => $issues, 'ok' => empty($issues)];
+    }
+    return $out;
+}
+
 function oxyfitDeploymentDeployUpload(string $uploadId, array $opts = []): array {
     $root = oxyfitDeploymentRoot($opts);
     $storage = oxyfitDeploymentEnsureStorage($opts);
@@ -3953,6 +4008,12 @@ function oxyfitDeploymentDeployUpload(string $uploadId, array $opts = []): array
         }
         $step('health', 'Post-deploy health checks', 'completed', 'Application, database schema, migrations and protected files healthy');
 
+        $cache = oxyfitDeploymentResetCaches();
+        $step('cache', 'Clear application caches', 'completed', $cache['detail']);
+        $run['tenantStatus'] = oxyfitDeploymentTenantMigrationStatus($pdo);
+        $attention = count(array_filter($run['tenantStatus'], static fn($t) => empty($t['ok'])));
+        $step('tenants', 'Organisation migration status', 'completed', count($run['tenantStatus']) . ' organisation(s) checked' . ($attention ? ", {$attention} need attention" : ', all current'));
+
         // Record successful release metadata.
         $schemaVersion = (string)($mig['schemaVersionAfter'] ?? '');
         oxyfitDeploymentUpsertConfigValue($pdo, 'app_version_installed', (string)$run['toVersion']);
@@ -4140,6 +4201,29 @@ function oxyfitDeploymentUpgradeCandidates(array $opts = []): array {
     return $candidates;
 }
 
+/** The active ROOT account recorded as the package uploader, or null. */
+function oxyfitDeploymentRootUploader(string $uploadId, array $opts = []): ?array {
+    $meta = oxyfitDeploymentLoadUploadMeta($uploadId, $opts) ?: [];
+    $uid = (string)($meta['uploadedById'] ?? '');
+    if ($uid === '') return null;
+    $pdo = $opts['pdo'] ?? null;
+    if (!$pdo instanceof PDO) {
+        $conn = oxyfitDeploymentConnect($opts);
+        $pdo = $conn['pdo'] ?? null;
+    }
+    if (!$pdo instanceof PDO) return null;
+    try {
+        $st = $pdo->prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1");
+        $st->execute([$uid]);
+        $u = $st->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return null;
+    }
+    if (!$u || strtolower((string)($u['status'] ?? 'active')) !== 'active') return null;
+    if (!in_array(strtolower((string)$u['role']), ['root', 'super_admin'], true)) return null;
+    return ['id' => (string)$u['id'], 'username' => (string)$u['username'], 'role' => (string)$u['role']];
+}
+
 /**
  * Always-auto-upgrade: automatically preview and apply the newest validated
  * uploaded release package when the installation is healthy and the full safe
@@ -4180,11 +4264,22 @@ function oxyfitDeploymentAutoUpgrade(array $opts = []): array {
     if ($current !== '' && !version_compare($pkgVersion, $current, '>')) {
         return ['ok' => true, 'status' => 'up_to_date', 'autoUpgrade' => true, 'currentVersion' => $current, 'message' => 'Package is not newer than the installed version.'];
     }
-    $deployOpts = array_merge($opts, ['confirmUpgrade' => true, 'autoUpgrade' => true]);
-    if (empty($deployOpts['actor']) || !is_array($deployOpts['actor'])) {
-        $deployOpts['actor'] = ['id' => 'system', 'username' => 'auto-upgrade', 'role' => 'root'];
+    // Only ROOT initiates upgrades: an automatic run applies a package only on behalf of the active
+    // ROOT account that uploaded it (upload requires ROOT and step-up re-authentication).
+    $uploader = oxyfitDeploymentRootUploader($uploadId, $opts);
+    if ($uploader === null) {
+        return [
+            'ok' => false,
+            'status' => 'blocked',
+            'autoUpgrade' => true,
+            'uploadId' => $uploadId,
+            'version' => (string)$candidate['version'],
+            'message' => 'Automatic upgrade paused: the package has no recorded active ROOT uploader. A ROOT user must deploy it from the deployment console.',
+        ];
     }
-    if (empty($deployOpts['actorUsername'])) $deployOpts['actorUsername'] = (string)($deployOpts['actor']['username'] ?? 'auto-upgrade');
+    $deployOpts = array_merge($opts, ['confirmUpgrade' => true, 'autoUpgrade' => true]);
+    $deployOpts['actor'] = $uploader + ['initiatedVia' => 'auto_upgrade'];
+    $deployOpts['actorUsername'] = (string)$uploader['username'];
     $res = oxyfitDeploymentDeployUpload($uploadId, $deployOpts);
     $res['autoUpgrade'] = true;
     $res['uploadId'] = $uploadId;

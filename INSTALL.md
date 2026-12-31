@@ -3,7 +3,7 @@
 Works on **cPanel**, **Hostinger**, **Apache**, **LiteSpeed / OpenLiteSpeed**, and conventional **PHP + MySQL/MariaDB** hosting.
 
 ## Requirements
-- PHP **7.4+** (PHP **8.1+** recommended)
+- PHP **8.0+** (PHP **8.1+** recommended)
 - Extensions: `pdo`, `pdo_mysql` and/or `pdo_sqlite`, `json`, `mbstring`, `openssl`, `curl` (GD recommended for images)
 - MySQL 5.7+ / MariaDB 10.2+ (production) **or** SQLite (small / single-site)
 - `mod_rewrite` (Apache) or equivalent rewrite support (LiteSpeed)

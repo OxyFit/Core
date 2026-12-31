@@ -8,6 +8,7 @@ if (function_exists('ini_set')) {
     @ini_set('log_errors', '1');
 }
 error_reporting(E_ALL);
+if (!headers_sent()) header_remove('X-Powered-By');
 
 define('APP_NAME', 'OxyFit Management Portal ERP');
 // Central domain & ecosystem configuration (public oxyfit.org, docs.oxyfit.org, SaaS oxyfit.app).
@@ -171,7 +172,8 @@ if (php_sapi_name() !== 'cli' && !headers_sent()) {
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Referrer-Policy: strict-origin-when-cross-origin');
-    header('Permissions-Policy: geolocation=(), microphone=()');
+    // Geolocation is needed for geofenced sign-in, the camera for the attendance kiosk scanner.
+    header('Permissions-Policy: geolocation=(self), microphone=(), camera=(self)');
     if (oxyfit_is_https()) {
         header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
     }

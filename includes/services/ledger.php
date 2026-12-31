@@ -56,7 +56,7 @@ function postLedgerEntry(PDO $db, array $opts) {
             $amount,
             $opts['status'] ?? 'posted',
             $opts['createdBy'] ?? 'system',
-            date('c')
+            gmdate('c')
         ]);
     } catch (PDOException $e) {
         // Handle unique-key races on referenceKey / entryNo gracefully.
@@ -137,7 +137,7 @@ function recordFeePaymentTransaction(array $opts, ?array $actor = null) {
         }
 
         $finId = $opts['id'] ?? $invoiceId;
-        $now = date('c');
+        $now = gmdate('c');
 
         $stmt = $db->prepare("INSERT INTO financials (id, institutionId, invoiceId, date, studentId, studentName, branchId, feeType, category, amount, discount, finalPaid, paymentMethod, transactionRef, referenceKey, notes, status, createdBy, createdAt, origAmount, dueDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         try {
@@ -284,7 +284,7 @@ function recordExpenseTransaction(array $opts, ?array $actor = null) {
         }
         $category = trim((string)($opts['category'] ?? 'Equipment')) ?: 'Equipment';
         $status = $approvalStatus === 'approved' ? ($opts['status'] ?? 'paid') : 'pending_approval';
-        $now = date('c');
+        $now = gmdate('c');
 
         $db->prepare("INSERT INTO expenses (id, institutionId, expenseId, date, category, vendorId, vendor, description, amount, branchId, receiptData, approvalStatus, approvedBy, approvedAt, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")->execute([
             $id,
@@ -373,7 +373,7 @@ function recordSalaryTransaction(array $opts, ?array $actor = null) {
             $paymentDate,
             $paymentMethod,
             $actor['username'] ?? 'system',
-            date('c')
+            gmdate('c')
         ]);
 
         if ($paidAmount > 0) {

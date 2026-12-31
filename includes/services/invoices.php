@@ -64,7 +64,7 @@ function oxyfitInvoiceNextNo(PDO $db, string $institutionId, string $legalEntity
         $periodKey = 'FY' . $fyStart . '-' . substr((string)($fyStart + 1), -2);
     } else $periodKey = $year;
     $seriesKey = "{$prefix}-{$periodKey}";
-    $now = date('c');
+    $now = gmdate('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
     try {
@@ -116,7 +116,7 @@ function oxyfitInvoiceRecalcEffective(PDO $db, string $invoiceId, string $instit
     if ($inv['status'] === 'cancelled') $balance = 0.0;
     $paymentStatus = $inv['status'] === 'cancelled' ? 'cancelled' : ($balance <= 0.009 ? 'paid' : ($paid > 0.009 ? 'partial' : 'unpaid'));
     $db->prepare("UPDATE customer_invoices SET paidAmount = ?, balance = ?, paymentStatus = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
-        ->execute([$paid, $balance, $paymentStatus, date('c'), $invoiceId, $institutionId]);
+        ->execute([$paid, $balance, $paymentStatus, gmdate('c'), $invoiceId, $institutionId]);
     return ['effectiveTotal' => $effectiveTotal, 'paid' => $paid, 'balance' => $balance, 'paymentStatus' => $paymentStatus, 'netAdjustments' => $netAdj];
 }
 
@@ -247,7 +247,7 @@ function oxyfitInvoiceCreateInner(PDO $db, array $body, array $user, array $item
         throw new InvalidArgumentException('Add a GSTIN for this branch or organisation before charging GST.');
     }
     $gst = oxyfitGstSplit($taxTotal, $supplier['stateCode'], $customerGstin, trim((string)($body['placeOfSupply'] ?? '')));
-    $now = date('c');
+    $now = gmdate('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
     try {
@@ -322,7 +322,7 @@ function oxyfitInvoiceRecordPayment(PDO $db, string $invoiceId, array $body, arr
         $eff = oxyfitInvoiceRecalcEffective($db, $invoiceId, $instId);
         if ($amount > $eff['balance'] + 0.009) throw new InvalidArgumentException('Payment exceeds outstanding balance (' . number_format($eff['balance'], 2) . ').');
         $payId = generateUuid('cinvpay');
-        $now = date('c');
+        $now = gmdate('c');
         $method = substr(trim((string)($body['method'] ?? 'cash')) ?: 'cash', 0, 40);
         $db->prepare("INSERT INTO customer_invoice_payments (id, institutionId, branchId, invoiceId, amount, method, reference, paidAt, notes, status, recordedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded', ?, ?)")
             ->execute([$payId, $instId, $inv['branchId'] ?? 'HQ', $invoiceId, $amount, $method, substr(trim((string)($body['reference'] ?? '')), 0, 120) ?: null, trim((string)($body['paidAt'] ?? '')) ?: $now, substr(trim((string)($body['notes'] ?? '')), 0, 500) ?: null, (string)($user['id'] ?? ''), $now]);
@@ -349,7 +349,7 @@ function oxyfitInvoiceVoidPayment(PDO $db, string $invoiceId, string $paymentId,
         $pay = $st->fetch(PDO::FETCH_ASSOC);
         if (!$pay) throw new InvalidArgumentException('Payment not found.');
         if ($pay['status'] !== 'recorded') throw new InvalidArgumentException('Only recorded payments can be voided.');
-        $db->prepare("UPDATE customer_invoice_payments SET status = 'voided', voidedBy = ?, voidedAt = ?, voidReason = ? WHERE id = ?")->execute([(string)($user['id'] ?? ''), date('c'), $reason, $paymentId]);
+        $db->prepare("UPDATE customer_invoice_payments SET status = 'voided', voidedBy = ?, voidedAt = ?, voidReason = ? WHERE id = ?")->execute([(string)($user['id'] ?? ''), gmdate('c'), $reason, $paymentId]);
         oxyfitInvoiceRecalcEffective($db, $invoiceId, $instId);
         if ($started && $db->inTransaction()) $db->commit();
     } catch (Throwable $e) {
@@ -375,7 +375,7 @@ function oxyfitInvoiceRecordAdjustment(PDO $db, string $invoiceId, array $body, 
     if (!$inv) throw new InvalidArgumentException('Invoice not found.');
     if ($inv['status'] === 'cancelled') throw new InvalidArgumentException('Cancelled invoices cannot be adjusted.');
     $status = $canApprove && !empty($body['approve']) ? 'approved' : 'pending';
-    $now = date('c');
+    $now = gmdate('c');
     $id = generateUuid('cinvadj');
     $adjNo = 'ADJ-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
     $started = !$db->inTransaction();
@@ -403,7 +403,7 @@ function oxyfitInvoiceApproveAdjustment(PDO $db, string $adjustmentId, string $d
     if ($adj['status'] !== 'pending') throw new InvalidArgumentException('Adjustment is not pending.');
     $decision = strtolower(trim($decision));
     if (!in_array($decision, ['approve', 'reject'], true)) throw new InvalidArgumentException('Invalid decision.');
-    $now = date('c');
+    $now = gmdate('c');
     $status = $decision === 'approve' ? 'approved' : 'rejected';
     $db->prepare("UPDATE customer_invoice_adjustments SET status = ?, approvedBy = ?, approvedAt = ? WHERE id = ?")->execute([$status, (string)($user['id'] ?? ''), $now, $adjustmentId]);
     if ($status === 'approved') oxyfitInvoiceRecalcEffective($db, (string)$adj['invoiceId'], $instId);
@@ -425,7 +425,7 @@ function oxyfitInvoiceCancel(PDO $db, string $invoiceId, array $body, array $use
         if (!$inv) throw new InvalidArgumentException('Invoice not found.');
         if ($inv['status'] === 'cancelled') throw new InvalidArgumentException('Invoice is already cancelled.');
         if ((float)$inv['paidAmount'] > 0.009) throw new InvalidArgumentException('Invoices with recorded payments cannot be cancelled; issue a credit note instead.');
-        $now = date('c');
+        $now = gmdate('c');
         $db->prepare("UPDATE customer_invoices SET status = 'cancelled', paymentStatus = 'cancelled', balance = 0, cancelledAt = ?, cancelledBy = ?, cancelReason = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
             ->execute([$now, (string)($user['id'] ?? ''), $reason, $now, $invoiceId, $instId]);
         if ($started && $db->inTransaction()) $db->commit();

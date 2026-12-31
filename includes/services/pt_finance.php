@@ -69,7 +69,7 @@ function oxyfitPtWorkflowSettings(PDO $db, string $institutionId): array {
         $st->execute([$institutionId]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         if (!$row) {
-            $db->prepare("INSERT INTO pt_workflow_settings (id, institutionId, updatedAt) VALUES (?, ?, ?)")->execute([generateUuid('ptws'), $institutionId, date('c')]);
+            $db->prepare("INSERT INTO pt_workflow_settings (id, institutionId, updatedAt) VALUES (?, ?, ?)")->execute([generateUuid('ptws'), $institutionId, gmdate('c')]);
             return $defaults;
         }
         foreach ($defaults as $k => $v) {
@@ -87,7 +87,7 @@ function oxyfitPtSessionEvent(PDO $db, array $session, string $action, ?string $
             ->execute([
                 generateUuid('ptse'), $session['institutionId'] ?? 'inst_default', $session['branchId'] ?? 'HQ', $session['id'],
                 $action, $from, $to, (string)($actor['id'] ?? 'system'), (string)($actor['name'] ?? $actor['username'] ?? 'System'),
-                (string)($actor['role'] ?? 'system'), $note, $meta ? json_encode($meta) : null, date('c'),
+                (string)($actor['role'] ?? 'system'), $note, $meta ? json_encode($meta) : null, gmdate('c'),
             ]);
     } catch (Throwable $e) {}
     logAudit('pt', 'session_' . $action, 'pt_session', (string)($session['id'] ?? ''), $note !== '' ? $note : "PT session {$action}", array_merge(['from' => $from, 'to' => $to], $meta), $actor, $session['institutionId'] ?? null, $session['branchId'] ?? null);
@@ -102,7 +102,7 @@ function oxyfitPtNotifyClient(PDO $db, array $session, string $subject, string $
             oxyfitPlatformNotify($db, $session['institutionId'] ?? 'inst_default', $session['branchId'] ?? 'HQ', (string)($m['email'] ?? ''), (string)($m['name'] ?? ''), $subject, '<p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p>', $category, ['sessionId' => $session['id'] ?? null]);
         } else {
             $db->prepare("INSERT INTO notifications (id, institutionId, branchId, eventCode, recipientType, recipientName, recipientPhone, recipientEmail, channel, subject, messageText, createdAt) VALUES (?, ?, ?, ?, 'student', ?, ?, ?, 'both', ?, ?, ?)")
-                ->execute([generateUuid('ntf'), $session['institutionId'] ?? 'inst_default', $session['branchId'] ?? 'HQ', $category, (string)($m['name'] ?? ''), (string)($m['phone'] ?? ''), (string)($m['email'] ?? ''), $subject, $message, date('c')]);
+                ->execute([generateUuid('ntf'), $session['institutionId'] ?? 'inst_default', $session['branchId'] ?? 'HQ', $category, (string)($m['name'] ?? ''), (string)($m['phone'] ?? ''), (string)($m['email'] ?? ''), $subject, $message, gmdate('c')]);
         }
     } catch (Throwable $e) {}
 }
@@ -122,7 +122,7 @@ function oxyfitPtSessionState(PDO $db, string $sessionId, string $institutionId)
 function oxyfitPtUpdateSessionState(PDO $db, array $session, string $toState, array $extra = [], ?string $legacyStatus = null): void {
     $release = in_array($toState, OXYFIT_PT_TERMINAL_STATES, true) ? 'released' : ($toState === 'escalated' ? 'released_pending_review' : 'held');
     $fields = ['confirmationStatus = ?', 'updatedAt = ?', 'releaseStatus = ?'];
-    $params = [$toState, date('c'), $release];
+    $params = [$toState, gmdate('c'), $release];
     unset($extra['releaseStatus']);
     if ($legacyStatus !== null) { $fields[] = 'status = ?'; $params[] = $legacyStatus; }
     foreach ($extra as $col => $val) {
@@ -156,8 +156,8 @@ function oxyfitPtScheduleSession(PDO $db, array $assignment, array $body, array 
     }
     $invoiceId = oxyfitPtPickSessionInvoice($db, $instId, (string)$assignment['memberId'], trim((string)($body['clientInvoiceId'] ?? '')));
     $id = generateUuid('ptsess');
-    $now = date('c');
-    $deadline = date('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600);
+    $now = gmdate('c');
+    $deadline = gmdate('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600);
     $notes = trim((string)($body['notes'] ?? ''));
     $db->prepare("INSERT INTO pt_sessions (id, institutionId, branchId, assignmentId, memberId, trainerId, sessionDate, startTime, endTime, status, notes, createdBy, createdAt, updatedAt, confirmationStatus, clientNotifiedAt, confirmationDeadline, reminderCount, releaseStatus, clientInvoiceId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, 'awaiting_client_confirmation', ?, ?, 0, 'held', ?)")
         ->execute([$id, $instId, $assignment['branchId'] ?? 'HQ', $assignment['id'], $assignment['memberId'], $assignment['trainerId'], $date, $start ?: null, $end ?: null, $notes, (string)($user['id'] ?? ''), $now, $now, $now, $deadline, $invoiceId]);
@@ -194,7 +194,7 @@ function oxyfitPtSessionTransition(PDO $db, string $sessionId, string $action, a
     $current = (string)($session['confirmationStatus'] ?? 'scheduled');
     if ($current === '' || $current === 'scheduled') $current = strtolower((string)($session['status'] ?? 'scheduled'));
     if (empty($session['confirmationStatus'])) $session['confirmationStatus'] = $current;
-    $now = date('c');
+    $now = gmdate('c');
     $note = trim((string)($body['note'] ?? ($body['reason'] ?? '')));
     $isManager = !$isMember && oxyfitPtIsManager($user);
 
@@ -219,7 +219,7 @@ function oxyfitPtSessionTransition(PDO $db, string $sessionId, string $action, a
             'originalTrainerId' => (string)($session['originalTrainerId'] ?: $session['trainerId']),
             'substitutedBy' => (string)($user['id'] ?? ''), 'substitutedAt' => $now, 'substitutionReason' => $note,
             'clientConfirmedAt' => null, 'trainerArrivedAt' => null, 'reminderCount' => 0, 'clientNotifiedAt' => $now,
-            'confirmationDeadline' => date('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600),
+            'confirmationDeadline' => gmdate('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600),
         ], 'scheduled');
         $updated = oxyfitPtSessionState($db, $sessionId, $instId);
         oxyfitPtSessionEvent($db, $updated, 'trainer_substituted', $current, 'awaiting_client_confirmation', $user, $note, ['fromTrainerId' => $session['trainerId'], 'toTrainerId' => $subId]);
@@ -324,7 +324,7 @@ function oxyfitPtSessionTransition(PDO $db, string $sessionId, string $action, a
             $newEnd = trim((string)($body['endTime'] ?? ''));
             $newId = generateUuid('ptsess');
             $settings = oxyfitPtWorkflowSettings($db, $instId);
-            $deadline = date('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600);
+            $deadline = gmdate('c', time() + max(1, (int)$settings['confirmationDeadlineHours']) * 3600);
             $db->prepare("INSERT INTO pt_sessions (id, institutionId, branchId, assignmentId, memberId, trainerId, sessionDate, startTime, endTime, status, notes, createdBy, createdAt, updatedAt, confirmationStatus, clientNotifiedAt, confirmationDeadline, reminderCount, releaseStatus, rescheduleOf) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, 'awaiting_client_confirmation', ?, ?, 0, 'held', ?)")
                 ->execute([$newId, $instId, $session['branchId'] ?? 'HQ', $session['assignmentId'], $session['memberId'], $session['trainerId'], $newDate, $newStart ?: null, $newEnd ?: null, $note, (string)($user['id'] ?? ''), $now, $now, $now, $deadline, $sessionId]);
             $extra['rescheduledTo'] = $newId;
@@ -363,14 +363,14 @@ function oxyfitPtProcessDeadlines(PDO $db, string $institutionId, ?string $sessi
             $autoEscalateAt = $notifiedAt ? $notifiedAt + max(1, (int)$settings['autoEscalateAfterHours']) * 3600 : null;
             if ($deadline && $nowTs > $deadline + max(1, (int)$settings['autoEscalateAfterHours']) * 3600 || ($autoEscalateAt && $nowTs > $autoEscalateAt && $reminders >= (int)$settings['maxReminders'])) {
                 $db->prepare("UPDATE pt_sessions SET confirmationStatus = 'escalated', escalatedAt = ?, escalationReason = ?, releaseStatus = 'released_pending_review', updatedAt = ? WHERE id = ?")
-                    ->execute([date('c'), 'Client did not confirm within deadline/reminder limit', date('c'), $s['id']]);
+                    ->execute([gmdate('c'), 'Client did not confirm within deadline/reminder limit', gmdate('c'), $s['id']]);
                 $upd = oxyfitPtSessionState($db, $s['id'], $institutionId);
                 oxyfitPtSessionEvent($db, $upd, 'auto_escalated', 'awaiting_client_confirmation', 'escalated', ['id' => 'system', 'name' => 'System', 'role' => 'system'], 'Automated escalation after client non-response; trainer released, session awaits management review', ['trainerReleased' => true]);
                 $out['escalated']++;
             } elseif ($deadline && $nowTs > $deadline && $reminders < (int)$settings['maxReminders']) {
                 $lastReminder = $notifiedAt ? $notifiedAt + ($reminders + 1) * max(1, (int)$settings['reminderIntervalHours']) * 3600 : 0;
                 if ($nowTs >= $lastReminder) {
-                    $db->prepare("UPDATE pt_sessions SET reminderCount = reminderCount + 1, updatedAt = ? WHERE id = ?")->execute([date('c'), $s['id']]);
+                    $db->prepare("UPDATE pt_sessions SET reminderCount = reminderCount + 1, updatedAt = ? WHERE id = ?")->execute([gmdate('c'), $s['id']]);
                     oxyfitPtNotifyClient($db, $s, 'Reminder: confirm your PT session', 'Please confirm or dispute your upcoming PT session. Unconfirmed sessions are escalated to a manager.');
                     $out['reminders']++;
                 }
@@ -381,14 +381,14 @@ function oxyfitPtProcessDeadlines(PDO $db, string $institutionId, ?string $sessi
             $autoEscalateAt = $notifiedAt ? $notifiedAt + max(1, (int)$settings['autoEscalateAfterHours']) * 3600 : null;
             if ($autoEscalateAt && $nowTs > $autoEscalateAt) {
                 $db->prepare("UPDATE pt_sessions SET confirmationStatus = 'escalated', escalatedAt = ?, escalationReason = ?, releaseStatus = 'released_pending_review', updatedAt = ? WHERE id = ?")
-                    ->execute([date('c'), 'Client did not confirm completion within deadline', date('c'), $s['id']]);
+                    ->execute([gmdate('c'), 'Client did not confirm completion within deadline', gmdate('c'), $s['id']]);
                 $upd = oxyfitPtSessionState($db, $s['id'], $institutionId);
                 oxyfitPtSessionEvent($db, $upd, 'auto_escalated', 'awaiting_completion_confirmation', 'escalated', ['id' => 'system', 'name' => 'System', 'role' => 'system'], 'Automated escalation after completion confirmation timeout; trainer released, session awaits management review', ['trainerReleased' => true]);
                 $out['escalated']++;
             } elseif ($notifiedAt && $nowTs > $notifiedAt + max(1, (int)$settings['confirmationDeadlineHours']) * 3600 && $reminders < (int)$settings['maxReminders']) {
                 $lastReminder = $notifiedAt + ($reminders + 1) * max(1, (int)$settings['reminderIntervalHours']) * 3600;
                 if ($nowTs >= $lastReminder) {
-                    $db->prepare("UPDATE pt_sessions SET reminderCount = reminderCount + 1, updatedAt = ? WHERE id = ?")->execute([date('c'), $s['id']]);
+                    $db->prepare("UPDATE pt_sessions SET reminderCount = reminderCount + 1, updatedAt = ? WHERE id = ?")->execute([gmdate('c'), $s['id']]);
                     oxyfitPtNotifyClient($db, $s, 'Reminder: confirm your PT session completion', 'Please confirm completion or raise a dispute for your recent PT session.');
                     $out['reminders']++;
                 }
@@ -420,7 +420,7 @@ function oxyfitPtTrainerPendingGate(PDO $db, string $trainerId, string $institut
 // ============================================================================
 
 function oxyfitPtNextInvoiceNo(PDO $db, string $institutionId, string $prefix = 'PTINV'): string {
-    $now = date('c'); $year = date('Y');
+    $now = gmdate('c'); $year = date('Y');
     $seriesKey = $prefix . '-' . $year;
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
@@ -526,7 +526,7 @@ function oxyfitPtCreateClientInvoiceInner(PDO $db, array $body, array $user, arr
         throw new InvalidArgumentException('Add a GSTIN for this branch or organisation before charging GST.');
     }
     $gst = oxyfitGstSplit($taxTotal, $supplier['stateCode']);
-    $now = date('c');
+    $now = gmdate('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
     try {
@@ -623,7 +623,7 @@ function oxyfitPtCancelClientInvoice(PDO $db, string $invoiceId, array $body, ar
     if (mb_strlen($reason) < 3) throw new InvalidArgumentException('A cancellation reason is required.');
     if ((float)($inv['paidAmount'] ?? 0) > 0.009) throw new InvalidArgumentException('Payments are recorded on this invoice. Refund them before cancelling.');
     if ($inv['sessionBalance']['consumed'] > 0) throw new InvalidArgumentException('Sessions on this invoice have already been used, so it cannot be cancelled. Issue an adjustment instead.');
-    $now = date('c');
+    $now = gmdate('c');
     $db->prepare("UPDATE pt_client_invoices SET status = 'cancelled', balance = 0, cancelledAt = ?, cancelledBy = ?, cancelReason = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
         ->execute([$now, (string)($user['id'] ?? ''), $reason, $now, $invoiceId, $instId]);
     $unlinked = $db->prepare("UPDATE pt_sessions SET clientInvoiceId = NULL, updatedAt = ? WHERE institutionId = ? AND clientInvoiceId = ?");
@@ -673,7 +673,7 @@ function oxyfitPtLeaveRequest(PDO $db, array $body, array $user): array {
     $ov->execute([$instId, $trainerId, $to, $from]);
     if ((int)$ov->fetchColumn() > 0) throw new InvalidArgumentException('This leave overlaps an existing leave request.');
     $id = generateUuid('ptlv');
-    $now = date('c');
+    $now = gmdate('c');
     $db->prepare("INSERT INTO pt_trainer_leave (id, institutionId, branchId, trainerId, startDate, endDate, reason, status, requestedBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)")
         ->execute([$id, $instId, (string)($trainer['branchId'] ?? 'HQ'), $trainerId, $from, $to, $reason, (string)($user['id'] ?? ''), $now, $now]);
     logAudit('pt', 'trainer_leave_requested', 'pt_trainer_leave', $id, "Leave requested for {$trainer['name']} ({$from} to {$to}).", ['reason' => $reason], $user, $instId, (string)($trainer['branchId'] ?? null));
@@ -709,7 +709,7 @@ function oxyfitPtLeaveDecide(PDO $db, string $id, string $decision, array $body,
     $note = trim((string)($body['note'] ?? ''));
     if ($decision === 'reject' && $note === '') throw new InvalidArgumentException('A reason is required to reject leave.');
     $status = ['approve' => 'approved', 'reject' => 'rejected', 'cancel' => 'cancelled'][$decision];
-    $now = date('c');
+    $now = gmdate('c');
     $db->prepare("UPDATE pt_trainer_leave SET status = ?, decidedBy = ?, decidedAt = ?, decisionNote = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
         ->execute([$status, (string)($user['id'] ?? ''), $now, $note, $now, $id, $instId]);
     logAudit('pt', 'trainer_leave_' . $status, 'pt_trainer_leave', $id, "Trainer leave {$status} ({$leave['startDate']} to {$leave['endDate']}).", ['note' => $note, 'affectedSessions' => count($leave['affectedSessions'])], $user, $instId, (string)($leave['branchId'] ?? null));
@@ -731,7 +731,7 @@ function oxyfitPtRecordPayment(PDO $db, string $invoiceId, array $body, array $u
         if (!$inv) throw new InvalidArgumentException('PT invoice not found.');
         if ((string)$inv['status'] === 'cancelled') throw new InvalidArgumentException('Cannot record payment on a cancelled invoice.');
         if ($amount > (float)$inv['balance'] + 0.009) throw new InvalidArgumentException('Payment exceeds outstanding balance (' . number_format((float)$inv['balance'], 2) . ').');
-        $now = date('c');
+        $now = gmdate('c');
         $payId = generateUuid('ptpay');
         $method = trim((string)($body['method'] ?? 'cash')) ?: 'cash';
         $db->prepare("INSERT INTO pt_payments (id, institutionId, branchId, invoiceId, amount, method, reference, paidAt, status, notes, recordedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'recorded', ?, ?, ?)")
@@ -767,7 +767,7 @@ function oxyfitPtRefundOrAdjust(PDO $db, string $invoiceId, array $body, array $
         $inv = $st->fetch(PDO::FETCH_ASSOC);
         if (!$inv) throw new InvalidArgumentException('PT invoice not found.');
         if ((string)$inv['status'] === 'cancelled') throw new InvalidArgumentException('Cancelled invoice cannot be refunded or adjusted.');
-        $now = date('c');
+        $now = gmdate('c');
         $adjId = generateUuid('ptadj');
         if ($type === 'refund') {
             if ($amount > (float)$inv['paidAmount'] + 0.009) throw new InvalidArgumentException('Refund exceeds paid amount.');
@@ -883,7 +883,7 @@ function oxyfitPtClientInvoiceEmail(PDO $db, array $invoice, array $user): array
 // ============================================================================
 
 function oxyfitPtNextSettlementNo(PDO $db, string $institutionId): string {
-    $now = date('c'); $year = date('Y');
+    $now = gmdate('c'); $year = date('Y');
     $seriesKey = 'PTSET-' . $year;
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
@@ -965,7 +965,7 @@ function oxyfitPtGenerateSettlement(PDO $db, array $body, array $user): array {
     $net = round($gross + $commission + $adjustments - $deductions, 2);
     if ($net < 0) throw new InvalidArgumentException('Net payable cannot be negative; review adjustments/deductions.');
 
-    $now = date('c');
+    $now = gmdate('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
     try {
@@ -1007,7 +1007,7 @@ function oxyfitPtSettlementTransition(PDO $db, string $id, string $action, array
     if (!isRootUser($user) && !isTenantAdmin($user) && !oxyfitPtFinCan($user, 'pt_settlements', $requiredPerm)) {
         throw new RuntimeException('403 Forbidden. Missing permission to ' . $action . ' trainer settlements.');
     }
-    $now = date('c');
+    $now = gmdate('c');
     $status = (string)$s['status'];
     if ($action === 'approve') {
         if ($status !== 'draft' && $status !== 'pending') throw new InvalidArgumentException('Only draft/pending settlements can be approved.');

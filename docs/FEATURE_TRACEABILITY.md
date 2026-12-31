@@ -159,6 +159,21 @@ This matrix maps requested capabilities to actual implementation files, primary 
 | One log experience with before/after, UTC | `renderAudit` view switcher, `auditDetail` (`assets/enterprise.js`); `audit_logs.beforeJson/afterJson`; legacy nav redirect | `tests/test_operations.php`, UI audit |
 | Demo data in dashboards, isolated from genuine data | `includes/demo_data.php` (20 categories, marker-scoped cleanup); demo excluded from automations | `tests/test_operations.php`, `tests/run_tests.php` |
 
+## 7e. Chunk 5: security, upgrades, performance and devices
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| Security policy defaults kept; changes only by migration | `oxyfitSecurityPolicyEnsureBaseline`, `oxyfitSecurityPolicyRunMigrations` (`includes/security_policy.php`), called from `oxyfitEnterpriseMigrate` | `tests/test_security_policy.php` |
+| Scoped Danger Zone resets with legal hold; demo reset | `includes/services/danger_zone.php`; `/admin/danger-wipe` in `api/routes/comms_admin.php`; re-authentication, phrase, verified backup | `tests/test_core_platform.php`, `tests/run_tests.php` |
+| Customer-facing version module removed | `POST /admin/versions` returns 410 (`api/routes/core.php`); `/cron/update` read-only (`api/router.php`) | `tests/run_tests.php` |
+| ROOT upgrade with maintenance, cache, tenant status, rollback | `includes/maintenance.php`; maintenance gate in `api/router.php`; `oxyfitDeploymentResetCaches`, `oxyfitDeploymentTenantMigrationStatus`, `oxyfitDeploymentRootUploader` (`includes/deployment.php`) | `tests/test_deployment_engine.php`, `tests/run_tests.php` |
+| Fewer full refreshes; cron not real-time | Coalesced `loadDatabase`, hidden-tab version poll, maintenance notice (`app.js`); cron skips work during maintenance | Browser smoke, UI audit; residual in Known Limitations 49, 54 |
+| Login: no IP, UTC clock, no server details | Login clock (`index.php`), `X-Powered-By` removed (`.htaccess`, `config/app.php`); financial timestamps `gmdate` | `tests/browser_smoke.mjs`, `tests/test_core_platform.php` |
+| Devices and versioned API | Responsive shell; `/api/v1` mapping in `api/router.php`; `public/docs/content/api-native-readiness.md` (no native apps claimed) | UI audit (phone, tablet, desktop) |
+| No CDN; reproducible Tailwind; audited dependencies | `tools/frontend` (pinned Tailwind 3.4.19, lockfile), `assets/vendor/manifest.json` with SRI; `whatsapp-bridge/package-lock.json` | `tests/test_core_platform.php` (SRI), `npm audit` (0 vulnerabilities in both) |
+| Security review | Whitelisted dynamic sorting, public error messages, bulk `POST /api/db` retired | All suites; `tests/test_enterprise_vapt.php`, `tests/test_hardening_regressions.php` |
+| Sales sign-in within 2 km with manager exceptions | `includes/services/geo.php` (`oxyfitGeoExceptionRequest*`, coarse coordinates, 90-day purge); `/public/geo/exception-request`; `/enterprise/geo/exception-requests`; login panel (`index.php`, `app.js`), manager card (`assets/enterprise.js`); `Permissions-Policy` allows geolocation | `tests/test_enterprise.php`, `tests/run_tests.php` |
+
 ## 8. Deployment and test traceability
 
 - Automated suites: `tests/test_enterprise.php`, `tests/test_enterprise_vapt.php`, `tests/run_tests.php`, `tests/test_migration_rbac.php`, `tests/test_security_policy.php`, `tests/test_hardening_regressions.php`, `tests/test_fitness_platform.php`, `tests/test_deployment_engine.php`, `tests/test_deployment_api.php`, `tests/test_setup_recovery.php`, `tests/test_core_platform.php`, `tests/test_refunds.php`, `tests/test_gst.php`, `tests/test_memberships.php`, `tests/test_operations.php`, `tests/browser_smoke.mjs`.

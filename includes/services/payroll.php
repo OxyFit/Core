@@ -91,7 +91,7 @@ function oxyfitPayrollUpsertProfile(PDO $db, array $body, array $user): array {
     $bankLast4 = substr(preg_replace('/\D+/', '', $bankLast4), -4);
     $pan = strtoupper(trim((string)($body['pan'] ?? '')));
     if ($pan !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) throw new InvalidArgumentException('PAN must be a valid 10-character PAN.');
-    $now = date('c');
+    $now = gmdate('c');
     $existing = oxyfitPayrollGetProfile($db, $instId, $userId);
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
@@ -185,7 +185,7 @@ function oxyfitPayrollCreatePeriod(PDO $db, array $body, array $user): array {
     if ($dup->fetchColumn()) throw new InvalidArgumentException('A payroll period already exists for this month and branch scope.');
     $startDate = $month . '-01';
     $endDate = date('Y-m-t', strtotime($startDate));
-    $now = date('c');
+    $now = gmdate('c');
     $id = generateUuid('payper');
     $db->prepare("INSERT INTO payroll_periods (id, institutionId, branchId, month, startDate, endDate, status, notes, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)")
         ->execute([$id, $instId, $branchId, $month, $startDate, $endDate, trim((string)($body['notes'] ?? '')) ?: null, (string)($user['id'] ?? ''), $now, $now]);
@@ -227,7 +227,7 @@ function oxyfitPayrollAddAdjustment(PDO $db, array $body, array $user): array {
     $reason = trim((string)($body['reason'] ?? ''));
     if ($reason === '') throw new InvalidArgumentException('Adjustment reason is required.');
     $id = generateUuid('payadj');
-    $now = date('c');
+    $now = gmdate('c');
     $db->prepare("INSERT INTO payroll_adjustments (id, institutionId, periodId, userId, adjustmentType, amount, reason, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?)")
         ->execute([$id, $instId, $periodId, $userId, $type, $amount, $reason, (string)($user['id'] ?? ''), $now]);
     logAudit('payroll', 'adjustment_added', 'payroll_adjustment', $id, "Payroll {$type} adjustment {$amount} added for user {$userId}.", ['periodId' => $periodId, 'amount' => $amount, 'reason' => $reason], $user, $instId);
@@ -264,7 +264,7 @@ function oxyfitPayrollCalculatePeriod(PDO $db, string $periodId, array $user): a
     $startDate = (string)($period['startDate'] ?: $period['month'] . '-01');
     $endDate = (string)($period['endDate'] ?: date('Y-m-t', strtotime($startDate)));
     $periodDays = oxyfitPayrollPeriodWorkDays($startDate, $endDate);
-    $now = date('c');
+    $now = gmdate('c');
     $processed = [];
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
@@ -443,7 +443,7 @@ function oxyfitPayrollApprovePeriod(PDO $db, string $periodId, array $user): arr
         elseif ($item['status'] === 'draft' && empty($item['calculatedAt'])) $blocking[] = ($item['employeeName'] ?: $item['userId']) . ': not calculated.';
     }
     if ($blocking) throw new InvalidArgumentException('Resolve payroll validation errors before approval: ' . implode(' | ', array_slice($blocking, 0, 5)));
-    $now = date('c');
+    $now = gmdate('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
     try {
@@ -466,14 +466,14 @@ function oxyfitPayrollLockPeriod(PDO $db, string $periodId, array $user): array 
     $period = oxyfitPayrollGetPeriod($db, $periodId, $instId);
     if (!$period) throw new InvalidArgumentException('Payroll period not found.');
     if (!in_array($period['status'], ['approved'], true)) throw new InvalidArgumentException('Only approved periods can be locked.');
-    $now = date('c');
+    $now = gmdate('c');
     $db->prepare("UPDATE payroll_periods SET status = 'locked', lockedAt = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")->execute([$now, $now, $periodId, $instId]);
     logAudit('payroll', 'period_locked', 'payroll_period', $periodId, "Payroll period {$period['month']} locked.", [], $user, $instId);
     return oxyfitPayrollGetPeriod($db, $periodId, $instId) ?? [];
 }
 
 function oxyfitPayrollNextPayslipNo(PDO $db, string $institutionId, string $month): string {
-    $now = date('c');
+    $now = gmdate('c');
     $seriesKey = 'PAYSLIP-' . $month;
     $prefix = 'PS-' . str_replace('-', '', $month);
     $started = !$db->inTransaction();
@@ -531,7 +531,7 @@ function oxyfitPayrollGeneratePayslip(PDO $db, string $itemId, array $user): arr
     $branch = $branchStmt->fetch(PDO::FETCH_ASSOC) ?: [];
     $employerIdentity = oxyfitSupplierIdentity($db, $instId, (string)$item['branchId']);
 
-    $now = date('c');
+    $now = gmdate('c');
     $started = !$db->inTransaction();
     if ($started) $db->beginTransaction();
     try {

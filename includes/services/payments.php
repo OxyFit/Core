@@ -114,7 +114,7 @@ function billdeskCreateOrder(array $opts, array $config) {
     $req = [
         'mercid' => $mercid,
         'orderid' => $orderId,
-        'order_date' => date('c'),
+        'order_date' => gmdate('c'),
         'amount' => number_format($amount, 2, '.', ''),
         'currency' => $currencyCode,
         'ru' => $ru,
@@ -789,8 +789,8 @@ function oxyfitCreatePaymentOrder(PDO $db, array $opts): array {
         :providerPayload, :status, :currency, :transactionRef, :customerUpi, :failureReason,
         :expiresAt, :recordedInvoiceId, :createdBy, :createdAt, :updatedAt
     )");
-    $now = date('c');
-    $expiresAt = $opts['expiresAt'] ?? date('c', strtotime('+30 minutes'));
+    $now = gmdate('c');
+    $expiresAt = $opts['expiresAt'] ?? gmdate('c', strtotime('+30 minutes'));
     $stmt->execute([
         ':id' => $orderId,
         ':institutionId' => $opts['institutionId'] ?? 'inst_default',
@@ -907,8 +907,8 @@ function oxyfitCompletePaymentOrder(PDO $db, array $order, array $verified, ?arr
         // Atomically claim the order first so concurrent callbacks cannot double-record.
         $claim = $db->prepare("UPDATE payment_orders SET status = 'paid', failureReason = NULL, verifiedAt = :va, updatedAt = :ua WHERE id = :oid AND status IN ('pending', 'failed', 'expired')");
         $claim->execute([
-            ':va' => date('c'),
-            ':ua' => date('c'),
+            ':va' => gmdate('c'),
+            ':ua' => gmdate('c'),
             ':oid' => $order['id']
         ]);
         if ($claim->rowCount() === 0) {
@@ -947,7 +947,7 @@ function oxyfitCompletePaymentOrder(PDO $db, array $order, array $verified, ?arr
             ->execute([
                 ':ri' => $res['invoiceId'] ?? $invoiceId,
                 ':pt' => ($verified['transactionId'] ?? $order['providerTransactionId'] ?? null),
-                ':ua' => date('c'),
+                ':ua' => gmdate('c'),
                 ':oid' => $order['id']
             ]);
         logAudit('financials', 'payment_recorded', 'financials', $res['invoiceId'] ?? $invoiceId,
@@ -974,7 +974,7 @@ function oxyfitFailPaymentOrder(PDO $db, array $order, string $reason = '', stri
         ->execute([
             ':st' => $finalStatus,
             ':fr' => $reason,
-            ':ua' => date('c'),
+            ':ua' => gmdate('c'),
             ':oid' => $order['id']
         ]);
     return ['orderId' => $order['id'], 'status' => $finalStatus];

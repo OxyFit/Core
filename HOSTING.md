@@ -19,7 +19,7 @@ All four archives share the exact `version.txt` number. Keep hidden `.htaccess` 
 
 ## Requirements
 
-- PHP 7.4+ compatible, PHP 8.1+ recommended, with `pdo_sqlite` and/or `pdo_mysql`, `curl`, `mbstring`, `openssl`, `json` (GD recommended for images).
+- PHP 8.0+ required, PHP 8.1+ recommended, with `pdo_sqlite` and/or `pdo_mysql`, `curl`, `mbstring`, `openssl`, `json` (GD recommended for images).
 - `config/`, `uploads/` and `backups/` must be **writable** by the web server. A platform-operator session is required for privileged maintenance actions; otherwise `chmod 755` as appropriate for your host.
 - Apache + `mod_rewrite` (or LiteSpeed equivalent) is recommended so the bundled `.htaccess` rules provide clean URLs, `/docs` routing, security headers and private-file blocking. cPanel/Hostinger enable this by default.
 - HTTPS in production. Set `OXYFIT_ENV=production`, `OXYFIT_SITE_URL`/`APP_URL` and, behind a CDN/proxy, `OXYFIT_TRUSTED_PROXIES`. Do not set `OXYFIT_LOCAL_DEV_PASSWORD` in production.

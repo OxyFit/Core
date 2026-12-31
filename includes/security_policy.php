@@ -94,16 +94,83 @@ function savePasswordPolicy(PDO $db, array $updates, array $actor = []): array {
     $current['rootHistoryCount'] = min(20, max(0, (int)$current['rootHistoryCount']));
     $current['stepUpSeconds'] = max(60, (int)$current['stepUpSeconds']);
 
-    $json = json_encode($current, JSON_UNESCAPED_UNICODE);
-    $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-    $sql = $driver === 'mysql'
-        ? "INSERT INTO config (`key`, `value`) VALUES ('password_policy_json', ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
-        : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES ('password_policy_json', ?)";
-    $db->prepare($sql)->execute([$json]);
+    $before = getPasswordPolicy($db);
+    $raw = oxyfitSecurityPolicyRaw($db) ?? [];
+    oxyfitSecurityPolicyWriteRaw($db, $current + (isset($raw['_meta']) ? ['_meta' => $raw['_meta']] : []));
     if (function_exists('logAudit')) {
-        logAudit('security', 'password_policy_updated', 'config', 'password_policy_json', 'ROOT updated platform password/security policy.', ['keys' => array_keys($updates)], $actor);
+        $changed = array_keys(array_diff_assoc(array_map('json_encode', $current), array_map('json_encode', $before)));
+        logAudit('security', 'password_policy_updated', 'config', 'password_policy_json', 'ROOT updated platform password/security policy.', [
+            'keys' => array_keys($updates),
+            'before' => array_intersect_key($before, array_flip($changed)),
+            'after' => array_intersect_key($current, array_flip($changed)),
+        ], $actor);
     }
     return $current;
+}
+
+function oxyfitSecurityPolicyRaw(PDO $db): ?array {
+    $stmt = $db->prepare("SELECT `value` FROM config WHERE `key` = 'password_policy_json' LIMIT 1");
+    $stmt->execute();
+    $raw = $stmt->fetchColumn();
+    $stmt->closeCursor();
+    if (!is_string($raw) || $raw === '') return null;
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : null;
+}
+
+function oxyfitSecurityPolicyWriteRaw(PDO $db, array $policy): void {
+    $sql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+        ? "INSERT INTO config (`key`, `value`) VALUES ('password_policy_json', ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+        : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES ('password_policy_json', ?)";
+    $db->prepare($sql)->execute([json_encode($policy, JSON_UNESCAPED_UNICODE)]);
+}
+
+/**
+ * Persists the effective policy the first time an installation runs this code, so later changes to
+ * the code defaults never silently alter an existing installation. Returns true if a baseline was written.
+ */
+function oxyfitSecurityPolicyEnsureBaseline(PDO $db): bool {
+    $raw = oxyfitSecurityPolicyRaw($db);
+    if ($raw !== null && isset($raw['_meta'])) return false;
+    $policy = getPasswordPolicy($db);
+    $policy['_meta'] = ['baselineAt' => gmdate('c'), 'migrations' => []];
+    oxyfitSecurityPolicyWriteRaw($db, $policy);
+    return true;
+}
+
+/**
+ * Controlled policy changes shipped with a release. Each entry runs once per installation, in order,
+ * and is recorded and audited. Entries must only tighten or add settings, never reset tenant choices.
+ * Format: id => ['description' => string, 'apply' => callable(array $policy): array]
+ */
+function oxyfitSecurityPolicyMigrations(): array {
+    return [];
+}
+
+function oxyfitSecurityPolicyRunMigrations(PDO $db, ?array $migrations = null): array {
+    $migrations = $migrations ?? oxyfitSecurityPolicyMigrations();
+    oxyfitSecurityPolicyEnsureBaseline($db);
+    $raw = oxyfitSecurityPolicyRaw($db) ?? [];
+    $meta = is_array($raw['_meta'] ?? null) ? $raw['_meta'] : ['migrations' => []];
+    $done = array_column((array)($meta['migrations'] ?? []), 'id');
+    $applied = [];
+    foreach ($migrations as $id => $m) {
+        if (in_array($id, $done, true) || !is_callable($m['apply'] ?? null)) continue;
+        $before = getPasswordPolicy($db);
+        $after = array_intersect_key(($m['apply'])($before), oxyfitDefaultPasswordPolicy()) + $before;
+        $meta['migrations'][] = ['id' => (string)$id, 'appliedAt' => gmdate('c')];
+        oxyfitSecurityPolicyWriteRaw($db, $after + ['_meta' => $meta]);
+        $applied[] = (string)$id;
+        if (function_exists('logAudit')) {
+            $changed = array_keys(array_diff_assoc(array_map('json_encode', $after), array_map('json_encode', $before)));
+            logAudit('security', 'password_policy_migrated', 'config', 'password_policy_json', 'Security policy migration ' . $id . ': ' . (string)($m['description'] ?? ''), [
+                'migration' => (string)$id,
+                'before' => array_intersect_key($before, array_flip($changed)),
+                'after' => array_intersect_key($after, array_flip($changed)),
+            ], ['id' => 'system', 'username' => 'system', 'role' => 'system']);
+        }
+    }
+    return $applied;
 }
 
 function oxyfitHashPassword(string $password): string {

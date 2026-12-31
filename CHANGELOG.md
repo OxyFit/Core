@@ -6,6 +6,21 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 ## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
 
 ### Security
+- Sales sign-in can be limited to 2 km from the assigned work location, checked on the server from a fresh browser reading (accuracy, freshness and replay checks; IP address alone is never used). A salesperson who is refused can request an exception from the sign-in page; a manager from the same branch approves it for 1 to 72 hours or rejects it, cannot decide their own request, and every step is audited. Stored coordinates are rounded to about 100 m and cleared after 90 days.
+- Danger Zone resets keep legally required records: paid, partly paid and refunded financial rows, the ledger, expenses, salaries, coupon redemptions, invoiced PT sessions and the audit trail are never deleted. A separate demo reset removes only demo-flagged rows for one organisation.
+- Security policy defaults are stored once at installation; ordinary updates never reset a customised policy, and any deliberate change runs as a recorded one-time migration.
+- The unused bulk `POST /api/db` sync was retired (410): it let a user with create permission overwrite existing members without an edit check, validation or audit entry.
+- The `X-Powered-By` header is removed, and `Permissions-Policy` now allows geolocation for this site only (it had blocked the sales location check).
+- Payment, invoice, ledger, payroll and inventory timestamps are written in UTC.
+
+### Upgrades
+- Upgrades are ROOT-only and run with maintenance mode: other users receive a 503 "upgrade in progress" notice while migrations run, and maintenance ends automatically if the upgrade process dies. Each run now resets PHP caches and reports per-organisation migration status.
+- The customer-facing version bump is retired (410); versions come only from the installed release. `/cron/update` no longer pulls code; it only reports whether an update is available.
+- Minimum PHP version corrected to 8.0.
+
+### Performance
+- Overlapping background data refreshes are merged into one request, the version check pauses while the tab is hidden, and the compiled Tailwind manifest hash was corrected.
+
 - Messages now respect recipient consent. WhatsApp service messages need a recorded opt-in when the organisation requires it (the default); promotions on any channel need a marketing opt-in; anyone who replies STOP, unsubscribes or opts out in the member portal is excluded. Blocked sends are logged as `blocked` and never retried. Password resets and sign-in codes are always delivered.
 - Outbound WhatsApp and email are rate-limited per organisation (configurable); messages over the limit wait in the queue instead of failing.
 - The audit trail can no longer be purged while its retention policy is immutable (the default), even by ROOT. The "Clear Activity" confirmation no longer claims to delete the audit trail; it never did.

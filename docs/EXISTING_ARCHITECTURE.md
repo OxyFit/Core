@@ -4,7 +4,7 @@
 
 OxyFit Core is a multi-tenant fitness/business management SaaS implemented as:
 
-- **Backend:** native PHP (7.4+, PHP 8 recommended) with PDO for SQLite and MySQL/MariaDB.
+- **Backend:** native PHP (8.0+, PHP 8.1+ recommended) with PDO for SQLite and MySQL/MariaDB.
 - **Routing:** `api/router.php` dispatches JSON endpoints from `api/routes/*.php`.
 - **Frontend:** `index.php` serves the SPA shell; `app.js` contains routing/views; `styles.css` holds core styles.
 - **Enterprise frontend layer:** classic script `assets/enterprise.js` and stylesheet `assets/enterprise.css`, loaded by `index.php`, adding the Enterprise Workspace, role dashboards, custom-role UI, financial/CRM/PT/payroll screens and login enhancements.

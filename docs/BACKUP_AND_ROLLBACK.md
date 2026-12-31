@@ -75,6 +75,19 @@ After restore: verify schema/integrity, accounts/passwords/sessions, invoices/pa
 - Stale locks are never silently cleared; they surface as `recovery_required` for administrator review.
 - Lock states/recovery handling are documented in `DEPLOYMENT.md`. Do not bypass the lock or drop data to clear a failed deployment.
 
+### Maintenance mode during an upgrade
+
+- Acquiring the deployment lock writes `config/maintenance.json`. While both files carry the same run id and the lock lease is unexpired, every non-ROOT API request receives `503` with `code: maintenance` and `Retry-After: 120`. Sign-in, sign-out, version/status endpoints and the deployment console stay available, and the cron job skips background work.
+- Maintenance ends when the run releases the lock (success or failure). If the upgrade process dies, maintenance stops being honoured once the lock lease expires (30 minutes) or the file is older than 2 hours, so customers are not locked out indefinitely; the stale lock still surfaces as `recovery_required`.
+- A finished run records the `cache` step (OPcache reset) and the `tenants` step (per-organisation branches, active administrators and message templates, with any issues listed).
+
+### If an upgrade fails
+
+1. Read the run's failure report in the deployment console (failed step, message, health results).
+2. If the engine rolled back automatically, confirm the previous version is reported and run the smoke checks in section 4.
+3. If it did not, restore the previous release snapshot from the console (code only). Restore the database only under section 5, from the run's verified `pre_deploy` backup, and only if the migration damaged data.
+4. Do not delete `config/deployment.lock` by hand until the state above is confirmed; record the incident and recovery steps.
+
 ## 7. Packaging and release hygiene
 
 - Rebuild combined archive `/Users/sumit.kumawat/Downloads/Oxyfit_SaaS.zip` excluding `node_modules`, `.git`, `.agents`, `.DS_Store`, runtime secrets/databases/deployment state, uploads content/backups, nested ZIPs.

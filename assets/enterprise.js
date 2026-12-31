@@ -5222,13 +5222,15 @@
       entApi('/enterprise/geo/assignments'),
       entApi('/enterprise/geo/overrides'),
       entApi('/enterprise/geo/validation-log'),
-      entApi('/enterprise/geo/consents')
+      entApi('/enterprise/geo/consents'),
+      entApi('/enterprise/geo/exception-requests?status=all').catch(function () { return { requests: [] }; })
     ]);
     var locations = results[0].locations || [];
     var geoAssignments = results[1].assignments || [];
     var overrides = results[2].overrides || [];
     var logs = results[3].log || [];
     var consents = results[4].consents || [];
+    var excRequests = results[5].requests || [];
     ENT.cache.geo = { locations: locations, assignments: geoAssignments, overrides: overrides };
 
     // Authorized locations
@@ -5267,6 +5269,29 @@
     html += card('Salesperson geo assignments (' + geoAssignments.length + ')',
       tableHtml(['User', 'Location', 'Branch', 'Max radius', 'Enforcement', 'Status', ''], asgRows, { empty: 'No geofence assignments. Non-sales roles are never restricted.' }),
       geoCan('create') || geoCan('manage') ? '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="geoAssignNew"><span class="material-symbols-outlined text-sm">add</span> Assign Restriction</button>' : '');
+
+    // Exception requests raised from the sign-in page
+    var canDecideExc = geoCan('override') || geoCan('manage') || geoCan('approve');
+    var myId = String(currentUser().id || '');
+    var excRows = excRequests.map(function (r) {
+      var pending = String(r.status || '') === 'pending';
+      var own = myId !== '' && String(r.userId) === myId;
+      return [
+        esc(fmtDate(r.requestedAt)),
+        '<div class="font-semibold">' + esc(r.userName || r.username || r.userId || '—') + '</div>',
+        esc(r.distanceMeters !== null && r.distanceMeters !== undefined ? Math.round(n(r.distanceMeters, 0)) + ' m' : '—'),
+        esc(r.reason || ''),
+        statusBadge(r.status || 'pending') + (r.overrideExpiresAt ? '<div class="text-[10px] text-slate-500">until ' + esc(fmtDate(r.overrideExpiresAt)) + '</div>' : '') +
+          (r.decisionNote ? '<div class="text-[10px] text-slate-500">' + esc(r.decisionNote) + '</div>' : ''),
+        pending && canDecideExc && !own ? '<div class="oxy-row-actions">' +
+          '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="geoExcApprove" data-id="' + esc(r.id) + '" data-name="' + esc(r.userName || r.username || '') + '">Approve</button>' +
+          '<button type="button" class="oxy-btn oxy-btn-danger oxy-btn-sm" data-ent-action="geoExcReject" data-id="' + esc(r.id) + '" data-name="' + esc(r.userName || r.username || '') + '">Reject</button>' +
+          '</div>' : ''
+      ];
+    });
+    var excPending = excRequests.filter(function (r) { return String(r.status || '') === 'pending'; }).length;
+    html += card('Sign-in exception requests (' + excPending + ' pending)',
+      tableHtml(['Requested', 'User', 'Distance', 'Reason', 'Status', ''], excRows, { empty: 'No exception requests. Salespeople refused at sign-in can request one from the login page.' }));
 
     // Overrides
     var ovrRows = overrides.map(function (o) {
@@ -5484,6 +5509,39 @@
           method: 'POST',
           body: { userId: vals.userId, reason: vals.reason.trim(), expiresAt: exp.toISOString(), scope: vals.scope || 'login_and_sales' }
         }).then(function () { notify('Temporary geo override granted.'); return loadSection('geo'); });
+      }
+    });
+  };
+
+  ACTIONS.geoExcApprove = function (ds) {
+    if (!ds.id) return;
+    entOpenModal({
+      title: 'Approve sign-in exception — ' + (ds.name || ''),
+      subtitle: 'Creates a time-limited login override (1 to 72 hours). The decision is recorded in the audit log.',
+      html: '<div class="oxy-form-grid">' +
+        field('Duration (hours) *', inputHtml('hours', '8', { type: 'number', min: 1, max: 72, step: 1, required: true })) +
+        field('Note', textareaHtml('note', '', { rows: 2 }), true) +
+        '</div>',
+      submitText: 'Approve',
+      onSubmit: function (vals) {
+        var hours = Math.round(n(vals.hours, 0));
+        if (hours < 1 || hours > 72) throw new Error('Choose 1 to 72 hours.');
+        return entApi('/enterprise/geo/exception-requests/' + encodeURIComponent(ds.id) + '/approve', { method: 'POST', body: { hours: hours, note: (vals.note || '').trim() } })
+          .then(function () { notify('Exception approved.'); return loadSection('geo'); });
+      }
+    });
+  };
+
+  ACTIONS.geoExcReject = function (ds) {
+    if (!ds.id) return;
+    entOpenModal({
+      title: 'Reject sign-in exception — ' + (ds.name || ''),
+      html: '<div class="oxy-form-grid">' + field('Reason *', textareaHtml('note', '', { rows: 2 }), true) + '</div>',
+      submitText: 'Reject',
+      onSubmit: function (vals) {
+        if (!vals.note || vals.note.trim().length < 3) throw new Error('Give a short reason.');
+        return entApi('/enterprise/geo/exception-requests/' + encodeURIComponent(ds.id) + '/reject', { method: 'POST', body: { note: vals.note.trim() } })
+          .then(function () { notify('Exception rejected.'); return loadSection('geo'); });
       }
     });
   };

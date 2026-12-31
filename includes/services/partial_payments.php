@@ -46,7 +46,7 @@ function oxyfitActivePartialApproval(PDO $db, string $instId, string $studentId)
     if (!$row) return null;
     if (!empty($row['expiresAt']) && strtotime((string)$row['expiresAt']) < time()) {
         $db->prepare("UPDATE partial_payment_requests SET status = 'expired', updatedAt = ? WHERE id = ? AND status = 'approved'")
-            ->execute([date('c'), $row['id']]);
+            ->execute([gmdate('c'), $row['id']]);
         return null;
     }
     return $row;
@@ -111,7 +111,7 @@ function oxyfitExpireStalePaymentOrder(PDO $db, array $order): array {
     $exp = (string)($order['expiresAt'] ?? '');
     if ($exp === '' || strtotime($exp) === false || strtotime($exp) >= time()) return $order;
     $upd = $db->prepare("UPDATE payment_orders SET status = 'expired', failureReason = COALESCE(failureReason, 'Payment window expired'), updatedAt = ? WHERE id = ? AND status = 'pending'");
-    $upd->execute([date('c'), $order['id']]);
+    $upd->execute([gmdate('c'), $order['id']]);
     if ($upd->rowCount() > 0) {
         $order['status'] = 'expired';
         $order['failureReason'] = $order['failureReason'] ?: 'Payment window expired';

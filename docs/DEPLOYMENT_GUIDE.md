@@ -5,7 +5,7 @@
 - Verified pre-deployment backup of database, protected config/secrets and `uploads/` (see `docs/BACKUP_AND_ROLLBACK.md`). Do not proceed if verification fails.
 - Staging rehearsal completed against a sanitized copy of production data, especially for MySQL/MariaDB upgrades.
 - Runtime secrets/config are installed on the target and never taken from source control or ZIP archives: `config/database.php`, `config/app_key.php`, `config/installed.lock`, bootstrap credentials/local dev password, deployment lock and runtime database files.
-- Target host configured with PHP 7.4+ (PHP 8 recommended), PDO SQLite or MySQL/MariaDB, required PHP extensions, and HTTPS for geolocation/browser APIs.
+- Target host configured with PHP 8.0+ (PHP 8.1+ recommended), PDO SQLite or MySQL/MariaDB, required PHP extensions, and HTTPS for geolocation/browser APIs.
 - No mandatory Docker, Redis or continuous Node process is required.
 
 ## 2. Release artifacts

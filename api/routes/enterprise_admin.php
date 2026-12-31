@@ -276,6 +276,26 @@ function handleEnterpriseAdminRoutes($path, $method) {
         jsonResponse(['success' => true]);
     }
 
+    if ($path === '/enterprise/geo/exception-requests' && $method === 'GET') {
+        $user = requireAuth();
+        if (!oxyfitEntGeoCan($user, 'view')) jsonError("403 Forbidden. Missing permission 'geolocation:view'.", 403);
+        jsonResponse(['success' => true, 'requests' => oxyfitGeoExceptionRequestList($db, $user, (string)($_GET['status'] ?? 'pending'))]);
+    }
+    if (preg_match('#^/enterprise/geo/exception-requests/([A-Za-z0-9_-]+)/(approve|reject)$#', $path, $m) && $method === 'POST') {
+        $user = requireAuth();
+        if (!oxyfitEntGeoCan($user, 'override') && !oxyfitEntGeoCan($user, 'manage') && !oxyfitEntGeoCan($user, 'approve')) jsonError('403 Forbidden. Management override authority required.', 403);
+        try {
+            jsonResponse(['success' => true, 'request' => oxyfitGeoExceptionRequestDecide($db, $user, $m[1], $m[2], getJsonBody())]);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        } catch (PDOException $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            $msg = oxyfitPublicErrorMessage($e);
+            jsonError($msg, str_starts_with($msg, '403') ? 403 : 404);
+        }
+    }
+
     if ($path === '/enterprise/geo/validation-log' && $method === 'GET') {
         $user = requireAuth();
         if (!oxyfitEntGeoCan($user, 'view')) jsonError("403 Forbidden. Missing permission 'geolocation:view'.", 403);

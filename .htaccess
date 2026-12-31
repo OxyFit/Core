@@ -148,7 +148,9 @@ DirectoryIndex index.php
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
-    Header always set Permissions-Policy "geolocation=(), microphone=()"
+    Header always set Permissions-Policy "geolocation=(self), microphone=(), camera=(self)"
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
     # HSTS: only emitted when the response is actually served over TLS.
     # (On proxy-terminated shared hosting the internal hop may report plain
     #  variables; the CDN/proxy can add HSTS. Uncomment the env variant if

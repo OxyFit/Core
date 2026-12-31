@@ -496,7 +496,7 @@ function handleFinanceRoutes($path, $method) {
                        trim($body['gstNumber'] ?? ''),
                        trim($body['address'] ?? ''),
                        trim((string)($body['status'] ?? 'active')) ?: 'active',
-                       date('c')
+                       gmdate('c')
                    ]);
                 logAudit('expenses', 'vendor_saved', 'vendor', $id, "Saved vendor '{$name}'.", [], $user, $instId, $branchId);
             }
@@ -645,7 +645,7 @@ function handleFinanceRoutes($path, $method) {
                 if (($fresh['approvalStatus'] ?? '') !== 'pending') {
                     throw new RuntimeException('Expense has already been processed.', 409);
                 }
-                $now = date('c');
+                $now = gmdate('c');
                 $newStatus = $decision === 'approved' ? 'paid' : 'rejected';
                 $upd = $tx->prepare("UPDATE expenses SET approvalStatus = ?, approvedBy = ?, approvedAt = ?, status = ? WHERE id = ? AND institutionId = ? AND approvalStatus = 'pending'");
                 $upd->execute([$decision, $user['username'], $now, $newStatus, $id, $instId]);

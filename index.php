@@ -107,7 +107,7 @@ if ($isDemoHost) {
   <div id="view-login" class="<?= $serverAuthUser ? 'hidden ' : '' ?>fixed inset-0 z-50 flex flex-col items-center justify-center p-4<?= ($brand['loginBackgroundUrl'] ?? '') !== '' ? ' has-login-bg' : '' ?>" style="<?= $serverAuthUser ? 'display:none;' : '' ?><?= ($brand['loginBackgroundUrl'] ?? '') !== '' ? '--login-bg-image:url(' . htmlspecialchars($brand['loginBackgroundUrl'], ENT_QUOTES, 'UTF-8') . ');' : '' ?>">
     <div class="bg-white/95 backdrop-blur-md w-full max-w-md rounded-xl shadow-2xl border border-slate-200 p-5 sm:p-8 space-y-6 oxy-login-card">
       <div class="flex flex-col items-center text-center space-y-2">
-        <div id="login-logo-box" class="logo-display-full items-center justify-center mb-1 cursor-pointer<?= $brand['loginShowLogo'] ? ' flex' : ' hidden' ?>" role="button" tabindex="0" aria-label="Refresh page" title="Refresh Page" onclick="location.reload()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();location.reload();}">
+        <div id="login-logo-box" class="logo-display-full items-center justify-center mb-1<?= $brand['loginShowLogo'] ? ' flex' : ' hidden' ?>">
           <img id="login-logo" src="<?= $esc($brand['loginLogoUrl']) ?>" alt="<?= $esc($brand['loginTitle']) ?>" class="max-w-full max-h-full object-contain mx-auto" onerror="this.onerror=null; this.src='assets/oxyfit-icon.png';" />
         </div>
         <h1 id="login-title-wrap" class="font-extrabold text-2xl text-slate-900 tracking-tight flex items-center justify-center gap-2 text-center<?= $brand['loginShowTitle'] ? '' : ' hidden' ?>">
@@ -141,13 +141,24 @@ if ($isDemoHost) {
             <span class="material-symbols-outlined text-base text-sky-700 shrink-0" aria-hidden="true">location_on</span>
             <div class="space-y-1">
               <p class="font-bold">Location verification required</p>
-              <p id="login-geo-notice-text" class="text-[11px] leading-relaxed text-sky-800">Your account is designated for geofenced sales access. We only use your browser location at sign-in and for sensitive sales actions to confirm you are within your authorised location radius. Coordinates are validated server-side, not stored beyond the audit record, and you can withdraw consent via your administrator.</p>
+              <p id="login-geo-notice-text" class="text-[11px] leading-relaxed text-sky-800">Your account is designated for geofenced sales access. We only use your browser location at sign-in and for sensitive sales actions to confirm you are within your authorised location radius. Coordinates are validated server-side; the audit record keeps only an approximate position (about 100 m), which is cleared after 90 days. You can withdraw consent via your administrator.</p>
             </div>
           </div>
           <button type="button" id="btn-login-geo-consent" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] rounded-lg shadow transition flex items-center justify-center gap-1.5">
             <span class="material-symbols-outlined text-sm" aria-hidden="true">my_location</span>
             <span>Allow location &amp; continue sign in</span>
           </button>
+        </div>
+
+        <!-- Shown after a location refusal: asks a manager for a time-limited sign-in exception -->
+        <div id="login-geo-exception" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-2 text-left">
+          <p class="font-bold">Working away from your assigned location?</p>
+          <p class="text-[11px] leading-relaxed">Ask your manager for a temporary sign-in exception. They will see the distance from your assigned location, not your exact position.</p>
+          <label class="sr-only" for="login-geo-exception-reason">Reason for the exception</label>
+          <textarea id="login-geo-exception-reason" rows="2" maxlength="500" class="w-full p-2 border border-amber-200 rounded-lg text-xs bg-white" placeholder="Reason, e.g. client visit at a partner gym"></textarea>
+          <input type="hidden" id="login-geo-exception-validation">
+          <button type="button" id="btn-login-geo-exception" onclick="oxyfitRequestGeoException()" class="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] rounded-lg shadow transition">Request exception</button>
+          <p id="login-geo-exception-status" class="hidden text-[11px] font-semibold" role="status"></p>
         </div>
 
         <div>
@@ -598,7 +609,7 @@ if ($isDemoHost) {
       <!-- MOBILE STATIC HEADER (H-14) -->
       <header class="md:hidden shrink-0 z-30 bg-white border-b border-slate-200 px-2.5 sm:px-3 h-14 flex items-center justify-between shadow-sm gap-1.5 sm:gap-2">
         <div class="flex items-center gap-2 shrink-0">
-          <div id="mobile-brand-box" class="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-sm cursor-pointer h-9<?= ($brand['mobileShowLogo'] || $brand['mobileShowTitle']) ? '' : ' hidden' ?>" onclick="location.reload()">
+          <div id="mobile-brand-box" class="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-sm cursor-pointer h-9<?= ($brand['mobileShowLogo'] || $brand['mobileShowTitle']) ? '' : ' hidden' ?>" role="button" tabindex="0" aria-label="Go to home" onclick="goHome()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goHome();}">
             <img id="mobile-nav-logo" src="<?= $esc($brand['mobileLogoUrl']) ?>" alt="<?= $esc($brand['mobileTitle']) ?>" class="w-6 h-6 object-contain<?= $brand['mobileShowLogo'] ? '' : ' hidden' ?>" onerror="this.onerror=null; this.src='assets/oxyfit-icon.png';" />
             <span id="mobile-nav-title" class="font-bold text-xs text-slate-900 pr-1 truncate max-w-[110px]<?= $brand['mobileShowTitle'] ? '' : ' hidden' ?>"><?= $esc($brand['mobileTitle']) ?></span>
           </div>
@@ -4338,7 +4349,7 @@ if ($isDemoHost) {
                   <span class="material-symbols-outlined text-red-600">warning</span>
                   <span>Danger Zone — Wipe Business Data</span>
                 </h3>
-                <p class="text-xs text-slate-600">Remove business records for a chosen scope. The database structure, users, organisations, branches, configuration, audit logs and issued invoices are always kept.</p>
+                <p class="text-xs text-slate-600">Remove business records for a chosen scope. The database structure, users, organisations, branches, configuration and audit logs are always kept, and legally required financial records (payments received, invoices, ledger, expenses and payroll) are never removed.</p>
               </div>
               <span class="px-2.5 py-1 bg-red-100 text-red-700 text-[11px] font-semibold rounded-xl" id="wipe-step-badge">Step 1 of 3</span>
             </div>
@@ -4348,12 +4359,13 @@ if ($isDemoHost) {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label class="block"><span class="font-semibold text-slate-700 block mb-1">What to wipe *</span>
                   <select id="wipe-scope" class="w-full" onchange="loadDangerWipePreview()">
+                    <option value="demo">Demo data only (genuine records are not touched)</option>
                     <option value="crm">CRM: enquiries, follow-ups, ownership, handovers and referrals</option>
-                    <option value="members">Members: profiles, attendance, admissions, exams, BMI and PT sessions</option>
-                    <option value="finance">Finance: fee payments, ledger, expenses, vendors, salaries and coupons</option>
+                    <option value="members">Members: profiles, attendance, admissions, exams, BMI and uninvoiced PT</option>
+                    <option value="finance">Finance: unpaid dues, unused coupons and unused vendors</option>
                     <option value="operations">Operations: schedules, batches, assets, support tickets and form responses</option>
-                    <option value="logs">Delivery logs and notifications</option>
-                    <option value="all">All business data (every scope above)</option>
+                    <option value="logs">Delivery logs and finished background jobs</option>
+                    <option value="all">All business data (every scope above except demo)</option>
                   </select>
                 </label>
                 <label class="block"><span class="font-semibold text-slate-700 block mb-1">Organisation *</span>

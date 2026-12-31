@@ -106,7 +106,9 @@ if ($path === '/admission.html' || $path === '/admission') {
     exit;
 }
 
-// Automated GitHub Code Update Sync Cron (`/cron/update` - Requires CLI, valid Cron Secret, or Root Auth)
+// Update check (`/cron/update`): read-only. Upgrades are initiated only by ROOT through the verified
+// deployment workflow (backup, maintenance mode, migrations, health checks, rollback); this endpoint
+// never pulls code, changes files or records a version.
 if (($path === '/cron/update') && ($method === 'GET' || $method === 'POST')) {
     $isAuthorizedCron = (php_sapi_name() === 'cli');
     if (!$isAuthorizedCron) {
@@ -133,86 +135,28 @@ if (($path === '/cron/update') && ($method === 'GET' || $method === 'POST')) {
     $projectDir = realpath(__DIR__ . '/..');
     $localCommit = '';
     $remoteCommit = '';
-    $updated = false;
-
     if ($projectDir && is_dir($projectDir . '/.git')) {
         @exec("cd " . escapeshellarg($projectDir) . " && git rev-parse HEAD 2>&1", $localOut, $localRet);
-        if ($localRet === 0 && !empty($localOut[0])) {
-            $localCommit = trim($localOut[0]);
-        }
+        if ($localRet === 0 && !empty($localOut[0])) $localCommit = trim($localOut[0]);
         @exec("cd " . escapeshellarg($projectDir) . " && git ls-remote origin main 2>&1", $remoteOut, $remoteRet);
         if ($remoteRet === 0 && !empty($remoteOut[0])) {
             $remoteParts = preg_split('/\s+/', trim($remoteOut[0]));
             $remoteCommit = $remoteParts[0] ?? '';
         }
-
-        if (!empty($localCommit) && !empty($remoteCommit) && $localCommit === $remoteCommit) {
-            logActivity('Cron Update Checked', 'Local codebase is up to date with remote main branch.', 'system', 'cPanel Cron');
-            jsonResponse([
-                'success' => true,
-                'status' => 'up_to_date',
-                'updated' => false,
-                'localCommit' => substr($localCommit, 0, 8),
-                'remoteCommit' => substr($remoteCommit, 0, 8),
-                'message' => 'No new code updates detected. Database untouched.',
-                'timestamp' => date('c')
-            ]);
-        } else {
-            @exec("cd " . escapeshellarg($projectDir) . " && git pull origin main --no-rebase 2>&1", $pullOut, $pullRet);
-            $updated = ($pullRet === 0);
-            $newVer = APP_VERSION;
-            $points = [];
-            if ($updated && !empty($localCommit)) {
-                @exec("cd " . escapeshellarg($projectDir) . " && git log " . escapeshellarg($localCommit . '..HEAD') . " --pretty=format:%s -n 6 2>&1", $logOut, $logRet);
-                if ($logRet === 0 && !empty($logOut)) {
-                    $points = parseReleaseBulletPoints(implode("\n", $logOut));
-                }
-                $verFile = $projectDir . '/version.txt';
-                $pulledVer = file_exists($verFile) ? trim((string)file_get_contents($verFile)) : APP_VERSION;
-                if ($pulledVer === APP_VERSION) {
-                    $newVer = incrementSemanticVersion(APP_VERSION, 'patch');
-                    @file_put_contents($verFile, $newVer . "\n");
-                } else {
-                    $newVer = $pulledVer;
-                }
-                saveReleaseNotesMetadata($newVer, "Update v{$newVer}", $points ?: ['Latest repository fixes pulled']);
-                if ($db = getDB()) {
-                    try {
-                        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-                        $sql = $driver === 'mysql'
-                            ? "REPLACE INTO version_history (id, version, title, notes, releasedBy, releasedAt) VALUES (?, ?, ?, ?, 'git-sync', ?)"
-                            : "INSERT OR REPLACE INTO version_history (id, version, title, notes, releasedBy, releasedAt) VALUES (?, ?, ?, ?, 'git-sync', ?)";
-                        $db->prepare($sql)->execute(['ver_' . str_replace('.', '_', $newVer), $newVer, "Auto Update v{$newVer}", implode("\n", $points ?: ['Latest code fixes applied']), date('c')]);
-                    } catch (Throwable $e) {}
-                }
-            }
-            if ($updated) {
-                logActivity('Cron Code Pulled', "Code update v{$newVer} applied.", 'system', 'cPanel Cron');
-            } else {
-                error_log('[Cron Update] git pull failed (exit ' . $pullRet . '): ' . implode(" ", $pullOut));
-                logActivity('Cron Update Failed', 'Remote code update check failed. Details recorded in the server error log.', 'system', 'cPanel Cron');
-            }
-            jsonResponse([
-                'success' => $updated,
-                'status' => $updated ? 'updated' : 'pull_error',
-                'updated' => $updated,
-                'version' => $newVer,
-                'updates' => $updated ? $points : [],
-                'previousCommit' => substr($localCommit, 0, 8),
-                'remoteCommit' => substr($remoteCommit, 0, 8),
-                'message' => $updated ? "New code update v{$newVer} applied." : 'Git pull failed. Please check the server error log for details.',
-                'timestamp' => date('c')
-            ]);
-        }
-    } else {
-        jsonResponse([
-            'success' => true,
-            'status' => 'non_git_deployment',
-            'updated' => false,
-            'message' => 'Deployment is not a git repository. GitHub pull skipped.',
-            'timestamp' => date('c')
-        ]);
     }
+    $behind = $localCommit !== '' && $remoteCommit !== '' && $localCommit !== $remoteCommit;
+    jsonResponse([
+        'success' => true,
+        'status' => $localCommit === '' ? 'non_git_deployment' : ($remoteCommit === '' ? 'remote_unavailable' : ($behind ? 'update_available' : 'up_to_date')),
+        'updated' => false,
+        'version' => APP_VERSION,
+        'localCommit' => substr($localCommit, 0, 8),
+        'remoteCommit' => substr($remoteCommit, 0, 8),
+        'message' => $behind
+            ? 'A newer revision exists. A ROOT user must apply it as a release package through the deployment console.'
+            : 'No code changes were made. Upgrades are applied only by ROOT through the deployment console.',
+        'timestamp' => gmdate('c'),
+    ]);
 }
 
 // CSRF Protection: issue token cookie/header for every request, and reject cookie-authenticated
@@ -242,7 +186,7 @@ $publicExactPaths = [
     '/public/belt-exam', '/belt-exam',
     '/public/applications/submit',
     '/auth/reset-password', '/auth/request-reset', '/auth/refresh', '/auth/revoke',
-    '/public/contact', '/public/enquiry', '/public/bug-report',
+    '/public/contact', '/public/enquiry', '/public/bug-report', '/public/geo/exception-request',
     '/public/pricing', '/public/pricing/quote', '/public/forms', '/public/forms/submit',
     '/login', '/login/mfa', '/logout', '/verify-session',
     '/auth/google/start', '/auth/google/callback', '/auth/google/exchange', '/auth/google/signup',
@@ -257,6 +201,16 @@ if (!$isPublicApiPath) {
 }
 if (!$isPublicApiPath && !getCurrentUser()) {
     jsonError('Unauthorized. Session expired or invalid token.', 401, ['reason' => oxyfitPublicAuthReason()]);
+}
+
+// Upgrade maintenance: only ROOT (and sign-in/status/deployment endpoints) stay available.
+require_once __DIR__ . '/../includes/maintenance.php';
+if (!oxyfitMaintenanceAllowedPath($path) && !empty(oxyfitMaintenanceStatus()['active'])) {
+    $maintUser = getCurrentUser();
+    if (!$maintUser || !isRootUser($maintUser)) {
+        header('Retry-After: 120');
+        jsonResponse(['success' => false, 'error' => 'OxyFit is being upgraded. Please try again in a few minutes.', 'code' => 'maintenance'], 503);
+    }
 }
 
 // Forced password change is enforced server-side: until the initial/reset password is replaced,

@@ -1710,15 +1710,17 @@ function handleCommsAdminRoutes($path, $method) {
         $user = requireRoot();
         $body = getJsonBody();
         $scope = strtolower(trim((string)($body['scope'] ?? 'all'))) ?: 'all';
-        if ($scope !== 'all' && !isset(oxyfitDangerScopes()[$scope])) jsonError('Unknown wipe scope.', 400);
+        $isDemoScope = $scope === 'demo';
+        if ($scope !== 'all' && !$isDemoScope && !isset(oxyfitDangerScopes()[$scope])) jsonError('Unknown wipe scope.', 400);
         $wipeInst = trim((string)($body['institutionId'] ?? 'all')) ?: 'all';
         if ($wipeInst !== 'all') {
             $instCheck = $db->prepare("SELECT id FROM institutions WHERE id = ? LIMIT 1");
             $instCheck->execute([$wipeInst]);
             if (!$instCheck->fetchColumn()) jsonError('Organisation not found.', 404);
         }
+        if ($isDemoScope && $wipeInst === 'all') jsonError('Choose one organisation for a demo reset.', 400);
         if ($path === '/admin/danger-wipe/preview') {
-            jsonResponse(['success' => true, 'preview' => oxyfitDangerPreview($db, $scope, $wipeInst), 'scopes' => array_map(static fn($s) => $s['label'], oxyfitDangerScopes())]);
+            jsonResponse(['success' => true, 'preview' => oxyfitDangerPreview($db, $scope, $wipeInst), 'scopes' => array_map(static fn($s) => $s['label'], oxyfitDangerScopes()) + oxyfitDangerSpecialScopes()]);
         }
         $phrase = strtoupper(trim((string)($body['confirmPhrase'] ?? '')));
         $password = (string)($body['rootPassword'] ?? '');
@@ -1750,7 +1752,14 @@ function handleCommsAdminRoutes($path, $method) {
         }
 
         try {
-            $deleted = oxyfitDangerExecute($db, $scope, $wipeInst);
+            if ($isDemoScope) {
+                require_once __DIR__ . '/../../includes/demo_data.php';
+                $demo = oxyfitDemoDelete($db, $wipeInst, 'danger_zone', (string)($user['username'] ?? 'root'));
+                if (empty($demo['success'])) throw new RuntimeException((string)($demo['error'] ?? 'Demo reset failed.'));
+                $deleted = array_map('intval', (array)($demo['deleted'] ?? $demo['removed'] ?? []));
+            } else {
+                $deleted = oxyfitDangerExecute($db, $scope, $wipeInst);
+            }
         } catch (Throwable $e) {
             logAudit('system', 'danger_zone_wipe_failed', 'database', $wipeInst, 'Danger Zone wipe rolled back.', ['scope' => $scope, 'error' => $e->getMessage(), 'backupId' => $backup['backupId']], $user);
             jsonError('Wipe failed and was rolled back. No data was removed. Backup ' . $backup['backupId'] . ' is available.', 500);
@@ -1766,7 +1775,9 @@ function handleCommsAdminRoutes($path, $method) {
             'deleted' => $deleted,
             'totalDeleted' => $total,
             'backupId' => $backup['backupId'],
-            'message' => "Removed {$total} business records. Users, configuration, organisations, branches, audit logs and issued invoices were kept. Backup {$backup['backupId']} was created first.",
+            'message' => $isDemoScope
+                ? "Removed {$total} demo records. Genuine records were not touched. Backup {$backup['backupId']} was created first."
+                : "Removed {$total} business records. Users, configuration, organisations, branches, audit logs, issued invoices, payments received, the ledger, expenses and payroll were kept. Backup {$backup['backupId']} was created first.",
         ]);
     }
 

@@ -72,6 +72,18 @@
 47. **Older log rows keep their original timestamps.** Activity feed rows written before this change may carry local server time; audit rows are UTC.
 48. **Demo retail sales are not seeded.** Sale line items have no organisation column, so they could not be removed safely by the marker-scoped demo cleanup; demo retail revenue is therefore zero until a real sale is recorded.
 
+## 3d. Chunk 5 residuals (security, upgrades, performance, devices)
+
+49. **Many actions still reload the whole dataset in the background.** About 49 older actions refetch `/api/db` after saving. There is no page reload, and overlapping refreshes are merged into one, but the data is not updated component by component.
+50. **Automatic upgrades remain switched on.** The cron job applies a validated newer package only if a currently active ROOT account uploaded it, and runs it through the same checked workflow (backup, maintenance mode, migrations, health checks, rollback). It can be turned off in the deployment console.
+51. **Business dates use the server's local date.** Payment and audit timestamps are now written in UTC; due dates, attendance dates and report periods still follow the server's timezone, and older financial rows may carry a local offset.
+52. **The content security policy still allows inline scripts** (`'unsafe-inline'`), because the interface uses inline event handlers. External scripts are no longer loaded, and every vendored library has a recorded version and integrity hash.
+53. **Browser location cannot prove where a device physically is.** The server checks freshness, accuracy, replay and distance, but a rooted phone or browser developer tools can report a false position. The restriction is a control and an audit trail, not proof. Stored coordinates are rounded to about 100 m and cleared after 90 days.
+54. **No real-time channel.** WebSockets and server-sent events were not added because nothing currently needs sub-second updates. The one-minute cron runs background jobs only, and the version check pauses while the tab is hidden.
+55. **No native apps exist.** The versioned `/api/v1` API and device-registration endpoints are ready for future iOS, Android, Windows and macOS clients, but none has been built.
+56. **Upgrades were tested on fixtures, not production.** The upgrade, maintenance and rollback path is covered by the deployment-engine suite against temporary installations; no production upgrade was run.
+57. **The bulk `POST /api/db` sync is retired (410).** It had no callers. Any external script that used it must switch to the module endpoints.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.

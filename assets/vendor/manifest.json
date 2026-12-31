@@ -23,7 +23,7 @@
       "package": "tailwindcss",
       "version": "3.4.19",
       "purpose": "Compiled utility CSS",
-      "integrity": "sha384-18CE0L7Kb2/sS/0Y4GoKbboAkZFXdzJp6hT5frlUk+9kEucfGqZXBPtZM8Il075+"
+      "integrity": "sha384-SIdoDzGpZRopn5UyoiquUiAs0aqvkwylKDgwlAA43AhIUshwlfS8Plx8IQfcreSD"
     },
     "tailwind-public.css": {
       "package": "tailwindcss",

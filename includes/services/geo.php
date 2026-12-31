@@ -94,10 +94,14 @@ function oxyfitGeoUserAssignments(PDO $db, string $institutionId, string $userId
 function oxyfitGeoActiveException(PDO $db, string $institutionId, string $userId, string $purpose): ?array {
     try {
         $scopeIn = $purpose === 'login' ? "('login','login_and_sales','all')" : "('sales_operation','sales','login_and_sales','all')";
-        $stmt = $db->prepare("SELECT * FROM geo_override_exceptions WHERE institutionId = ? AND userId = ? AND status = 'active' AND expiresAt >= ? AND scope IN {$scopeIn} ORDER BY expiresAt DESC LIMIT 1");
-        $stmt->execute([$institutionId, $userId, date('c')]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $row ?: null;
+        // Expiry is compared as an instant: stored values may carry different UTC offsets.
+        $stmt = $db->prepare("SELECT * FROM geo_override_exceptions WHERE institutionId = ? AND userId = ? AND status = 'active' AND scope IN {$scopeIn} ORDER BY createdAt DESC LIMIT 50");
+        $stmt->execute([$institutionId, $userId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $exp = strtotime((string)$row['expiresAt']);
+            if ($exp !== false && $exp >= time()) return $row;
+        }
+        return null;
     } catch (Throwable $e) {
         return null;
     }
@@ -113,8 +117,8 @@ function oxyfitGeoLogAttempt(PDO $db, array $ctx): string {
                 $ctx['userId'] ?? null,
                 $ctx['locationId'] ?? null,
                 $ctx['purpose'] ?? 'login',
-                $ctx['latitude'] ?? null,
-                $ctx['longitude'] ?? null,
+                oxyfitGeoCoarse($ctx['latitude'] ?? null),
+                oxyfitGeoCoarse($ctx['longitude'] ?? null),
                 $ctx['accuracyMeters'] ?? null,
                 $ctx['distanceMeters'] ?? null,
                 $ctx['method'] ?? 'browser_geolocation',
@@ -362,4 +366,117 @@ function oxyfitGeoGrantConsent(PDO $db, array $user, string $version = '2026-12'
         ->execute([$now, $version, $now, $instId, $userId]);
     logAudit('geolocation', 'consent_granted', 'user', $userId, "Location processing consent recorded (v{$version}).", ['version' => $version, 'purpose' => $purpose], $user);
     return ['consentVersion' => $version, 'grantedAt' => $now];
+}
+
+/**
+ * Stored coordinates are rounded to 3 decimals (about 110 m). The distance decision is made on the
+ * precise reading before storage; the audit trail only needs the distance, accuracy and rough area.
+ */
+function oxyfitGeoCoarse($value): ?float {
+    return is_numeric($value) ? round((float)$value, 3) : null;
+}
+
+const OXYFIT_GEO_COORDINATE_RETENTION_DAYS = 90;
+const OXYFIT_GEO_EXCEPTION_REQUEST_WINDOW_SECONDS = 900;
+
+/** Clears stored coordinates older than the retention period; the audit rows themselves are kept. */
+function oxyfitGeoPurgeOldCoordinates(PDO $db): int {
+    $cutoff = gmdate('c', time() - OXYFIT_GEO_COORDINATE_RETENTION_DAYS * 86400);
+    $st = $db->prepare("UPDATE geo_validation_log SET latitude = NULL, longitude = NULL WHERE createdAt < ? AND (latitude IS NOT NULL OR longitude IS NOT NULL)");
+    $st->execute([$cutoff]);
+    return $st->rowCount();
+}
+
+/**
+ * A salesperson refused at sign-in asks for an exception. The validation id is only returned after the
+ * password was verified, so it identifies the requester without a session; it must belong to a denied
+ * login attempt from the last 15 minutes and can be used once.
+ */
+function oxyfitGeoExceptionRequestCreate(PDO $db, string $validationId, string $reason): array {
+    $reason = trim(preg_replace('/\s+/', ' ', strip_tags($reason)));
+    if (mb_strlen($reason) < 10 || mb_strlen($reason) > 500) throw new InvalidArgumentException('Explain the reason in 10 to 500 characters.');
+    $st = $db->prepare("SELECT * FROM geo_validation_log WHERE id = ? LIMIT 1");
+    $st->execute([$validationId]);
+    $log = $st->fetch(PDO::FETCH_ASSOC);
+    $created = $log ? strtotime((string)$log['createdAt']) : false;
+    if (!$log || (string)$log['purpose'] !== 'login' || in_array((string)$log['result'], ['allowed', 'override'], true)
+        || $created === false || time() - $created > OXYFIT_GEO_EXCEPTION_REQUEST_WINDOW_SECONDS || empty($log['userId'])) {
+        throw new InvalidArgumentException('This sign-in attempt cannot be used for an exception request. Sign in again and request it straight after the refusal.');
+    }
+    $dup = $db->prepare("SELECT id, status FROM geo_exception_requests WHERE validationId = ? LIMIT 1");
+    $dup->execute([$validationId]);
+    if ($existing = $dup->fetch(PDO::FETCH_ASSOC)) return ['id' => (string)$existing['id'], 'status' => (string)$existing['status'], 'duplicate' => true];
+    $instId = (string)$log['institutionId'];
+    $userId = (string)$log['userId'];
+    $pending = $db->prepare("SELECT COUNT(*) FROM geo_exception_requests WHERE institutionId = ? AND userId = ? AND status = 'pending'");
+    $pending->execute([$instId, $userId]);
+    if ((int)$pending->fetchColumn() >= 3) throw new InvalidArgumentException('You already have pending exception requests. Ask your manager to review them.');
+    $u = $db->prepare("SELECT id, username, name, role, branchId FROM users WHERE id = ? AND institutionId = ? LIMIT 1");
+    $u->execute([$userId, $instId]);
+    $requester = $u->fetch(PDO::FETCH_ASSOC);
+    if (!$requester) throw new InvalidArgumentException('This sign-in attempt cannot be used for an exception request.');
+    $id = generateUuid('geoexc');
+    $now = gmdate('c');
+    $db->prepare("INSERT INTO geo_exception_requests (id, institutionId, userId, branchId, validationId, purpose, reason, status, distanceMeters, accuracyMeters, ipAddress, requestedAt) VALUES (?, ?, ?, ?, ?, 'login', ?, 'pending', ?, ?, ?, ?)")
+        ->execute([$id, $instId, $userId, (string)($requester['branchId'] ?? ''), $validationId, $reason, $log['distanceMeters'], $log['accuracyMeters'], getClientIp(), $now]);
+    logAudit('geolocation', 'exception_requested', 'geo_exception_request', $id, "Location exception requested by @{$requester['username']}: {$reason}",
+        ['validationId' => $validationId, 'distanceMeters' => $log['distanceMeters'], 'reason' => (string)$log['reason']],
+        ['id' => $userId, 'username' => (string)$requester['username'], 'name' => (string)$requester['name'], 'role' => (string)$requester['role']], $instId, (string)($requester['branchId'] ?? ''));
+    return ['id' => $id, 'status' => 'pending', 'duplicate' => false];
+}
+
+function oxyfitGeoExceptionRequestList(PDO $db, array $user, string $status = 'pending'): array {
+    $instId = (string)($user['institutionId'] ?? 'inst_default');
+    $params = [$instId];
+    $where = 'r.institutionId = ?';
+    if ($status !== 'all') {
+        $where .= ' AND r.status = ?';
+        $params[] = in_array($status, ['pending', 'approved', 'rejected'], true) ? $status : 'pending';
+    }
+    $st = $db->prepare("SELECT r.id, r.userId, r.branchId, r.reason, r.status, r.distanceMeters, r.accuracyMeters, r.requestedAt, r.decidedAt, r.decisionNote, r.overrideExpiresAt,
+            u.name AS userName, u.username, d.name AS decidedByName
+        FROM geo_exception_requests r LEFT JOIN users u ON u.id = r.userId LEFT JOIN users d ON d.id = r.decidedBy
+        WHERE {$where} ORDER BY r.requestedAt DESC LIMIT 200");
+    $st->execute($params);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    return array_values(array_filter($rows, static fn($r) => (string)$r['branchId'] === '' || getBranchAccessError($user, (string)$r['branchId'], $instId) === null));
+}
+
+function oxyfitGeoExceptionRequestDecide(PDO $db, array $user, string $id, string $decision, array $body): array {
+    $instId = (string)($user['institutionId'] ?? 'inst_default');
+    if (!in_array($decision, ['approve', 'reject'], true)) throw new InvalidArgumentException('Unknown decision.');
+    $st = $db->prepare("SELECT * FROM geo_exception_requests WHERE id = ? AND institutionId = ? LIMIT 1");
+    $st->execute([$id, $instId]);
+    $req = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$req) throw new RuntimeException('Exception request not found.');
+    if ((string)$req['branchId'] !== '' && getBranchAccessError($user, (string)$req['branchId'], $instId) !== null) throw new RuntimeException('Exception request not found.');
+    if ((string)$req['userId'] === (string)($user['id'] ?? '')) throw new RuntimeException('403 Forbidden. You cannot decide your own exception request.');
+    if ($req['status'] !== 'pending') throw new InvalidArgumentException('This request has already been decided.');
+    $note = trim(oxyfitSafeText($body['note'] ?? '', 500));
+    $now = gmdate('c');
+    $overrideId = null;
+    $expiresAt = null;
+    if ($decision === 'approve') {
+        $hours = (int)($body['hours'] ?? 8);
+        if ($hours < 1 || $hours > 72) throw new InvalidArgumentException('Approve the exception for 1 to 72 hours.');
+        $expiresAt = gmdate('c', time() + $hours * 3600);
+        $overrideId = generateUuid('geoovr');
+    } elseif (mb_strlen($note) < 3) {
+        throw new InvalidArgumentException('Give a short reason for rejecting the request.');
+    }
+    $status = $decision === 'approve' ? 'approved' : 'rejected';
+    dbRunInTransactionOn($db, function (PDO $tx) use ($id, $status, $user, $now, $note, $overrideId, $expiresAt, $instId, $req) {
+        $upd = $tx->prepare("UPDATE geo_exception_requests SET status = ?, decidedBy = ?, decidedAt = ?, decisionNote = ?, overrideId = ?, overrideExpiresAt = ? WHERE id = ? AND status = 'pending'");
+        $upd->execute([$status, (string)($user['id'] ?? ''), $now, $note, $overrideId, $expiresAt, $id]);
+        if ($upd->rowCount() !== 1) throw new InvalidArgumentException('This request has already been decided.');
+        if ($overrideId !== null) {
+            $tx->prepare("INSERT INTO geo_override_exceptions (id, institutionId, userId, grantedBy, reason, scope, expiresAt, status, createdAt) VALUES (?, ?, ?, ?, ?, 'login', ?, 'active', ?)")
+                ->execute([$overrideId, $instId, $req['userId'], (string)($user['id'] ?? ''), 'Exception request ' . $id . ': ' . $req['reason'] . ($note !== '' ? ' — ' . $note : ''), $expiresAt, $now]);
+        }
+    });
+    logAudit('geolocation', 'exception_' . $status, 'geo_exception_request', $id,
+        "Location exception request {$status}" . ($expiresAt ? " until {$expiresAt}" : '') . ($note !== '' ? ": {$note}" : '.'),
+        ['before' => ['status' => 'pending'], 'after' => ['status' => $status, 'overrideId' => $overrideId, 'expiresAt' => $expiresAt], 'requesterId' => $req['userId']],
+        $user, $instId, (string)($req['branchId'] ?? ''));
+    return ['id' => $id, 'status' => $status, 'overrideId' => $overrideId, 'expiresAt' => $expiresAt];
 }

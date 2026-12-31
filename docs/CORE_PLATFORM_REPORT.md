@@ -200,6 +200,18 @@ The public IP display was removed. The live clock is plain bottom-right text `UT
 - **Logs — Done** (section 22).
 - **Demo data — Done.** 20 categories; the zero income was caused by demo ledger rows using an entry type the reports ignore. Demo rows stay marker-scoped and are removed without touching genuine records.
 
+## 31. Chunk 5: security, upgrades, performance and devices
+
+- **Security policies — Done.** Defaults are stored once at installation, never reset by updates, and changed only through recorded migrations.
+- **Danger Zone — Done.** Scoped resets (CRM, members, finance, operations, logs, demo) keep paid financial records, the ledger, expenses, salaries, redemptions, invoiced PT sessions and the audit trail; the schema, users, configuration and organisations are never touched.
+- **Versioning and upgrades — Done, fixture-tested.** The version bump is retired; upgrades are ROOT-only with maintenance mode, cache reset, per-organisation status and rollback. No production upgrade was run.
+- **Refreshes — Partial.** Overlapping refreshes are merged and hidden tabs stop polling, but about 49 actions still refetch the whole dataset (Known Limitations 49).
+- **Login page — Done.** No IP or server details; UTC clock; financial timestamps in UTC.
+- **Devices — Web done; native apps not built.** The UI audit covers phone, tablet and desktop; `/api/v1` is ready for future clients.
+- **Performance and dependencies — Done.** No CDN scripts; pinned Tailwind build; vendored libraries with SRI; 0 known vulnerabilities in the bridge and build dependencies.
+- **Security review — Done for this pass.** The retired bulk sync was the main finding; dynamic SQL sorting is whitelisted and route errors are sanitised.
+- **Sales location sign-in — Done in code.** 2 km server-side check with manager exception workflow; not field-tested on physical devices.
+
 ---
 
 ## Defects found and fixed during verification

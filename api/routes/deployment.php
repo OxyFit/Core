@@ -260,7 +260,7 @@ function handleDeploymentRoutes($path, $method) {
             'logs' => oxyfitDeploymentRouteLogs($opts),
             'autoUpgrade' => [
                 'enabled' => true,
-                'policy' => 'Newer validated release packages are automatically previewed and applied through the verified deployment workflow whenever the installation is healthy and all checks pass.',
+                'policy' => 'A release package uploaded by a ROOT user is applied automatically, on that user\'s behalf, through the verified deployment workflow (backup, maintenance mode, migrations, health checks, rollback) when the installation is healthy and all checks pass.',
                 'pending' => $pendingAutoUpgrade,
             ],
             'limits' => [

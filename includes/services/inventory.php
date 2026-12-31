@@ -80,7 +80,7 @@ function oxyfitInvStockQty(PDO $db, string $instId, string $branchId, string $pr
  * Returns the new balance. Never allows the balance to go below zero.
  */
 function oxyfitInvMove(PDO $db, string $instId, string $branchId, array $product, float $delta, string $type, ?string $refType, ?string $refId, ?array $actor, float $unitCost = 0, string $note = ''): float {
-    $now = date('c');
+    $now = gmdate('c');
     $productId = (string)$product['id'];
     $upd = $db->prepare("UPDATE inventory_stock SET quantity = quantity + ?, updatedAt = ? WHERE institutionId = ? AND branchId = ? AND productId = ? AND quantity + ? >= 0");
     $upd->execute([$delta, $now, $instId, $branchId, $productId, $delta]);
@@ -141,7 +141,7 @@ function oxyfitInvProductSave(PDO $db, array $user, array $body): array {
     $status = strtolower(trim((string)($body['status'] ?? ($existing['status'] ?? 'active'))));
     if (!in_array($status, ['active', 'inactive'], true)) $status = 'active';
     $desc = substr(trim((string)($body['description'] ?? ($existing['description'] ?? ''))), 0, 2000);
-    $now = date('c');
+    $now = gmdate('c');
     $fields = ['sku' => $sku, 'name' => $name, 'category' => $category, 'unit' => $unit, 'salePrice' => $sale, 'costPrice' => $cost, 'taxRate' => $tax, 'hsnCode' => $hsn ?: null, 'reorderLevel' => $reorder, 'vendorId' => $vendorId ?: null, 'description' => $desc ?: null, 'status' => $status];
     if ($existing) {
         $before = array_intersect_key($existing, $fields);
@@ -309,7 +309,7 @@ function oxyfitInvPurchaseCreate(PDO $db, array $user, array $body): array {
     $purchase = dbRunInTransaction(function (PDO $tx) use ($instId, $branch, $vendorId, $vendorName, $date, $items, $subtotal, $tax, $total, $body, $user, $recordExpense) {
         $id = generateUuid('pur');
         $no = oxyfitInvNextNo($tx, 'inventory_purchases', 'purchaseNo', $instId, 'PUR');
-        $now = date('c');
+        $now = gmdate('c');
         $tx->prepare("INSERT INTO inventory_purchases (id, institutionId, branchId, purchaseNo, vendorId, vendorName, supplierInvoiceRef, purchaseDate, status, subtotal, taxAmount, total, notes, createdBy, createdByName, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([$id, $instId, $branch, $no, $vendorId ?: null, $vendorName, substr(trim((string)($body['supplierInvoiceRef'] ?? '')), 0, 80) ?: null, $date, $subtotal, $tax, $total, substr(trim((string)($body['notes'] ?? '')), 0, 1000) ?: null, $user['id'] ?? null, $user['name'] ?? null, $now, $now]);
         foreach ($items as $i) {
@@ -348,7 +348,7 @@ function oxyfitInvPurchaseCancel(PDO $db, array $user, string $id, string $reaso
     if ($p['status'] !== 'received') throw new InvalidArgumentException('Only received purchases can be cancelled.');
     dbRunInTransaction(function (PDO $tx) use ($instId, $p, $user, $reason) {
         $claim = $tx->prepare("UPDATE inventory_purchases SET status = 'cancelled', cancelReason = ?, updatedAt = ? WHERE id = ? AND status = 'received'");
-        $claim->execute([$reason, date('c'), $p['id']]);
+        $claim->execute([$reason, gmdate('c'), $p['id']]);
         if ($claim->rowCount() !== 1) throw new InvalidArgumentException('This purchase was already cancelled.');
         foreach ($p['items'] as $i) {
             $prod = oxyfitInvProductLoad($tx, $instId, $i['productId']);
@@ -418,7 +418,7 @@ function oxyfitInvTransferCreate(PDO $db, array $user, array $body): array {
             oxyfitInvMove($tx, $instId, $to, $i['product'], $i['quantity'], 'transfer_in', 'transfer', $id, $user, (float)$i['product']['costPrice'], "{$no} from {$from}");
         }
         $tx->prepare("INSERT INTO inventory_transfers (id, institutionId, transferNo, fromBranchId, toBranchId, status, itemsJson, notes, createdBy, createdByName, createdAt) VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?)")
-            ->execute([$id, $instId, $no, $from, $to, json_encode(array_map(fn($i) => ['productId' => $i['product']['id'], 'name' => $i['product']['name'], 'sku' => $i['product']['sku'], 'quantity' => $i['quantity']], $items)), substr(trim((string)($body['notes'] ?? '')), 0, 1000) ?: null, $user['id'] ?? null, $user['name'] ?? null, date('c')]);
+            ->execute([$id, $instId, $no, $from, $to, json_encode(array_map(fn($i) => ['productId' => $i['product']['id'], 'name' => $i['product']['name'], 'sku' => $i['product']['sku'], 'quantity' => $i['quantity']], $items)), substr(trim((string)($body['notes'] ?? '')), 0, 1000) ?: null, $user['id'] ?? null, $user['name'] ?? null, gmdate('c')]);
         return ['id' => $id, 'transferNo' => $no];
     });
     logAudit('inventory', 'stock_transferred', 'inventory_transfer', $res['id'], "Transferred stock {$res['transferNo']} from {$from} to {$to}.", ['after' => ['lines' => count($items)]], $user, $instId, $from);
@@ -488,7 +488,7 @@ function oxyfitInvSaleCreate(PDO $db, array $user, array $body): array {
             }
             $led = postLedgerEntry($tx, ['institutionId' => $instId, 'branchId' => $branch, 'entryType' => 'credit', 'category' => 'Retail Sales', 'sourceType' => 'retail_sale', 'sourceId' => $no, 'referenceKey' => "invsale:{$id}", 'description' => "Retail sale {$no}", 'partyName' => $customerName ?: 'Walk-in customer', 'paymentMethod' => $method, 'amount' => $total, 'createdBy' => $user['username'] ?? 'system']);
             $tx->prepare("INSERT INTO inventory_sales (id, institutionId, branchId, saleNo, customerName, studentId, paymentMethod, subtotal, discount, taxAmount, total, costTotal, status, ledgerEntryId, notes, createdBy, createdByName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?)")
-                ->execute([$id, $instId, $branch, $no, $customerName ?: null, $studentId ?: null, $method, $subtotal, $manual, $tax, $total, round($cost, 2), $led['id'] ?? null, substr(trim((string)($body['notes'] ?? '')), 0, 500) ?: null, $user['id'] ?? null, $user['name'] ?? null, date('c')]);
+                ->execute([$id, $instId, $branch, $no, $customerName ?: null, $studentId ?: null, $method, $subtotal, $manual, $tax, $total, round($cost, 2), $led['id'] ?? null, substr(trim((string)($body['notes'] ?? '')), 0, 500) ?: null, $user['id'] ?? null, $user['name'] ?? null, gmdate('c')]);
             return ['id' => $id, 'saleNo' => $no];
         });
     } catch (Throwable $e) {
@@ -521,7 +521,7 @@ function oxyfitInvSaleVoid(PDO $db, array $user, string $id, string $reason): ar
     if ($s['status'] !== 'completed') throw new InvalidArgumentException('Only completed sales can be voided.');
     dbRunInTransaction(function (PDO $tx) use ($instId, $s, $user, $reason) {
         $claim = $tx->prepare("UPDATE inventory_sales SET status = 'voided', voidReason = ?, voidedBy = ?, voidedAt = ? WHERE id = ? AND status = 'completed'");
-        $claim->execute([$reason, $user['id'] ?? null, date('c'), $s['id']]);
+        $claim->execute([$reason, $user['id'] ?? null, gmdate('c'), $s['id']]);
         if ($claim->rowCount() !== 1) throw new InvalidArgumentException('This sale was already voided.');
         foreach ($s['items'] as $i) {
             $prod = oxyfitInvProductLoad($tx, $instId, $i['productId']);
@@ -620,7 +620,7 @@ function oxyfitEquipSave(PDO $db, array $user, array $body): array {
         'warrantyUntil' => trim((string)($body['warrantyUntil'] ?? ($ex['warrantyUntil'] ?? ''))) ?: null,
         'maintenanceIntervalDays' => $interval, 'nextMaintenanceAt' => $next ?: null,
     ];
-    $now = date('c');
+    $now = gmdate('c');
     if ($ex) {
         $sets = implode(', ', array_map(fn($k) => "{$k} = ?", array_keys($fields)));
         $db->prepare("UPDATE equipment_assets SET {$sets}, updatedAt = ? WHERE id = ? AND institutionId = ?")->execute(array_merge(array_values($fields), [$now, $ex['id'], $instId]));
@@ -674,7 +674,7 @@ function oxyfitEquipAllocate(PDO $db, array $user, string $id, array $body): arr
     $toBranch = trim((string)($body['toBranchId'] ?? '')) !== '' ? oxyfitInvBranch($db, $user, $body['toBranchId']) : $a['branchId'];
     $toLocation = substr(trim((string)($body['toLocation'] ?? '')), 0, 120);
     if ($toBranch === $a['branchId'] && $toLocation === (string)($a['location'] ?? '')) throw new InvalidArgumentException('Choose a different branch or location.');
-    $now = date('c');
+    $now = gmdate('c');
     dbRunInTransaction(function (PDO $tx) use ($a, $toBranch, $toLocation, $instId, $user, $body, $now) {
         $tx->prepare("UPDATE equipment_assets SET branchId = ?, location = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")->execute([$toBranch, $toLocation ?: null, $now, $a['id'], $instId]);
         $tx->prepare("INSERT INTO equipment_allocations (id, institutionId, assetId, fromBranchId, toBranchId, fromLocation, toLocation, note, actorId, actorName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -689,7 +689,7 @@ function oxyfitEquipRetire(PDO $db, array $user, string $id, string $reason): ar
     $a = oxyfitEquipLoad($db, $user, $id);
     if (trim($reason) === '') throw new InvalidArgumentException('Give a reason for retiring the equipment.');
     $db->prepare("UPDATE equipment_assets SET status = 'retired', notes = ?, updatedAt = ? WHERE id = ? AND institutionId = ?")
-        ->execute([trim(((string)($a['notes'] ?? '')) . "\nRetired " . date('Y-m-d') . ': ' . trim($reason)), date('c'), $a['id'], $instId]);
+        ->execute([trim(((string)($a['notes'] ?? '')) . "\nRetired " . date('Y-m-d') . ': ' . trim($reason)), gmdate('c'), $a['id'], $instId]);
     logAudit('equipment', 'equipment_retired', 'equipment', $a['id'], "Retired {$a['name']} ({$a['assetCode']}): {$reason}", ['before' => ['status' => $a['status']], 'after' => ['status' => 'retired']], $user, $instId, $a['branchId']);
     return oxyfitEquipLoad($db, $user, $a['id']);
 }
@@ -702,7 +702,7 @@ function oxyfitEquipMaintenanceSchedule(PDO $db, array $user, string $assetId, a
     $date = trim((string)($body['scheduledFor'] ?? ''));
     if (!oxyfitIsValidYmdDate($date)) throw new InvalidArgumentException('Choose the scheduled date.');
     $id = generateUuid('mnt');
-    $now = date('c');
+    $now = gmdate('c');
     $db->prepare("INSERT INTO equipment_maintenance (id, institutionId, branchId, assetId, maintenanceType, scheduledFor, status, vendorId, notes, createdBy, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?)")
         ->execute([$id, $instId, $a['branchId'], $a['id'], $type, $date, trim((string)($body['vendorId'] ?? '')) ?: null, substr(trim((string)($body['notes'] ?? '')), 0, 1000) ?: null, $user['id'] ?? null, $now, $now]);
     if (empty($a['nextMaintenanceAt']) || $date < $a['nextMaintenanceAt']) {
@@ -727,7 +727,7 @@ function oxyfitEquipMaintenanceComplete(PDO $db, array $user, string $maintenanc
     $cond = strtolower(trim((string)($body['conditionStatus'] ?? 'good')));
     if (!in_array($cond, OXYFIT_EQUIP_CONDITIONS, true)) throw new InvalidArgumentException('Choose a valid condition.');
     $today = date('Y-m-d');
-    $now = date('c');
+    $now = gmdate('c');
     $interval = (int)($a['maintenanceIntervalDays'] ?? 0);
     $next = $interval > 0 ? date('Y-m-d', strtotime("{$today} +{$interval} days")) : null;
     dbRunInTransaction(function (PDO $tx) use ($m, $a, $cost, $cond, $body, $user, $now, $next, $instId) {

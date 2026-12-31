@@ -47,7 +47,8 @@ $wfStats = ['scheduledExecuted' => 0];
 $demoStats = ['ran' => false, 'skipped' => true, 'status' => 'idle', 'message' => ''];
 $autoUpgradeStats = ['status' => 'skipped', 'message' => 'Installation is not ready for automatic upgrade.'];
 
-if ($db) {
+$maintenanceActive = !empty(oxyfitMaintenanceStatus()['active']);
+if ($db && !$maintenanceActive) {
     try {
         $wfStats = runScheduledWorkflows($db);
         $jobStats = processPendingJobs($db, 50);
@@ -78,6 +79,12 @@ if ($db) {
             }
         } catch (Throwable $t) {
             error_log('[Cron CRM Error] ' . $t->getMessage());
+        }
+        try {
+            require_once __DIR__ . '/../includes/services/geo.php';
+            oxyfitGeoPurgeOldCoordinates($db);
+        } catch (Throwable $t) {
+            error_log('[Cron Geo Retention] ' . $t->getMessage());
         }
         $demoNote = !empty($demoStats['ran'])
             ? " demo restore: {$demoStats['status']} ({$demoStats['message']})"

@@ -1148,6 +1148,23 @@ function handlePublicRoutes($path, $method) {
     }
 
     // Public website Bug Tracker submission (stored privately; never exposes internal reports)
+    if ($path === '/public/geo/exception-request' && $method === 'POST') {
+        if (!checkRateLimit('geo_exception_request:' . getClientIp(), 5, 900)) {
+            jsonError('Too many requests. Please wait a few minutes and try again.', 429);
+        }
+        if (!$db) jsonError('Database unavailable.', 503);
+        require_once __DIR__ . '/../../includes/services/geo.php';
+        $body = getJsonBody();
+        try {
+            $res = oxyfitGeoExceptionRequestCreate($db, (string)($body['validationId'] ?? ''), (string)($body['reason'] ?? ''));
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 400);
+        }
+        jsonResponse(['success' => true, 'status' => $res['status'], 'message' => $res['duplicate']
+            ? 'This request was already sent. Your manager will review it.'
+            : 'Request sent. Your manager will review it; sign in again once it is approved.']);
+    }
+
     if ($path === '/public/bug-report' && $method === 'POST') {
         if (!checkRateLimit('public_bug_report:' . getClientIp(), 6, 600)) {
             jsonError('Too many reports submitted. Please wait a few minutes and try again.', 429);

@@ -360,7 +360,20 @@ async function apiFetch(url, options = {}) {
       handleSessionExpired(reason);
     }
   }
+  if (res.status === 503) {
+    try {
+      const d = await res.clone().json();
+      if (d && d.code === 'maintenance') showMaintenanceNotice(d.error);
+    } catch (e) {}
+  }
   return res;
+}
+
+let _maintenanceNoticeAt = 0;
+function showMaintenanceNotice(message) {
+  if (Date.now() - _maintenanceNoticeAt < 60000) return;
+  _maintenanceNoticeAt = Date.now();
+  showToast(message || 'OxyFit is being upgraded. Please try again in a few minutes.', 'warning');
 }
 
 async function fetchWithRetry(url, options = {}, retries = 2, delay = 400) {
@@ -2132,6 +2145,50 @@ window.oxyfitAcceptLoginGeoConsent = async function () {
   return window.handleLoginSubmit();
 };
 
+function showLoginGeoException(validationId) {
+  const panel = document.getElementById('login-geo-exception');
+  if (!panel || !validationId) return;
+  document.getElementById('login-geo-exception-validation').value = validationId;
+  const status = document.getElementById('login-geo-exception-status');
+  if (status) { status.textContent = ''; status.classList.add('hidden'); }
+  const btn = document.getElementById('btn-login-geo-exception');
+  if (btn) btn.disabled = false;
+  panel.classList.remove('hidden');
+}
+
+window.oxyfitRequestGeoException = async function () {
+  const validationId = String(document.getElementById('login-geo-exception-validation')?.value || '');
+  const reason = String(document.getElementById('login-geo-exception-reason')?.value || '').trim();
+  const status = document.getElementById('login-geo-exception-status');
+  const btn = document.getElementById('btn-login-geo-exception');
+  const say = (msg, ok) => {
+    if (!status) return;
+    status.textContent = msg;
+    status.className = 'text-[11px] font-semibold ' + (ok ? 'text-emerald-700' : 'text-rose-700');
+  };
+  if (reason.length < 10) { say('Explain the reason in at least 10 characters.', false); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(getApiUrl('/api/public/geo/exception-request'), {
+      method: 'POST',
+      headers: withCsrfHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify({ validationId, reason })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.success) {
+      say((data && data.error) || 'The request could not be sent.', false);
+      if (btn) btn.disabled = false;
+      return;
+    }
+    say(data.message || 'Request sent.', true);
+  } catch (e) {
+    say('The request could not be sent. Check your connection and try again.', false);
+    if (btn) btn.disabled = false;
+  }
+};
+
 async function performLogin(username, password, mfaCode) {
   if (_loginInFlight) return false;
   const userVal = String(username || '').trim();
@@ -2212,10 +2269,12 @@ async function performLogin(username, password, mfaCode) {
             continue;
           } catch (geoErr) {
             showLoginError(geoErr.message || 'Location access is required to sign in.');
+            showLoginGeoException(data.validationId);
             return false;
           }
         }
         showLoginError(data.error || 'Access denied by location policy.');
+        showLoginGeoException(data.validationId);
         return false;
       }
       break;
@@ -2231,6 +2290,7 @@ async function performLogin(username, password, mfaCode) {
     if (res.ok && data && data.success && data.token && data.user) {
       _loginGeoConsentAccepted = false;
       geoNotice?.classList.add('hidden');
+      document.getElementById('login-geo-exception')?.classList.add('hidden');
       if (mfaWrap) mfaWrap.classList.add('hidden');
       const tok = document.getElementById('login-mfa-token');
       if (tok) tok.value = '';
@@ -3345,7 +3405,25 @@ function showLightbox(opts = {}) {
 // ==========================================
 // DATABASE LOAD & SAVE
 // ==========================================
-async function loadDatabase() {
+// Callers that arrive while a load is running share one follow-up load that starts after it,
+// so a caller never receives data fetched before its own write.
+let _loadDatabaseInFlight = null;
+let _loadDatabaseQueued = null;
+function loadDatabase() {
+  if (!_loadDatabaseInFlight) {
+    _loadDatabaseInFlight = loadDatabaseOnce().finally(() => { _loadDatabaseInFlight = null; });
+    return _loadDatabaseInFlight;
+  }
+  if (!_loadDatabaseQueued) {
+    _loadDatabaseQueued = _loadDatabaseInFlight.catch(() => {}).then(() => {
+      _loadDatabaseQueued = null;
+      return loadDatabase();
+    });
+  }
+  return _loadDatabaseQueued;
+}
+
+async function loadDatabaseOnce() {
   const token = localStorage.getItem('oxyfit_token') || sessionStorage.getItem('oxyfit_token');
   if (!token) return;
   setLoadingState(true);
@@ -3420,23 +3498,6 @@ function applyLoadedData(data) {
   populateContextSwitchers();
   updateDynamicBrandingUI();
   if (typeof loadAdminIdFormatsForm === 'function') loadAdminIdFormatsForm();
-}
-
-async function saveDatabase() {
-  if (isMemberPortalRole(appState.userRole)) return;
-  if (syncChannel) syncChannel.postMessage({ type: 'OxyFit_DB_UPDATE', payload: appState });
-  try {
-    await apiFetch('/api/db', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        config: appState.config,
-        students: appState.students,
-        attendance: appState.attendance,
-        beltExams: appState.beltExams
-      })
-    });
-  } catch (e) {}
 }
 
 function setupSyncChannel() {
@@ -3876,6 +3937,13 @@ function updateSidebarNavHighlight(tabId, adminSec, memberSec = appState.activeM
   }
   applySidebarGroups();
 }
+
+/** Opens the signed-in user's home view in place (no page reload). */
+window.goHome = function () {
+  if (isMemberPortalRole(appState.userRole)) switchMemberSection('profile', true);
+  else if (isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole)) switchTab('admin-dashboard', true);
+  else switchTab(getFirstAllowedTabForRole(appState.userRole), true);
+};
 
 function switchTab(tabId, pushHistory = true, options = {}) {
   let pendingFinSubTab = null;
@@ -11026,6 +11094,7 @@ window.triggerSystemUpdateSnackbar = async function (info = null) {
 };
 window.dismissUpdateSnackbar = () => document.getElementById('update-notification-snackbar')?.classList.add('hidden');
 setInterval(() => {
+  if (document.hidden) return;
   fetch(getApiUrl('/api/version')).then(r => r.json()).then(d => {
     if (!d) return;
     const verChanged = d.version && window.activeServerVersion && window.activeServerVersion !== String(d.version).replace(/^v/i, '');
@@ -12068,6 +12137,10 @@ window.loadDangerWipePreview = async function () {
     const own = appState.currentUser?.institutionId;
     if (own && insts.some(i => i.id === own)) instSel.value = own;
   }
+  const allOpt = instSel.querySelector('option[value="all"]');
+  const isDemoScope = (document.getElementById('wipe-scope')?.value || '') === 'demo';
+  if (allOpt) allOpt.disabled = isDemoScope;
+  if (isDemoScope && instSel.value === 'all' && instSel.options.length > 1) instSel.selectedIndex = 0;
   box.textContent = 'Calculating impact…';
   try {
     const res = await apiFetch('/api/admin/danger-wipe/preview', {
@@ -12078,9 +12151,10 @@ window.loadDangerWipePreview = async function () {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) { box.textContent = data.error || 'Could not calculate the impact.'; return; }
     const p = data.preview;
-    const rows = p.tables.filter(t => t.rows > 0 || t.skipped).map(t =>
-      `<li><code>${escHtml(t.table)}</code>: ${t.skipped ? `<span class="text-slate-500">${escHtml(t.skipped)}</span>` : `<strong>${t.rows.toLocaleString()}</strong> rows`}</li>`).join('');
+    const rows = p.tables.filter(t => t.rows > 0 || t.kept > 0 || t.skipped).map(t =>
+      `<li><code>${escHtml(t.table)}</code>: ${t.skipped ? `<span class="text-slate-500">${escHtml(t.skipped)}</span>` : `<strong>${t.rows.toLocaleString()}</strong> rows${t.kept ? ` <span class="text-slate-600">(${t.kept.toLocaleString()} kept as legal records)</span>` : ''}`}</li>`).join('');
     box.innerHTML = `<strong class="block font-semibold mb-1">${p.totalRows.toLocaleString()} records will be removed (${escHtml(p.scopeLabel)}).</strong>` +
+      (p.totalKept ? `<p class="mb-1">${p.totalKept.toLocaleString()} records in these tables are legally required and will be kept.</p>` : '') +
       (rows ? `<ul class="list-disc pl-5 space-y-0.5">${rows}</ul>` : '<p>No matching records.</p>') +
       `<strong class="block font-semibold mt-2 text-slate-800">Always kept:</strong><ul class="list-disc pl-5 space-y-0.5 text-slate-700">${p.retained.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>`;
   } catch (e) {

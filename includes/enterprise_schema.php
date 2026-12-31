@@ -82,6 +82,7 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     $tables['user_geo_assignments'] = "CREATE TABLE IF NOT EXISTS user_geo_assignments (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, locationId {$v()} NOT NULL, branchId {$v()} DEFAULT 'HQ', maxRadiusMeters {$int} DEFAULT 2000, enforceLogin {$int} DEFAULT 1, enforceSalesOps {$int} DEFAULT 1, consentGivenAt {$v(40)} NULL, consentVersion {$v(20)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', assignedBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
     $tables['geo_validation_log'] = "CREATE TABLE IF NOT EXISTS geo_validation_log (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NULL, locationId {$v()} NULL, purpose {$v(40)} NOT NULL DEFAULT 'login', latitude {$dec} NULL, longitude {$dec} NULL, accuracyMeters {$dec} NULL, distanceMeters {$dec} NULL, method {$v(60)} DEFAULT 'browser_geolocation', confidence {$v(30)} DEFAULT 'medium', result {$v(30)} NOT NULL DEFAULT 'denied', reason {$v(240)} NULL, ipAddress {$v(80)} NULL, deviceHash {$v(120)} NULL, clientTimestamp {$v(60)} NULL, serverTimestamp {$v(40)} NULL, payloadHash {$v(100)} NULL, createdAt {$v(40)} NULL){$suffix}";
     $tables['geo_override_exceptions'] = "CREATE TABLE IF NOT EXISTS geo_override_exceptions (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, grantedBy {$v()} NULL, reason TEXT NOT NULL, scope {$v(40)} DEFAULT 'login_and_sales', expiresAt {$v(40)} NOT NULL, status {$v(30)} NOT NULL DEFAULT 'active', revokedBy {$v()} NULL, revokedAt {$v(40)} NULL, createdAt {$v(40)} NULL){$suffix}";
+    $tables['geo_exception_requests'] = "CREATE TABLE IF NOT EXISTS geo_exception_requests (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, branchId {$v()} NULL, validationId {$v()} NOT NULL, purpose {$v(40)} NOT NULL DEFAULT 'login', reason TEXT NOT NULL, status {$v(20)} NOT NULL DEFAULT 'pending', distanceMeters {$dec} NULL, accuracyMeters {$dec} NULL, ipAddress {$v(80)} NULL, requestedAt {$v(40)} NOT NULL, decidedBy {$v()} NULL, decidedAt {$v(40)} NULL, decisionNote TEXT NULL, overrideId {$v()} NULL, overrideExpiresAt {$v(40)} NULL){$suffix}";
     $tables['geo_consents'] = "CREATE TABLE IF NOT EXISTS geo_consents (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', userId {$v()} NOT NULL, consentVersion {$v(20)} NOT NULL, purpose {$v(180)} NULL, grantedAt {$v(40)} NULL, revokedAt {$v(40)} NULL, ipAddress {$v(80)} NULL){$suffix}";
 
     // ---- Enriched audit/auth session metadata ----
@@ -155,6 +156,8 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $idx['idx_geo_validation_user'] = ['geo_validation_log', ['institutionId', 'userId', 'createdAt']];
     $idx['idx_geo_validation_payload'] = ['geo_validation_log', ['payloadHash'], true];
     $idx['idx_geo_override_user'] = ['geo_override_exceptions', ['institutionId', 'userId', 'status', 'expiresAt']];
+    $idx['idx_geo_exception_validation'] = ['geo_exception_requests', ['validationId'], true];
+    $idx['idx_geo_exception_status'] = ['geo_exception_requests', ['institutionId', 'status', 'requestedAt']];
     $idx['idx_ent_invoice_seq'] = ['ent_invoice_sequences', ['institutionId', 'legalEntityId', 'seriesKey'], true];
     $idx['idx_crm_pipelines_key'] = ['crm_pipelines', ['institutionId', 'pipelineKey'], true];
     $idx['idx_crm_stages_key'] = ['crm_pipeline_stages', ['institutionId', 'pipelineKey', 'stageKey'], true];
@@ -399,6 +402,12 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
     }
     oxyfitEnterpriseEnsureColumns($pdo, $driver);
     oxyfitSeedLifecycleAutomations($pdo);
+    try {
+        require_once __DIR__ . '/security_policy.php';
+        oxyfitSecurityPolicyRunMigrations($pdo);
+    } catch (Throwable $e) {
+        error_log('[Security Policy Baseline] ' . $e->getMessage());
+    }
 
     // Existing leads keep their already-issued human-readable code as their lead code.
     try {
