@@ -492,74 +492,11 @@ function applySidebarCollapsed(collapsed) {
   if (typeof applySidebarGroups === 'function') applySidebarGroups();
 }
 
-// Collapsible sidebar groups: a group is a .sidebar-section-label plus the
-// siblings up to the next label (or a container holding labels).
-const SIDEBAR_GROUPS_KEY = 'oxyfit_sidebar_groups';
-
-function sidebarGroupKey(label) {
-  const section = label.closest('[id$="-sidebar-nav"], #administrative-sidebar-section');
-  return (section ? section.id : 'sidebar') + '|' + (label.getAttribute('data-group-key') || label.textContent.trim());
-}
-
-function sidebarGroupState() {
-  try { return JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_KEY) || '{}') || {}; } catch (e) { return {}; }
-}
-
-function sidebarGroupMembers(label) {
-  const members = [];
-  for (let sib = label.nextElementSibling; sib; sib = sib.nextElementSibling) {
-    if (sib.classList.contains('sidebar-section-label') || sib.querySelector('.sidebar-section-label')) break;
-    members.push(sib);
-  }
-  return members;
-}
-
+// Sidebar groups are fixed and always expanded; assets/app-shell.js arranges links into icon-labelled groups.
 function applySidebarGroups() {
-  const state = sidebarGroupState();
-  document.querySelectorAll('#desktop-sidebar .sidebar-section-label').forEach(label => {
-    if (!label.dataset.groupReady) {
-      label.dataset.groupReady = '1';
-      label.setAttribute('role', 'button');
-      label.setAttribute('tabindex', '0');
-      label.classList.add('sidebar-group-toggle');
-      const chev = document.createElement('span');
-      chev.className = 'material-symbols-outlined sidebar-group-chevron';
-      chev.setAttribute('aria-hidden', 'true');
-      chev.textContent = 'expand_more';
-      label.appendChild(chev);
-    }
-    const key = sidebarGroupKey(label);
-    const members = sidebarGroupMembers(label);
-    const collapsed = key in state ? !!state[key] : label.getAttribute('data-default-collapsed') === '1';
-    const holdsActive = members.some(m => m.matches('.sidebar-nav-active') || m.querySelector('.sidebar-nav-active'));
-    const railCollapsed = !!document.getElementById('desktop-sidebar')?.classList.contains('sidebar-collapsed');
-    const hide = collapsed && !railCollapsed && !holdsActive;
-    members.forEach(m => m.classList.toggle('sidebar-group-hidden', hide));
-    label.classList.toggle('is-collapsed', hide);
-    label.setAttribute('aria-expanded', hide ? 'false' : 'true');
-  });
+  if (typeof window.oxyfitOrganizeSidebar === 'function') window.oxyfitOrganizeSidebar();
 }
 window.oxyfitApplySidebarGroups = applySidebarGroups;
-
-function toggleSidebarGroup(label) {
-  if (document.getElementById('desktop-sidebar')?.classList.contains('sidebar-collapsed')) return;
-  const state = sidebarGroupState();
-  state[sidebarGroupKey(label)] = label.getAttribute('aria-expanded') === 'true';
-  try { localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(state)); } catch (e) {}
-  applySidebarGroups();
-}
-
-document.addEventListener('click', (e) => {
-  const label = e.target.closest('#desktop-sidebar .sidebar-section-label');
-  if (label) toggleSidebarGroup(label);
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' && e.key !== ' ') return;
-  const label = e.target.closest && e.target.closest('#desktop-sidebar .sidebar-section-label');
-  if (!label) return;
-  e.preventDefault();
-  toggleSidebarGroup(label);
-});
 
 window.toggleSidebarCollapse = function (force) {
   const sidebar = document.getElementById('desktop-sidebar');
@@ -1819,6 +1756,8 @@ function setupGlobalSearchDropdown() {
 
 function renderSearchSuggestions(query, dropdownEl) {
   if (!dropdownEl) return;
+  // Server-side, permission-checked search (assets/app-shell.js); the local filter below is the fallback if that script is unavailable.
+  if (typeof window.oxyfitRenderSearch === 'function') return window.oxyfitRenderSearch(query, dropdownEl);
   const q = query.toLowerCase();
   const isSuper = isSuperAdminRole(appState.userRole);
   const isAdminOnly = isSuper || isTenantAdminRole(appState.userRole);
@@ -2883,7 +2822,8 @@ function updateHeaderUserInfo() {
   const user = appState.currentUser;
   if (!user) return;
   const rawRole = normalizeRoleKey(user.role || appState.userRole || 'staff') || 'staff';
-  const displayRole = roleDisplayLabel(rawRole);
+  // Custom job roles (custom_*) normalise to "staff" client-side; the server supplies their real label.
+  const displayRole = /^custom_/i.test(String(user.role || '')) && user.roleLabel ? user.roleLabel : roleDisplayLabel(rawRole);
   const badgeClassRole = isSuperAdminRole(rawRole) ? 'root' : (isMemberPortalRole(rawRole) ? 'member' : normalizeRoleKey(rawRole));
   const hName = document.getElementById('header-user-display');
   if (hName) { hName.textContent = user.username || user.name; hName.title = `${user.name || user.username || ''} — ${displayRole}`; }

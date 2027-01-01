@@ -138,6 +138,15 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $mysql = $driver === 'mysql';
     $idx = [];
     $idx['idx_tenant_category_history'] = ['tenant_category_history', ['institutionId', 'createdAt']];
+    // Tenant and branch scope for global search and role dashboards.
+    $idx['idx_students_scope'] = ['students', ['institutionId', 'branchId']];
+    $idx['idx_students_code'] = ['students', ['institutionId', 'studentId']];
+    $idx['idx_students_expiry'] = ['students', ['institutionId', 'membershipExpiresAt']];
+    $idx['idx_users_scope'] = ['users', ['institutionId', 'branchId']];
+    $idx['idx_financials_scope'] = ['financials', ['institutionId', 'branchId', 'date']];
+    $idx['idx_financials_invoice'] = ['financials', ['institutionId', 'invoiceId']];
+    $idx['idx_attendance_day'] = ['attendance', ['institutionId', 'date', 'branchId']];
+    $idx['idx_enquiries_scope'] = ['enquiries', ['institutionId', 'branchId']];
     $idx['idx_crm_ownership_enquiry'] = ['crm_lead_ownership', ['institutionId', 'enquiryId']];
     $idx['idx_crm_handovers_enquiry'] = ['crm_handovers', ['institutionId', 'enquiryId', 'createdAt']];
     $idx['idx_crm_followups_due'] = ['crm_followups', ['institutionId', 'ownerUserId', 'status', 'dueAt']];

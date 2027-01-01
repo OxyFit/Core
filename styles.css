@@ -243,18 +243,6 @@ h1, h2, h3, h4, strong, b {
   letter-spacing: 0.08em;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
-#desktop-sidebar .sidebar-section-label.sidebar-group-toggle,
-#desktop-sidebar .sidebar-section-label[role="button"] {
-  cursor: pointer;
-  user-select: none;
-}
-#desktop-sidebar.sidebar-collapsed .sidebar-section-label.sidebar-group-toggle,
-#desktop-sidebar.sidebar-collapsed .sidebar-section-label[role="button"] {
-  cursor: default;
-}
-#desktop-sidebar .sidebar-group-hidden {
-  display: none !important;
-}
 #desktop-sidebar .sidebar-section-label:hover {
   color: #475569;
   background-color: #f1f5f9;
@@ -292,17 +280,6 @@ h1, h2, h3, h4, strong, b {
 }
 #desktop-sidebar .sidebar-nav-active {
   box-shadow: 0 6px 16px rgba(218, 9, 45, 0.26);
-}
-#desktop-sidebar .sidebar-group-chevron {
-  font-size: 1rem;
-  color: #94a3b8;
-  transition: transform 0.16s ease, color 0.16s ease;
-}
-#desktop-sidebar .sidebar-section-label.is-collapsed .sidebar-group-chevron {
-  transform: rotate(-90deg);
-}
-#desktop-sidebar .sidebar-section-label:hover .sidebar-group-chevron {
-  color: #DA092D;
 }
 @media (min-width: 768px) {
   #desktop-sidebar.sidebar-collapsed .sidebar-nav-item.sidebar-nav-active {
@@ -1393,9 +1370,6 @@ body.mobile-sheet-open {
     background: linear-gradient(90deg, transparent, #cbd5e1 18%, #cbd5e1 82%, transparent) !important;
     overflow: hidden;
     border: 0 !important;
-  }
-  #desktop-sidebar.sidebar-collapsed .sidebar-section-label .sidebar-group-chevron {
-    display: none !important;
   }
   #desktop-sidebar.sidebar-collapsed .sidebar-nav-item {
     justify-content: center;

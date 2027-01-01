@@ -3,7 +3,27 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 0. Latest verification — centralized alerting and notifications (2027-01-01)
+## 0-nav. Latest verification — navigation, global search and role dashboards (2027-01-01)
+
+Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers), plus the browser suites below. Totals: **SQLite 2,293 passed, 0 failed; MySQL 1,963 passed, 0 failed; MariaDB 1,963 passed, 0 failed.**
+
+| Check | SQLite | MySQL 8.0.46 | MariaDB 10.6.28 |
+|---|---|---|---|
+| `test_global_search.php` (new) | 85/85 | 85/85 | 85/85 |
+| `run_tests.php` | 378/378 | 378/378 | 378/378 |
+| All other suites | 1,830/1,830 | 1,500/1,500 | 1,500/1,500 |
+| `tests/test_navigation_ui.mjs` (new, headless Chrome, all 12 demo roles, 1440/834/390 px) | 267/267 | — | — |
+| `tests/ui_audit.mjs` (ROOT, admin, front desk, trainer, member; desktop) | 195 pages, 0 issues | — | — |
+
+**How the totals were obtained.** The three engines were first run in parallel. That run exposed a test-environment conflict: the deployment suites of one engine switch on maintenance mode through the shared `config/maintenance.json`, which made unrelated suites of the other engines fail with `503 maintenance` (SQLite `test_booking` and `test_category_engine`, one MySQL `run_tests` assertion). Those suites were re-run one at a time and passed, and the figures above use the sequential results. No maintenance file was left behind. Run the engines one after another.
+
+**What the server-side suite proves** (`test_global_search.php`, all 12 demo accounts plus a custom role and a second organisation): sign-in required (401) and GET only (405); members refused on both endpoints and ROOT refused on the tenant dashboard; no record of another organisation appears in search or dashboards, including for crafted `types`; ROOT searches across organisations but never lists the ROOT account; branch-restricted staff never see the other branch, and a forged `branch` parameter returns 403; sales executives see only their own leads, and CRM team visibility sees leads of team members; trainers see only their assigned members; each role sees only the record types its permissions allow; phone, exact-ID, wildcard, short-query, SQL-injection, limit and paging behaviour; no password fields and masked phone numbers; dashboard profiles, KPI shape and links, no finance KPIs or quick actions for non-finance roles, ownership-scoped counts, custom-role KPIs and the branch table; the scope indexes exist on each engine.
+
+**What the browser suite proves (interface only):** fixed groups with no collapse toggles, icons and labels on every item, no empty or duplicate entries, no ROOT-only items for tenants, member-only groups for members, header items, role badge, role home with server KPIs and working KPI links, search panel and keyboard navigation, highlighting for the latest query only, empty state, Features & Navigation, every sidebar item opening without errors for six roles, fixed-shell layout at three sizes, and no console errors.
+
+**Defects found and fixed in this pass:** the "my attendance" KPI counted absences and had no link; KPI cards linked to screens the role cannot open; the cached dashboard path left the legacy admin KPI grid visible after a re-render; the branch table counted absences as check-ins; the Geolocation Access link created an Administration group for trainers; the two legacy admin links duplicated consolidated sections; the browser harness API sign-in lacked the public form token.
+
+## 0. Centralized alerting and notifications (2027-01-01)
 
 Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers). `test_alerting.php` was re-run on MySQL and MariaDB after the schema fix described below. Totals: **SQLite 2,208 passed, 0 failed; MySQL 1,878 passed, 0 failed; MariaDB 1,878 passed, 0 failed.** Every suite other than `test_alerting.php` has the same count as in the Phase 2 table below; the four suites marked "SQLite only" there are skipped on MySQL and MariaDB.
 
@@ -17,7 +37,7 @@ Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposa
 **Verification level for email:** all delivery tests used `tests/lib/smtp_sandbox.php`, a loopback-only SMTP server that records each accepted message. This is sandbox verification. **No message was sent through `mail.oxyfit.org` and no real inbox was checked**, so real mailbox delivery and production behaviour are *not verified*.
 
 **Defects found and fixed in this pass:**
-- On MySQL and MariaDB, the extra alerting columns (`ruleKey`, `windowCount`, queue `priority` and others) and all alerting indexes were silently skipped. `SHOW COLUMNS … LIKE ?` and `SHOW INDEX … WHERE Key_name = ?` cannot be prepared natively (`ATTR_EMULATE_PREPARES` is off), and the error was caught. The checks now read the unfiltered `SHOW` output and filter in PHP.
+- On MySQL and MariaDB, the extra alerting columns (`ruleKey`, `windowCount`, queue `priority` and others) were silently skipped. `SHOW COLUMNS … LIKE ?` cannot be prepared natively (`ATTR_EMULATE_PREPARES` is off; MySQL 8.0.46 and MariaDB 10.6.28 both return error 1064), and the error was caught. The column check now reads the unfiltered `SHOW COLUMNS` output and filters in PHP. (`SHOW INDEX … WHERE Key_name = ?` does prepare on both engines; the index check was changed the same way for consistency only.)
 - The queue worker's `expired` count included every expired message ever, not only those expired in the current run.
 - The form response builder dropped the first field on each new page.
 - A successful sender validation did not clear an earlier SMTP failure.

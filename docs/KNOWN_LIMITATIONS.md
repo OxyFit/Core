@@ -128,6 +128,14 @@
 77. **Immediate sending depends on PHP-FPM.** Critical alerts and form emails are sent right after the response only where `fastcgi_finish_request` exists; elsewhere they wait for the next cron run (one minute if cron is scheduled every minute).
 78. **"Accepted" is not "delivered".** The queue records SMTP acceptance (250 after DATA). Bounces that arrive later by email are not processed.
 
+## 3i. Navigation, search and dashboard residuals (2027-01-01)
+
+79. **No per-user notification inbox.** The header bell lists the caller's own dashboard figures that need attention and links to the message log (`communications:view`) or, for ROOT, Notifications & Alerts. There is no per-user read/unread notification store yet.
+80. **Team visibility is enforced in search and the role home only.** `team` data visibility on custom roles limits leads to the CRM team in `/api/search` and `/api/dashboard/home`. Other existing screens still apply branch scope only, as before.
+81. **Recent items are pages, not records.** The search panel remembers the last six pages per user in local storage. Recently opened records are not stored, so no record data is kept in the browser.
+82. **Some search results open the list, not the record.** Expenses, refunds, PT assignments, classes and branches open their screen rather than a single record, because those screens have no record-level deep link yet. Staff open the profile when the staff directory is already loaded, otherwise the staff list. Members, leads, payments, invoices and tickets open the record itself, and form responses open the submissions list filtered to that response.
+83. **Browser coverage.** The navigation test ran in headless Chrome at three screen sizes. Safari, Firefox and physical devices were not tested in this pass.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.

@@ -253,6 +253,7 @@ require_once __DIR__ . '/routes/inventory.php';
 require_once __DIR__ . '/routes/booking.php';
 require_once __DIR__ . '/routes/exports.php';
 require_once __DIR__ . '/routes/alerts.php';
+require_once __DIR__ . '/routes/workspace.php';
 
 try {
     handlePublicRoutes($path, $method);
@@ -272,6 +273,7 @@ try {
     handleBookingRoutes($path, $method);
     handleExportCentreRoutes($path, $method);
     handleAlertRoutes($path, $method);
+    handleWorkspaceRoutes($path, $method);
 } catch (Throwable $e) {
     error_log('[API Exception] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
     oxyfitAlertCaptureException($e, $path);

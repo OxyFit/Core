@@ -21,6 +21,32 @@ This section supersedes the earlier readiness figures for the SaaS roadmap only;
 
 ---
 
+## Navigation, global search and role dashboards (2027-01-01)
+
+Guide: `docs/NAVIGATION_SEARCH_AND_DASHBOARDS.md`. Evidence: `docs/TEST_RESULTS.md` section 0-nav. Residuals: Known Limitations 79–83.
+
+| Requirement area | Status | Evidence |
+|---|---|---|
+| A. Global record search over authorised business records, grouped, with icon, identifier, branch, detail, status and link | Completed and tested | `test_global_search.php`, `test_navigation_ui.mjs` |
+| A. Server-side RBAC, tenant, branch, ownership and module checks; crafted IDs, branches and types cannot widen results | Completed and tested on SQLite, MySQL and MariaDB | `test_global_search.php` (85/85 per engine) |
+| A. Highlighting, empty state, keyboard navigation, Features & Navigation, recents, quick links | Completed and tested (interface) | `test_navigation_ui.mjs` |
+| A. Performance: server-side, indexed, limits and paging, debounce, exact-ID and phone matching, loading/error states, stale-response protection | Completed and tested; indexes verified on each engine | `test_global_search.php`; browser check that only the latest query is highlighted |
+| B. Sidebar: no collapsible groups, all authorised items visible, logical groups, icons, active highlight, tooltips, no empty groups or dead links, responsive | Completed and tested for all 12 demo roles | `test_navigation_ui.mjs` (every item clicked for six roles), `ui_audit.mjs` |
+| C. Category terminology in groups, search labels and dashboards | Completed (uses the existing terminology engine) | member term in group label, search group label and KPI text |
+| D. Role dashboards for every non-ROOT role, custom-role fallback, real KPIs with explanation and link, server-aggregate trend, working quick actions, no fabricated values | Completed and tested | `test_global_search.php` home checks, `test_navigation_ui.mjs` KPI click-through |
+| E. Fixed full-height shell, independent scrolling, no document scroll, tablet and phone layouts | Completed and tested at 1440, 834 and 390 px | `test_navigation_ui.mjs` |
+| F. Consistent, accessible icons | Completed and tested (icon and accessible label on every item) | `test_navigation_ui.mjs` |
+| G. Header: page context, data search, notification centre, help, profile menu with preferences and logout, branch context | Completed and tested; notification centre is figure-based (no per-user inbox, limitation 79) | `test_navigation_ui.mjs` |
+| H. Reusable components, accessibility | Completed (`assets/app-shell.js` / `.css`, ARIA combobox and listbox, screen-reader trend table) | code review, browser checks |
+| I. Role-by-role regression and security testing, ROOT tested separately; UI tests not used as security proof | Completed | three-engine regression: SQLite 2,293, MySQL 1,963, MariaDB 1,963 passed, 0 failed |
+| J. Documentation and report | Completed | this section, guide, changelog, test results, known limitations |
+| Safari, Firefox and physical devices | **Not verified** | limitation 83 |
+| Production deployment | **Not verified** | — |
+
+ROOT keeps its platform dashboard and navigation. Tenant dashboards, search and navigation expose no ROOT-only data; this is covered by the server-side suite, not by the browser test.
+
+---
+
 ## Centralized alerting and notifications (2027-01-01)
 
 Guide: `docs/ALERTING_AND_NOTIFICATIONS.md`. Evidence: `docs/TEST_RESULTS.md` section 0.

@@ -1,0 +1,204 @@
+/* OxyFit application shell: sidebar groups, global search panel, header context and role home dashboards. */
+
+/* ---------- Sidebar groups (always expanded) ---------- */
+.oxy-nav-legacy, .oxy-nav-box-empty, .oxy-nav-redundant, .oxy-nav-group[hidden], .oxy-legacy-hidden { display: none !important; }
+.oxy-nav-groups { display: flex; flex-direction: column; gap: 0.7rem; }
+.oxy-nav-group { display: flex; flex-direction: column; gap: 0.125rem; }
+.oxy-nav-group-label {
+  display: flex; align-items: center; gap: 0.4rem;
+  padding: 0.15rem 0.6rem 0.2rem; font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.07em; text-transform: uppercase; color: #64748b; user-select: none;
+}
+.oxy-nav-group-icon { font-size: 15px !important; color: #94a3b8; }
+.oxy-nav-items { display: flex; flex-direction: column; gap: 0.125rem; }
+@media (min-width: 768px) {
+  #desktop-sidebar.sidebar-collapsed .oxy-nav-groups { gap: 0; }
+  #desktop-sidebar.sidebar-collapsed .oxy-nav-group-label {
+    font-size: 0; height: 1px; padding: 0; margin: 0.55rem 0.5rem;
+    background: linear-gradient(90deg, transparent, #cbd5e1 18%, #cbd5e1 82%, transparent);
+  }
+  #desktop-sidebar.sidebar-collapsed .oxy-nav-group:first-child .oxy-nav-group-label { margin-top: 0.1rem; }
+  #desktop-sidebar.sidebar-collapsed .oxy-nav-group-icon { display: none; }
+}
+.oxy-more-group-label {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 0.4rem;
+  margin: 0.6rem 0.1rem 0.15rem; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: #64748b;
+}
+.oxy-more-group-label:first-child { margin-top: 0; }
+
+/* ---------- Header ---------- */
+.oxy-page-context {
+  display: none; align-items: center; gap: 0.3rem; min-width: 0; flex: 0 1 auto; max-width: 30%;
+  font-size: 12px; color: #64748b; white-space: nowrap;
+}
+@media (min-width: 1024px) { .oxy-page-context:not([hidden]) { display: flex; } }
+.oxy-crumb-group { display: inline-flex; align-items: center; gap: 0.3rem; overflow: hidden; text-overflow: ellipsis; }
+.oxy-crumb-icon { font-size: 16px !important; color: #94a3b8; }
+.oxy-crumb-sep { font-size: 16px !important; color: #cbd5e1; }
+.oxy-crumb-page { font-weight: 700; color: #0f172a; overflow: hidden; text-overflow: ellipsis; }
+.oxy-header-icon-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 2.25rem; height: 2.25rem; border-radius: 0.75rem; border: 1px solid #e2e8f0;
+  background: #fff; color: #334155; transition: background-color .12s ease, color .12s ease;
+}
+.oxy-header-icon-btn[hidden] { display: none; }
+.oxy-header-icon-btn:hover, .oxy-header-icon-btn[aria-expanded="true"] { background: #f1f5f9; color: #DA092D; }
+.oxy-header-icon-btn:focus-visible { outline: 2px solid #DA092D; outline-offset: 2px; }
+.oxy-header-icon-btn .material-symbols-outlined { font-size: 20px; }
+.oxy-header-badge {
+  position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: 999px; background: #DA092D; color: #fff; font-size: 10px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+}
+.oxy-header-badge[hidden] { display: none; }
+.oxy-popover {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; width: 300px; max-width: calc(100vw - 24px);
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 0.9rem; box-shadow: 0 18px 40px rgba(15, 23, 42, .16);
+  padding: 0.5rem; font-size: 12.5px;
+}
+.oxy-popover[hidden] { display: none; }
+.oxy-popover-head { display: flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.5rem 0.5rem; color: #0f172a; border-bottom: 1px solid #f1f5f9; margin-bottom: 0.3rem; }
+.oxy-popover-head .material-symbols-outlined { font-size: 18px; color: #DA092D; }
+.oxy-popover-note { padding: 0.45rem 0.55rem; color: #64748b; line-height: 1.5; }
+.oxy-popover-link {
+  display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.55rem; border-radius: 0.6rem;
+  color: #1e293b; text-align: left; font-weight: 600;
+}
+.oxy-popover-link:hover, .oxy-popover-link:focus-visible { background: #f8fafc; outline: none; }
+.oxy-popover-link .material-symbols-outlined { font-size: 18px; color: #64748b; }
+.oxy-popover-link span:not(.material-symbols-outlined) { flex: 1; }
+.oxy-popover-link b { font-variant-numeric: tabular-nums; }
+.oxy-popover-link.tone-warning .material-symbols-outlined, .oxy-popover-link.tone-warning b { color: #b45309; }
+.oxy-popover-link.tone-danger .material-symbols-outlined, .oxy-popover-link.tone-danger b { color: #b91c1c; }
+.oxy-popover .oxy-ext { font-size: 14px !important; }
+kbd { display: inline-block; min-width: 1.3em; padding: 0 0.3em; border: 1px solid #cbd5e1; border-bottom-width: 2px; border-radius: 4px; background: #f8fafc; font: 600 10.5px/1.5 ui-monospace, monospace; color: #334155; text-align: center; }
+
+.oxy-modal-backdrop { position: fixed; inset: 0; z-index: 200; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.oxy-modal { width: 100%; max-width: 440px; background: #fff; border-radius: 1rem; box-shadow: 0 24px 60px rgba(15, 23, 42, .25); padding: 1rem; }
+.oxy-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.oxy-modal-head h3 { display: flex; align-items: center; gap: 0.4rem; font-size: 15px; font-weight: 700; color: #0f172a; }
+.oxy-pref-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem 0.25rem; border-top: 1px solid #f1f5f9; font-size: 13px; color: #0f172a; cursor: default; }
+.oxy-pref-row small { display: block; color: #64748b; font-size: 11.5px; margin-top: 2px; }
+.oxy-pref-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #DA092D; }
+.oxy-btn-ghost {
+  display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.35rem 0.7rem; border-radius: 0.6rem;
+  border: 1px solid #e2e8f0; background: #fff; color: #334155; font-size: 12px; font-weight: 600;
+}
+.oxy-btn-ghost:hover { background: #f8fafc; color: #DA092D; }
+.oxy-btn-ghost .material-symbols-outlined { font-size: 16px; }
+
+/* ---------- Global search panel ---------- */
+.oxy-search-panel { padding: 0.35rem !important; max-height: min(70vh, 560px) !important; }
+.oxy-search-panel > * + * { margin-top: 0 !important; }
+.oxy-sr-section { padding: 0.25rem 0; }
+.oxy-sr-section + .oxy-sr-section, .oxy-sr-section + .oxy-sr-state { border-top: 1px solid #f1f5f9; }
+.oxy-sr-features { background: #f8fafc; border-radius: 0.7rem; padding: 0.3rem; margin-bottom: 0.3rem; }
+.oxy-sr-head { display: flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.55rem; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; }
+.oxy-sr-head .material-symbols-outlined { font-size: 14px; }
+.oxy-sr-item, .oxy-sr-more {
+  display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.55rem; border-radius: 0.6rem; cursor: pointer;
+  color: #1e293b; outline: none;
+}
+.oxy-sr-item.is-active, .oxy-sr-more.is-active { background: #fff1f2; box-shadow: inset 0 0 0 1px #fecdd3; }
+.oxy-sr-features .oxy-sr-item.is-active { background: #fff; }
+.oxy-sr-icon { width: 1.9rem; height: 1.9rem; border-radius: 0.55rem; background: #f1f5f9; color: #475569; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.oxy-sr-item.is-feature .oxy-sr-icon { background: #fff; border: 1px solid #e2e8f0; color: #DA092D; }
+.oxy-sr-icon .material-symbols-outlined { font-size: 17px; }
+.oxy-sr-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.oxy-sr-title { font-weight: 700; font-size: 12.5px; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oxy-sr-sub { font-size: 11px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oxy-sr-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.oxy-search-panel mark { background: #fef08a; color: inherit; border-radius: 2px; padding: 0 1px; }
+.oxy-sr-kind { font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: .05em; flex-shrink: 0; }
+.oxy-sr-status { font-size: 10px; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 999px; background: #f1f5f9; color: #475569; text-transform: capitalize; flex-shrink: 0; white-space: nowrap; }
+.oxy-sr-status.status-active, .oxy-sr-status.status-paid, .oxy-sr-status.status-won, .oxy-sr-status.status-approved, .oxy-sr-status.status-completed, .oxy-sr-status.status-confirmed { background: #ecfdf5; color: #047857; }
+.oxy-sr-status.status-expired, .oxy-sr-status.status-inactive, .oxy-sr-status.status-lost, .oxy-sr-status.status-failed, .oxy-sr-status.status-rejected, .oxy-sr-status.status-unpaid, .oxy-sr-status.status-overdue { background: #fef2f2; color: #b91c1c; }
+.oxy-sr-status.status-pending, .oxy-sr-status.status-partial, .oxy-sr-status.status-new, .oxy-sr-status.status-open, .oxy-sr-status.status-contacted, .oxy-sr-status.status-pending-verification { background: #fffbeb; color: #b45309; }
+.oxy-sr-more { font-size: 12px; font-weight: 600; color: #DA092D; }
+.oxy-sr-more .material-symbols-outlined { font-size: 18px; }
+.oxy-sr-state { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 0.6rem; color: #64748b; font-size: 12px; }
+.oxy-sr-state .material-symbols-outlined { font-size: 18px; }
+.oxy-sr-error { color: #b91c1c; }
+.oxy-spin { animation: oxy-spin 0.9s linear infinite; }
+@keyframes oxy-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .oxy-spin { animation: none; } }
+
+/* ---------- Role home dashboard ---------- */
+.oxy-home { display: flex; flex-direction: column; gap: 1rem; }
+.oxy-home-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.75rem; }
+.oxy-home-head h2 { font-size: 1.3rem; font-weight: 800; color: #0f172a; letter-spacing: -0.01em; }
+.oxy-home-head p { margin-top: 0.2rem; font-size: 12.5px; color: #64748b; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.oxy-role-chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.55rem; border-radius: 999px; background: #fff1f2; color: #be123c; font-weight: 700; font-size: 11.5px; }
+.oxy-role-chip .material-symbols-outlined { font-size: 14px; }
+.oxy-home-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; font-size: 11.5px; color: #64748b; }
+.oxy-home-meta > span { display: inline-flex; align-items: center; gap: 0.2rem; }
+.oxy-home-meta .material-symbols-outlined { font-size: 15px; }
+.oxy-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.oxy-action {
+  display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.5rem 0.85rem; border-radius: 0.75rem;
+  background: #fff; border: 1px solid #e2e8f0; color: #1e293b; font-size: 12.5px; font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04); transition: border-color .12s ease, color .12s ease, transform .12s ease;
+}
+.oxy-action .material-symbols-outlined { font-size: 18px; color: #DA092D; }
+.oxy-action:hover { border-color: #fda4af; color: #be123c; transform: translateY(-1px); }
+.oxy-action:focus-visible, .oxy-kpi:focus-visible, .oxy-list-row:focus-visible, .oxy-card-link:focus-visible { outline: 2px solid #DA092D; outline-offset: 2px; }
+.oxy-kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.75rem; }
+.oxy-kpi {
+  display: flex; flex-direction: column; gap: 0.35rem; text-align: left; padding: 0.9rem; min-height: 118px;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 0.9rem; box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.oxy-kpi:hover { border-color: #cbd5e1; box-shadow: 0 6px 16px rgba(15, 23, 42, .07); }
+.oxy-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.oxy-kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; }
+.oxy-kpi-icon { width: 2rem; height: 2rem; border-radius: 0.65rem; display: inline-flex; align-items: center; justify-content: center; background: #eff6ff; color: #2563eb; flex-shrink: 0; }
+.oxy-kpi-icon .material-symbols-outlined { font-size: 18px; }
+.oxy-kpi-value { font-size: 1.55rem; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.oxy-kpi-hint { font-size: 11.5px; color: #64748b; line-height: 1.4; }
+.oxy-kpi.tone-warning .oxy-kpi-icon { background: #fffbeb; color: #d97706; }
+.oxy-kpi.tone-warning .oxy-kpi-value { color: #b45309; }
+.oxy-kpi.tone-danger .oxy-kpi-icon { background: #fef2f2; color: #dc2626; }
+.oxy-kpi.tone-danger .oxy-kpi-value { color: #b91c1c; }
+.oxy-kpi.tone-success .oxy-kpi-icon { background: #ecfdf5; color: #059669; }
+.oxy-home-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0.75rem; align-items: start; }
+.oxy-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 0.9rem; padding: 0.9rem; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
+.oxy-card-head { display: flex; align-items: center; gap: 0.45rem; margin-bottom: 0.6rem; }
+.oxy-card-head > .material-symbols-outlined { font-size: 18px; color: #DA092D; }
+.oxy-card-head h3 { font-size: 13px; font-weight: 700; color: #0f172a; flex: 1; }
+.oxy-card-meta { font-size: 11.5px; color: #64748b; font-weight: 600; }
+.oxy-card-link { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 700; color: #DA092D; border-radius: 0.4rem; }
+.oxy-card-link .material-symbols-outlined { font-size: 16px; }
+.oxy-list { display: flex; flex-direction: column; gap: 0.15rem; }
+.oxy-list-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.45rem 0.4rem; border-radius: 0.55rem; text-align: left; font-size: 12px; }
+button.oxy-list-row:hover { background: #f8fafc; }
+.oxy-list-title { font-weight: 600; color: #0f172a; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oxy-list-meta { color: #64748b; font-size: 11px; white-space: nowrap; }
+.oxy-list-empty { display: flex; align-items: center; gap: 0.4rem; color: #64748b; font-size: 12px; padding: 0.5rem 0.4rem; }
+.oxy-list-empty .material-symbols-outlined { font-size: 17px; color: #10b981; }
+.oxy-bars { display: flex; align-items: flex-end; gap: 0.45rem; height: 150px; padding-top: 1.1rem; }
+.oxy-bar { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.25rem; min-width: 0; }
+.oxy-bar-fill { width: 100%; max-width: 34px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, #f43f5e, #DA092D); }
+.oxy-bar-fill.is-zero { background: #e2e8f0; }
+.oxy-bar-val { font-size: 10px; color: #475569; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.oxy-bar-label { font-size: 10.5px; color: #64748b; font-weight: 600; }
+.oxy-table-wrap { overflow-x: auto; }
+.oxy-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.oxy-table th, .oxy-table td { padding: 0.5rem 0.6rem; border-top: 1px solid #f1f5f9; text-align: left; white-space: nowrap; }
+.oxy-table thead th { border-top: 0; font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: #64748b; }
+.oxy-table td { font-variant-numeric: tabular-nums; color: #1e293b; }
+.oxy-muted { color: #94a3b8; font-weight: 500; font-size: 11px; }
+.oxy-home-state { display: flex; align-items: center; gap: 0.6rem; font-size: 12.5px; color: #475569; }
+.oxy-home-state.is-error { border-color: #fecaca; background: #fef2f2; color: #991b1b; }
+.oxy-home-state .oxy-btn-ghost { margin-left: auto; }
+.oxy-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (max-width: 640px) {
+  .oxy-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+  .oxy-kpi { min-height: 104px; padding: 0.7rem; }
+  .oxy-kpi-value { font-size: 1.25rem; }
+  .oxy-home-cols { grid-template-columns: 1fr; }
+  .oxy-action { flex: 1 1 calc(50% - 0.5rem); justify-content: center; }
+}
+.oxy-kpi.is-static, .oxy-kpi.is-static:hover { cursor: default; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); border-color: #e2e8f0; }
+.oxy-popover-link.is-static { cursor: default; }
+.oxy-popover-link.is-static:hover { background: transparent; }

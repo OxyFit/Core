@@ -88,6 +88,7 @@ if ($isDemoHost) {
 
   <link href="styles.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <link href="assets/enterprise.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
+  <link href="assets/app-shell.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <!-- Compiled Tailwind (tools/frontend). Loaded last to keep the cascade of the former Play CDN, which appended its styles after these sheets. -->
   <link href="assets/vendor/tailwind-app.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
 
@@ -6021,5 +6022,6 @@ if ($isDemoHost) {
   <script src="assets/enterprise-modules.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/enterprise-operations.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/notifications-centre.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
+  <script src="assets/app-shell.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
 </body>
 </html>
