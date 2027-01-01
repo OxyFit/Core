@@ -1676,14 +1676,48 @@ function seedDefaultSystemData(PDO $pdo) {
 
     // 11. Backfill business category / terminology for institutions missing it (non-destructive).
     // Existing Karate/OxyFit tenants default to martial_arts for backward compatibility.
+    // Non-martial tenants are normalised so belt exam / admission features are never left
+    // enabled after a category change or upgrade (additive, data-preserving; no rows deleted).
     try {
         require_once __DIR__ . '/business_categories.php';
-        $instRows = $pdo->query("SELECT id, businessCategory, terminologyJson, enabledModulesJson FROM institutions")->fetchAll(PDO::FETCH_ASSOC);
+        $instRows = $pdo->query("SELECT id, businessCategory, terminologyJson, enabledModulesJson, beltExamEnabled FROM institutions")->fetchAll(PDO::FETCH_ASSOC);
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $cfgUpsert = $pdo->prepare($driver === 'mysql'
+            ? "INSERT INTO config (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+            : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES (?, ?)");
         foreach ($instRows as $instRow) {
             $cat = trim((string)($instRow['businessCategory'] ?? ''));
             $needs = ($cat === '' || empty($instRow['terminologyJson']) || empty($instRow['enabledModulesJson']));
             if ($needs) {
                 applyBusinessCategoryToInstitution($pdo, $instRow['id'], $cat !== '' ? $cat : 'martial_arts');
+                continue;
+            }
+            $categoryId = normalizeBusinessCategoryId($cat);
+            if (oxyfitIsMartialArtsCategory($categoryId)) continue;
+            $modules = resolveInstitutionEnabledModules($instRow, []);
+            $modulesJson = json_encode(array_values($modules), JSON_UNESCAPED_UNICODE);
+            $term = resolveInstitutionTerminology($instRow, null);
+            $termJson = json_encode($term, JSON_UNESCAPED_UNICODE);
+            $changed = false;
+            if ($modulesJson !== (string)$instRow['enabledModulesJson'] || (int)($instRow['beltExamEnabled'] ?? 0) !== 0) {
+                $pdo->prepare("UPDATE institutions SET enabledModulesJson = ?, beltExamEnabled = 0, terminologyJson = ?, updatedAt = ? WHERE id = ?")
+                    ->execute([$modulesJson, $termJson, $now, $instRow['id']]);
+                $changed = true;
+            } elseif ($termJson !== (string)$instRow['terminologyJson']) {
+                $pdo->prepare("UPDATE institutions SET terminologyJson = ?, updatedAt = ? WHERE id = ?")
+                    ->execute([$termJson, $now, $instRow['id']]);
+                $changed = true;
+            }
+            if ((string)$instRow['id'] === 'inst_default') {
+                $cfgUpsert->execute(['terminologyJson', $termJson]);
+                $cfgUpsert->execute(['enabledModules', $modulesJson]);
+                $cfgUpsert->execute(['beltExamEnabled', 'false']);
+                $cfgUpsert->execute(['belt_exam_active', '0']);
+                $cfgUpsert->execute(['newAdmissionEnabled', 'false']);
+                $cfgUpsert->execute(['new_admission_active', '0']);
+            }
+            if ($changed) {
+                try { logAudit('settings', 'category_feature_normalised', 'institution', $instRow['id'], "Normalised category features for {$categoryId}: belt exams and admissions disabled.", [], null, $instRow['id']); } catch (Throwable $ignored) {}
             }
         }
     } catch (Throwable $bcErr) {
@@ -1753,11 +1787,30 @@ function importLegacyJsonIntoSql(PDO $pdo, array $raw) {
     }
 
     if (!empty($raw['students']) && is_array($raw['students'])) {
+        if (!function_exists('oxyfitDefaultMemberLevel')) {
+            require_once __DIR__ . '/business_categories.php';
+        }
+        $legacyCategory = 'martial_arts';
+        try {
+            $legacyCatStmt = $pdo->prepare("SELECT businessCategory FROM institutions WHERE id = 'inst_default' LIMIT 1");
+            $legacyCatStmt->execute();
+            $legacyCategory = normalizeBusinessCategoryId((string)($legacyCatStmt->fetchColumn() ?: 'martial_arts'));
+        } catch (Throwable $e) {}
+        $legacyDefaultLevel = function_exists('oxyfitDefaultMemberLevel')
+            ? oxyfitDefaultMemberLevel($pdo, 'inst_default')
+            : 'White Belt';
+        $legacyIsMartial = function_exists('oxyfitIsMartialArtsCategory')
+            ? oxyfitIsMartialArtsCategory($legacyCategory)
+            : true;
         $sql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             ? "INSERT IGNORE INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, gender, dob, belt, phone, email, address, city, state, pincode, avatar, accountStatus, branchId, joinDate, matHours, monthlyFee, status, createdAt, updatedAt) VALUES (?, 'inst_default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             : "INSERT OR IGNORE INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, gender, dob, belt, phone, email, address, city, state, pincode, avatar, accountStatus, branchId, joinDate, matHours, monthlyFee, status, createdAt, updatedAt) VALUES (?, 'inst_default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         $stmt = $pdo->prepare($sql);
         foreach ($raw['students'] as $s) {
+            $legacyBelt = (string)($s['belt'] ?? $legacyDefaultLevel);
+            if (!$legacyIsMartial && preg_match('/belt|kyu|dan/i', $legacyBelt)) {
+                $legacyBelt = $legacyDefaultLevel;
+            }
             $stmt->execute([
                 (string)($s['id'] ?? uniqid('std_')),
                 $s['studentId'] ?? uniqid('OXYFITSTD'),
@@ -1767,7 +1820,7 @@ function importLegacyJsonIntoSql(PDO $pdo, array $raw) {
                 $s['lastName'] ?? '',
                 $s['gender'] ?? 'Male',
                 $s['dob'] ?? '',
-                $s['belt'] ?? 'White Belt',
+                $legacyBelt,
                 $s['phone'] ?? ($s['contactPhone'] ?? ''),
                 $s['email'] ?? ($s['contactEmail'] ?? ''),
                 $s['address'] ?? '',

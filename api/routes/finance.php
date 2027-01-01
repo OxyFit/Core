@@ -132,6 +132,13 @@ function handleFinanceRoutes($path, $method) {
 
             assertBranchAccess($user, $branchId, $instId);
 
+            $postedFeeType = strtolower(trim((string)($body['feeType'] ?? 'tuition')));
+            if ($postedFeeType === 'admission') {
+                oxyfitRequireModuleEnabled($db, 'admissions', $instId);
+            } elseif ($postedFeeType === 'exam') {
+                oxyfitRequireModuleEnabled($db, 'exams', $instId);
+            }
+
             // If a real student record exists, enforce branch access against the student's own branch.
             $studentLookup = null;
             if ($studentId !== '') {
@@ -870,6 +877,20 @@ function handleFinanceRoutes($path, $method) {
             jsonError('Unknown export dataset.');
         }
         $user = requirePermission($permMap[$dataset][0], $permMap[$dataset][1]);
+        if (in_array($dataset, ['admissions', 'belt_exams'], true)) {
+            oxyfitRequireModuleEnabled($db, $dataset === 'admissions' ? 'admissions' : 'exams', $user['institutionId'] ?? null);
+        }
+        if (!function_exists('normalizeBusinessCategoryId')) {
+            require_once __DIR__ . '/../../includes/business_categories.php';
+        }
+        $exportInstId = (string)($user['institutionId'] ?? 'inst_default');
+        $exportCat = 'martial_arts';
+        try {
+            $catStmt = $db->prepare("SELECT businessCategory FROM institutions WHERE id = ? LIMIT 1");
+            $catStmt->execute([$exportInstId]);
+            $exportCat = normalizeBusinessCategoryId($catStmt->fetchColumn() ?: 'martial_arts');
+        } catch (Throwable $e) {}
+        $exportLevelLabel = $exportCat === 'martial_arts' ? 'Belt' : (getDefaultTerminologyForCategory($exportCat)['level'] ?? 'Level');
         $params = [];
         $headers = [];
         $rows = [];
@@ -879,7 +900,7 @@ function handleFinanceRoutes($path, $method) {
                 $where = buildScopeWhere($user, '', $params, $branch);
                 $stmt = $db->prepare("SELECT studentId, name, belt, gender, phone, email, branchId, membershipPlan, monthlyFee, accountStatus, joinDate FROM students WHERE {$where} ORDER BY name ASC");
                 $stmt->execute($params);
-                $headers = ['Student ID', 'Name', 'Belt', 'Gender', 'Phone', 'Email', 'Branch', 'Plan', 'Monthly Fee', 'Status', 'Join Date'];
+                $headers = ['Student ID', 'Name', $exportLevelLabel, 'Gender', 'Phone', 'Email', 'Branch', 'Plan', 'Monthly Fee', 'Status', 'Join Date'];
                 $rows = array_map('array_values', $stmt->fetchAll());
                 break;
             case 'staff':

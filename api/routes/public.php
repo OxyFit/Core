@@ -298,6 +298,12 @@ function handlePublicRoutes($path, $method) {
 
         $gate = getBeltExamGateStatus($db, $instId);
         $admissionGate = getNewAdmissionGateStatus($db, $instId);
+        if ($form && ($form['formType'] ?? '') === 'admission' && empty($admissionGate['categorySupported'])) {
+            $formError = 'This application form is not available for this organisation.';
+        }
+        if ($form && in_array(($form['formType'] ?? ''), ['exam', 'belt_exam'], true) && empty($gate['categorySupported'])) {
+            $formError = 'This application form is not available for this organisation.';
+        }
         $branding = getPublicBrandingPayload($db ?: null);
 
         jsonResponse([
@@ -308,9 +314,9 @@ function handlePublicRoutes($path, $method) {
             'branding' => $branding,
             'branches' => $branches,
             'beltExamEnabled' => $gate['enabled'],
-            'beltExamReason' => $gate['reason'],
+            'beltExamReason' => !empty($gate['categorySupported']) ? $gate['reason'] : null,
             'newAdmissionEnabled' => $admissionGate['enabled'],
-            'newAdmissionReason' => $admissionGate['reason'],
+            'newAdmissionReason' => !empty($admissionGate['categorySupported']) ? $admissionGate['reason'] : null,
             'form' => ($formError === null && $form) ? [
                 'id' => $form['id'],
                 'slug' => $form['slug'],
@@ -397,8 +403,8 @@ function handlePublicRoutes($path, $method) {
                 'memberCode' => $student['studentId'],
                 'studentId' => $student['studentId'],
                 'name' => $student['name'],
-                'roleOrBelt' => $student['belt'] ?: 'White Belt',
-                'belt' => $student['belt'] ?: 'White Belt',
+                'roleOrBelt' => $student['belt'] ?: oxyfitDefaultMemberLevel($db, $instId),
+                'belt' => $student['belt'] ?: oxyfitDefaultMemberLevel($db, $instId),
                 'branchId' => $br['branchId'],
                 'branchName' => $br['branchName'],
                 'branchCode' => $br['branchCode'],
@@ -500,7 +506,7 @@ function handlePublicRoutes($path, $method) {
             $candidate = [
                 'studentId' => $student['studentId'],
                 'name' => $student['name'],
-                'belt' => $student['belt'] ?: 'White Belt',
+                'belt' => $student['belt'] ?: oxyfitDefaultMemberLevel($db, $instId),
                 'branchId' => $student['branchId'] ?: oxyfitResolveDefaultBranchId($db, $instId),
                 'joinDate' => $student['joinDate'] ?: '',
                 'matHours' => (int)($student['matHours'] ?? 0),
@@ -533,7 +539,8 @@ function handlePublicRoutes($path, $method) {
 
         $instId = resolveInstitutionIdByHost($db, 'inst_default');
         // Default public New Admission portal honours the central availability gate.
-        // Custom application forms (formSlug) have their own independent lifecycle.
+        // Custom application forms (formSlug) have their own independent lifecycle,
+        // but admission intake itself is still exclusive to Karate / Martial Arts.
         if (empty($body['formSlug'])) {
             $admissionGate = getNewAdmissionGateStatus($db, $instId);
             if (!$admissionGate['enabled']) {
@@ -603,6 +610,7 @@ function handlePublicRoutes($path, $method) {
         $institutionId = $instId;
         $branchId = oxyfitSafeText($body['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId), 40) ?: oxyfitResolveDefaultBranchId($db, $instId);
         $formId = null;
+        $formType = 'admission';
 
         if (!empty($body['formSlug'])) {
             $slug = oxyfitSafeText($body['formSlug'], 120);
@@ -627,6 +635,18 @@ function handlePublicRoutes($path, $method) {
             $formId = $form['id'];
             $institutionId = $form['institutionId'] ?? $institutionId;
             if (!empty($form['branchId'])) $branchId = $form['branchId'];
+            $formType = (string)($form['formType'] ?? 'admission');
+            if ($formType === 'admission') {
+                $formGate = getNewAdmissionGateStatus($db, $institutionId);
+                if (empty($formGate['categorySupported'])) {
+                    jsonError('This application form is not available for this organisation.', 403);
+                }
+            } elseif (in_array($formType, ['exam', 'belt_exam'], true)) {
+                $formExamGate = getBeltExamGateStatus($db, $institutionId);
+                if (empty($formExamGate['categorySupported'])) {
+                    jsonError('This application form is not available for this organisation.', 403);
+                }
+            }
         }
 
         // Ensure the selected branch exists and is active within the institution
@@ -654,7 +674,7 @@ function handlePublicRoutes($path, $method) {
         $docs = $docNorm['documents'] ?? [];
 
         $admissionDate = oxyfitResolveAdmissionDate($body['admissionDate'] ?? $body['joinDate'] ?? '', true);
-        if ($admissionDate === null) jsonError('Admission date must be a valid date (YYYY-MM-DD).', 400);
+        if ($admissionDate === null) jsonError('Application date must be a valid date (YYYY-MM-DD).', 400);
 
         $medicalNotes = oxyfitSafeText($body['medicalNotes'] ?? '', 1000);
         $address = oxyfitSafeText($body['address'] ?? '', 300);
@@ -666,8 +686,51 @@ function handlePublicRoutes($path, $method) {
         }
 
         $refFields = oxyfitNormalizeReferralFields($db, is_array($body) ? $body : [], [], $institutionId);
-        $appId = generateAdmissionId($branchId, $institutionId);
         $now = date('c');
+
+        // Generic custom application links are stored as custom applications (not admissions)
+        // so they remain available to every business category.
+        if ($formId && $formType === 'custom') {
+            $customAppId = 'OXYFITAPP' . date('Y') . strtoupper(bin2hex(random_bytes(4)));
+            $customData = json_encode([
+                'name' => $fullName,
+                'firstName' => $firstName,
+                'middleName' => $middleName,
+                'lastName' => $lastName,
+                'email' => $email,
+                'phone' => $phone,
+                'branchId' => $branchId,
+                'gender' => $gender,
+                'dob' => $dob,
+                'address' => $address,
+                'city' => $city,
+                'state' => $state,
+                'pincode' => $pincode,
+                'notes' => $medicalNotes,
+                'applicationDate' => $admissionDate,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            try {
+                dbRunInTransaction(function (PDO $tx) use ($formId, $customAppId, $institutionId, $branchId, $fullName, $email, $phone, $customData, $now) {
+                    $inc = $tx->prepare("UPDATE application_forms SET submissionCount = submissionCount + 1 WHERE id = ? AND (COALESCE(maxSubmissions, 0) = 0 OR submissionCount < maxSubmissions)");
+                    $inc->execute([$formId]);
+                    if ($inc->rowCount() < 1) throw new DomainException('MAX_SUBMISSIONS');
+                    $tx->prepare("INSERT INTO custom_applications (id, applicationId, formId, institutionId, branchId, applicantName, email, phone, dataJson, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+                       ->execute(['capp_' . bin2hex(random_bytes(6)), $customAppId, $formId, $institutionId, $branchId, $fullName, $email, $phone, $customData, $now]);
+                });
+            } catch (DomainException $de) {
+                if ($de->getMessage() === 'MAX_SUBMISSIONS') {
+                    jsonError('Maximum submissions reached for this form link.', 403);
+                }
+                throw $de;
+            } catch (Throwable $txe) {
+                error_log('[Public Custom Application] ' . $txe->getMessage());
+                jsonError('Unable to submit application right now. Please try again.', 500);
+            }
+            logAudit('applications', 'custom_app_submitted', 'custom_application', $customAppId, "Custom application #{$customAppId} submitted for {$fullName}.", ['formId' => $formId], null, $institutionId, $branchId);
+            jsonResponse(['success' => true, 'applicationId' => $customAppId, 'message' => 'Online Application submitted successfully!']);
+        }
+
+        $appId = generateAdmissionId($branchId, $institutionId);
 
         try {
         $defaultLevel = oxyfitDefaultMemberLevel($db, $institutionId);
@@ -858,7 +921,7 @@ function handlePublicRoutes($path, $method) {
                        $student['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId),
                        $student['joinDate'] ?? '',
                        (int)($student['matHours'] ?? 0),
-                       $student['belt'] ?? 'White Belt',
+                       $student['belt'] ?? oxyfitDefaultMemberLevel($db, $student['institutionId'] ?? $instId),
                        $targetBelt,
                        $instructorRec,
                        $notes,
@@ -892,7 +955,7 @@ function handlePublicRoutes($path, $method) {
                     'studentName' => $student['name'],
                     'parentName' => $parentName !== '' ? $parentName : $student['name'],
                     'applicationNumber' => $examAppId,
-                    'examDetails' => ($student['belt'] ?? 'White Belt') . ' -> ' . $targetBelt
+                    'examDetails' => ($student['belt'] ?? oxyfitDefaultMemberLevel($db, $student['institutionId'] ?? $instId)) . ' -> ' . $targetBelt
                 ]
             ]);
         } catch (Throwable $we) {
@@ -903,7 +966,7 @@ function handlePublicRoutes($path, $method) {
             'success' => true,
             'examAppId' => $examAppId,
             'candidateName' => $student['name'],
-            'currentBelt' => $student['belt'] ?? 'White Belt',
+            'currentBelt' => $student['belt'] ?? oxyfitDefaultMemberLevel($db, $student['institutionId'] ?? $instId),
             'targetBelt' => $targetBelt,
             'message' => 'Belt Examination Application submitted successfully!'
         ]);
@@ -938,6 +1001,18 @@ function handlePublicRoutes($path, $method) {
             $tok = trim((string)($body['accessToken'] ?? ''));
             if ($tok === '' || !hash_equals((string)$form['accessToken'], $tok)) {
                 jsonError('Invalid form access token.', 403);
+            }
+        }
+        $formInstId = (string)($form['institutionId'] ?? 'inst_default');
+        if (($form['formType'] ?? '') === 'admission') {
+            $formAdmissionGate = getNewAdmissionGateStatus($db, $formInstId);
+            if (empty($formAdmissionGate['categorySupported'])) {
+                jsonError('This application form is not available for this organisation.', 403);
+            }
+        } elseif (in_array(($form['formType'] ?? ''), ['exam', 'belt_exam'], true)) {
+            $formExamGate = getBeltExamGateStatus($db, $formInstId);
+            if (empty($formExamGate['categorySupported'])) {
+                jsonError('This application form is not available for this organisation.', 403);
             }
         }
 

@@ -267,6 +267,12 @@ function oxyfitFormApplyPurpose(PDO $db, array $form, array $clean, string $subI
     $now = date('c');
     try {
         if ($purpose === 'membership_registration') {
+            // Admission intake is exclusive to Karate / Martial Arts tenants; other
+            // categories keep the dynamic form response + CRM lead without creating
+            // pending admission records.
+            if (empty(oxyfitGetModuleGateStatus($db, 'admissions', $instId)['enabled'])) {
+                return null;
+            }
             $fullName = trim((string)($mapped['name'] ?? '')) ?: $name;
             $mail = (string)($mapped['email'] ?? '') ?: $email;
             $phone = (string)($mapped['phone'] ?? '');

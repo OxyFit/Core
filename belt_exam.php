@@ -27,6 +27,12 @@ $beltExamEnabled = !empty($beltExamGate['enabled']);
 $newAdmissionGate = getNewAdmissionGateStatus(getDB());
 $newAdmissionEnabled = !empty($newAdmissionGate['enabled']);
 $beltContactPhone = oxyfitSafeText(oxyfitLoadConfigMap(getDB())['contactPhone'] ?? '', 40);
+if (array_key_exists('categorySupported', $beltExamGate) && empty($beltExamGate['categorySupported'])) {
+    http_response_code(404);
+    header('Content-Type: text/html; charset=UTF-8');
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Page Not Found</title></head><body><h1>Page Not Found</h1><p>The requested page is not available.</p></body></html>';
+    exit;
+}
 if (!$beltExamEnabled) {
     http_response_code(403);
 }

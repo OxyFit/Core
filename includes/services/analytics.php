@@ -37,7 +37,7 @@ function oxyfitAnalyticsRange(string $key, string $from = '', string $to = ''): 
         'key' => $key, 'label' => $label,
         'from' => $start->format('Y-m-d'), 'to' => $end->format('Y-m-d'),
         'prevFrom' => $prevStart->format('Y-m-d'), 'prevTo' => $prevEnd->format('Y-m-d'),
-        'days' => $days, 'granularity' => $days > 62 ? 'month' : 'day',
+        'days' => $days, 'granularity' => ($days > 62 || in_array($key, ['year', 'last_12_months'], true)) ? 'month' : 'day',
     ];
 }
 

@@ -1,0 +1,14 @@
+# OxyFit Known Defects (SaaS transformation)
+
+Defects found during the SaaS transformation, with their status. Long-standing limitations and external dependencies stay in `KNOWN_LIMITATIONS.md`.
+
+| # | Defect | Found by | Status | Fix and regression test |
+|---|---|---|---|---|
+| D1 | "This year" analytics grouped by day on 1 January, because only one day had passed. | Baseline run on 2026-12-31 / 2027-01-01 (`test_core_platform`) | Fixed | `includes/services/analytics.php`: "This year" and "Last 12 months" always group by month. Covered by the existing `test_core_platform` assertion. |
+| D2 | The newest demo member could have a join date in the previous month early in a month, so "new this month" showed zero. | Baseline run (`test_core_platform`) | Fixed | `includes/demo_data.php`: the newest demo member never joins before the first of the current month. Covered by the existing `test_core_platform` assertion. |
+| D3 | Plans (`starter`, `pro`) and `maxBranches` were stored but never enforced; every tenant had every feature. | Phase 0 audit | Fixed | Plan entitlements and branch limits enforced on the server (`feature_registry.php`, `core.php`). `test_category_engine`: starter plan refuses inventory, payroll and a second branch. |
+| D4 | Three stored category IDs (`cricket_academy`, `sports_academy`, `swimming_training`) did not match the specification IDs. | Phase 0 audit | Fixed | Idempotent migration with history rows; old IDs remain accepted as aliases. `test_category_engine`: legacy rename migration. |
+| D5 | A category switch applied immediately, with no preview of features lost or records hidden, and no switch history. | Phase 0 audit | Fixed | Preview endpoint, confirmation required when features are lost, `tenant_category_history`. `test_category_engine`: preview, 409 without confirmation, history and audit. |
+| D6 | Unknown business categories were silently turned into martial arts on save. | Phase 1 | Fixed | `POST /admin/business-category` returns 422 for unknown categories. |
+| D7 | `test_fitness_platform` used SQLite-only `INSERT OR IGNORE`, so the suite crashed on MySQL and MariaDB. | Phase 1 full regression on MySQL 8 and MariaDB | Fixed (test portability only; the assertions are unchanged) | The fixture now uses the driver's insert-ignore syntax. |
+| D8 | One `run_tests` assertion about member-approval rejection history failed once on MySQL 8 while three database engines ran suites in parallel. It passed when `run_tests` was rerun alone on MySQL 8 (378 of 378). | Phase 1 full regression | Open — intermittent, not reproduced | It also passed in the final parallel run on all three engines. Event timestamps already have microsecond precision, so ordering is not the obvious cause. Next step: add detailed failure output to the assertion and rerun under load to capture which part fails. |

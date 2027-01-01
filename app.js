@@ -481,8 +481,15 @@ function applySidebarCollapsed(collapsed) {
   }
   sidebar.querySelectorAll('.sidebar-nav-item').forEach(link => {
     const label = link.querySelector('span.truncate')?.textContent?.trim();
-    if (label) link.title = collapsed ? label : '';
+    if (label) {
+      link.title = collapsed ? label : '';
+      if (collapsed) link.setAttribute('aria-label', label);
+      else link.removeAttribute('aria-label');
+      link.classList.toggle('sidebar-item-tip', !!collapsed);
+    }
   });
+  sidebar.setAttribute('data-collapsed', collapsed ? '1' : '0');
+  if (typeof applySidebarGroups === 'function') applySidebarGroups();
 }
 
 // Collapsible sidebar groups: a group is a .sidebar-section-label plus the
@@ -525,7 +532,8 @@ function applySidebarGroups() {
     const members = sidebarGroupMembers(label);
     const collapsed = key in state ? !!state[key] : label.getAttribute('data-default-collapsed') === '1';
     const holdsActive = members.some(m => m.matches('.sidebar-nav-active') || m.querySelector('.sidebar-nav-active'));
-    const hide = collapsed && !holdsActive;
+    const railCollapsed = !!document.getElementById('desktop-sidebar')?.classList.contains('sidebar-collapsed');
+    const hide = collapsed && !railCollapsed && !holdsActive;
     members.forEach(m => m.classList.toggle('sidebar-group-hidden', hide));
     label.classList.toggle('is-collapsed', hide);
     label.setAttribute('aria-expanded', hide ? 'false' : 'true');
@@ -534,6 +542,7 @@ function applySidebarGroups() {
 window.oxyfitApplySidebarGroups = applySidebarGroups;
 
 function toggleSidebarGroup(label) {
+  if (document.getElementById('desktop-sidebar')?.classList.contains('sidebar-collapsed')) return;
   const state = sidebarGroupState();
   state[sidebarGroupKey(label)] = label.getAttribute('aria-expanded') === 'true';
   try { localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(state)); } catch (e) {}
@@ -562,9 +571,9 @@ window.toggleSidebarCollapse = function (force) {
 
 function syncSidebarCollapseForViewport() {
   if (typeof hasServerDashboardShell === 'function' && !hasServerDashboardShell()) return;
-  const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
-  if (isDesktop) {
-    // Desktop & large screens: sidebar always visible and open by default.
+  // Small mobile (<768px) uses the bottom app bar + More sheet; the desktop
+  // sidebar is hidden by CSS. Tablet and desktop share the persisted rail state.
+  if (window.matchMedia('(max-width: 767px)').matches) {
     applySidebarCollapsed(false);
     return;
   }
@@ -1254,7 +1263,7 @@ const TAB_MODULES = {
   attendance: 'attendance',
   'staff-attendance': 'attendance',
   kiosk: 'attendance',
-  'belt-exam': 'exams',
+  'belt-exam': 'applications',
   enquiries: 'enquiries',
   financials: 'financials',
   expenses: 'expenses',
@@ -1266,13 +1275,40 @@ const TAB_MODULES = {
   pt: 'pt',
   bmi: 'bmi'
 };
+// Organisation-level feature availability (plan, category, organisation and branch switches) from the server.
+const TAB_FEATURES = {
+  directory: 'members.directory',
+  attendance: 'attendance.checkin',
+  kiosk: 'attendance.checkin',
+  'staff-attendance': 'staff.attendance',
+  'belt-exam': 'martial.belt_exams',
+  enquiries: 'crm.leads',
+  financials: 'finance.fees',
+  schedule: 'schedules.timetable',
+  branches: 'branches.management',
+  support: 'support.tickets',
+  'manager-users': 'staff.directory',
+  forms: 'forms.builder',
+  pt: 'pt.sessions',
+  bmi: 'fitness.bmi'
+};
+function isFeatureEnabled(featureId) {
+  const map = appState.config?.features;
+  if (!map || typeof map !== 'object' || !(featureId in map)) return true;
+  return map[featureId] === true;
+}
 function isTabModuleEnabled(tab) {
+  if (TAB_FEATURES[tab] && !isFeatureEnabled(TAB_FEATURES[tab])) return false;
   return !TAB_MODULES[tab] || isModuleEnabled(TAB_MODULES[tab]);
 }
 
+/** Belt examinations, belt selection and admission intake are exclusive to Karate / Martial Arts. */
+function isMartialArtsCategory(category) {
+  const raw = String(category !== undefined && category !== null ? category : (appState.businessCategory || '')).toLowerCase().trim();
+  return raw === 'martial_arts' || raw === 'martial arts' || raw === 'karate' || raw === 'martial';
+}
+
 function isModuleEnabled(module) {
-  const mods = appState.enabledModules;
-  if (!Array.isArray(mods) || mods.length === 0) return true;
   const aliases = {
     students: 'members',
     directory: 'members',
@@ -1285,6 +1321,9 @@ function isModuleEnabled(module) {
     schedule: 'schedules'
   };
   const normalized = aliases[module] || module;
+  if ((normalized === 'exams' || normalized === 'admissions') && !isMartialArtsCategory()) return false;
+  const mods = appState.enabledModules;
+  if (!Array.isArray(mods) || mods.length === 0) return true;
   return mods.includes(normalized) || mods.includes(module);
 }
 
@@ -3455,6 +3494,7 @@ function applyLoadedData(data) {
   if (data.config?.terminology) appState.terminology = data.config.terminology;
   if (data.config?.currency) appState.currency = data.config.currency;
   if (data.config?.businessCategory) appState.businessCategory = data.config.businessCategory;
+  if (Array.isArray(data.config?.enabledModules)) appState.enabledModules = data.config.enabledModules;
   if (data.currentUser) {
     appState.currentUser = data.currentUser;
     appState.userRole = String(data.currentUser.role || appState.userRole).toLowerCase();
@@ -3802,7 +3842,7 @@ function updateDynamicBrandingUI() {
   const beDisp = document.getElementById('belt-exam-url-display');
   if (beDisp) beDisp.value = beUrl;
 
-  const beEnabled = String(cfg.beltExamEnabled ?? 'true') !== 'false' && String(cfg.belt_exam_active ?? '1') !== '0';
+  const beEnabled = isMartialArtsCategory() && String(cfg.beltExamEnabled ?? 'true') !== 'false' && String(cfg.belt_exam_active ?? '1') !== '0';
   const beChk = document.getElementById('cfg-belt-exam-enabled');
   if (beChk && beChk.dataset.pending !== '1') {
     beChk.checked = beEnabled;
@@ -3820,7 +3860,7 @@ function updateDynamicBrandingUI() {
   }
 
   // Sync Application Console: New Admission Portal toggle & status badge
-  const admEnabled = String(cfg.newAdmissionEnabled ?? 'true') !== 'false' && String(cfg.new_admission_active ?? '1') !== '0';
+  const admEnabled = isMartialArtsCategory() && String(cfg.newAdmissionEnabled ?? 'true') !== 'false' && String(cfg.new_admission_active ?? '1') !== '0';
   const admChk = document.getElementById('cfg-new-admission-enabled');
   if (admChk && admChk.dataset.pending !== '1') {
     admChk.checked = admEnabled;
@@ -4032,6 +4072,9 @@ function switchTab(tabId, pushHistory = true, options = {}) {
   }
 
   updateSidebarNavHighlight(tabId, appState.activeAdminSec, appState.activeMemberSec);
+  if (tabId === 'belt-exam' && !isMartialArtsCategory() && typeof window.switchAppConsoleTab === 'function') {
+    window.switchAppConsoleTab('customforms');
+  }
   const mainScroll = document.getElementById('app-main-scroll');
   if (mainScroll) mainScroll.scrollTo({ top: 0, behavior: 'smooth' });
   if (pendingFinSubTab && typeof switchFinanceTab === 'function') switchFinanceTab(pendingFinSubTab);
@@ -4252,7 +4295,7 @@ function renderAdminDashboard() {
     setT('adm-kpi-outstanding-dues', `${formatMoney(Number(ov.outstandingDues || 0))}`);
     setT('adm-kpi-dues-sub', `${ov.dueStudents || 0} Due • ${ov.upcomingStudents || 0} Upcoming • ${ov.advanceStudents || 0} Advance`);
     setT('adm-fin-upcoming', `${formatMoney(Number(ov.upcomingExpected || 0))}`);
-    setT('adm-fin-upcoming-sub', `${ov.upcomingStudents || 0} upcoming admission${(ov.upcomingStudents || 0) === 1 ? '' : 's'}`);
+    setT('adm-fin-upcoming-sub', `${ov.upcomingStudents || 0} upcoming ${tTerm('admission', 'admission').toLowerCase()}${(ov.upcomingStudents || 0) === 1 ? '' : 's'}`);
     setT('adm-fin-advance', `${formatMoney(Number(ov.totalAdvance || 0))}`);
     setT('adm-fin-advance-sub', `${ov.advanceStudents || 0} student${(ov.advanceStudents || 0) === 1 ? '' : 's'} in advance`);
     setT('adm-fin-due', `${formatMoney(Number(ov.outstandingDues || 0))}`);
@@ -4295,7 +4338,7 @@ function renderAdminDashboard() {
     setT('adm-kpi-outstanding-dues', `${formatMoney(outstandingDues)}`);
     setT('adm-kpi-dues-sub', `${dueStudents} Due • ${upcomingStudents} Upcoming • ${advanceStudents} Advance`);
     setT('adm-fin-upcoming', `${formatMoney(upcomingExpected)}`);
-    setT('adm-fin-upcoming-sub', `${upcomingStudents} upcoming admission${upcomingStudents === 1 ? '' : 's'}`);
+    setT('adm-fin-upcoming-sub', `${upcomingStudents} upcoming ${tTerm('admission', 'admission').toLowerCase()}${upcomingStudents === 1 ? '' : 's'}`);
     setT('adm-fin-advance', `${formatMoney(totalAdvance)}`);
     setT('adm-fin-advance-sub', `${advanceStudents} student${advanceStudents === 1 ? '' : 's'} in advance`);
     setT('adm-fin-due', `${formatMoney(outstandingDues)}`);
@@ -4485,7 +4528,7 @@ function getStudentFeeStatus(student) {
 
 function renderFeeStatusBadge(student) {
   const st = getStudentFeeStatus(student);
-  return `<span class="status-badge ${st.badgeClass} text-[10px]" title="Admission date: ${escHtml(st.admissionDate)} • Expected ${formatMoney(Number(st.expected))} • Paid ${formatMoney(Number(st.paid))}">${escHtml(st.label)}</span>`;
+  return `<span class="status-badge ${st.badgeClass} text-[10px]" title="${escHtml(tTerm('admission', 'Admission'))} date: ${escHtml(st.admissionDate)} • Expected ${formatMoney(Number(st.expected))} • Paid ${formatMoney(Number(st.paid))}">${escHtml(st.label)}</span>`;
 }
 
 function getStudentAttendanceStatus(student, dateStr) {
@@ -5217,7 +5260,7 @@ window.openStudentDetailsModal = async function (studentIdStr, options = {}) {
   const sdFeeBadge = document.getElementById('sd-fee-status-badge');
   if (sdFeeBadge) { sdFeeBadge.textContent = sdFeeSt.label; sdFeeBadge.className = `status-badge ${sdFeeSt.badgeClass} text-[10px]`; }
   const sdNote = document.getElementById('sd-fee-status-note');
-  if (sdNote) sdNote.textContent = sdFeeSt.key === 'upcoming' ? `Upcoming admission (${sdFeeSt.admissionDate}) — no dues yet` : sdFeeSt.key === 'due' ? `Pending dues: ${formatMoney(sdFeeSt.dueAmount)}` : sdFeeSt.key === 'advance' ? `Advance balance: ${formatMoney(sdFeeSt.advanceAmount)}` : 'All dues cleared';
+  if (sdNote) sdNote.textContent = sdFeeSt.key === 'upcoming' ? `Upcoming ${tTerm('admission', 'admission').toLowerCase()} (${sdFeeSt.admissionDate}) — no dues yet` : sdFeeSt.key === 'due' ? `Pending dues: ${formatMoney(sdFeeSt.dueAmount)}` : sdFeeSt.key === 'advance' ? `Advance balance: ${formatMoney(sdFeeSt.advanceAmount)}` : 'All dues cleared';
   const sdDueEl = document.getElementById('sd-fee-due');
   if (sdDueEl) sdDueEl.textContent = `${formatMoney(Number(sdFeeSt.key === 'due' ? sdFeeSt.dueAmount : 0))}`;
   document.getElementById('sd-account-status').textContent = isInactive ? 'INACTIVE' : 'ACTIVE';
@@ -6971,6 +7014,7 @@ window.deleteInstitution = async function (id) {
 // APPLICATION CONSOLE (ADMISSIONS, EXAMS & CUSTOM LINKS)
 // ==========================================
 window.switchAppConsoleTab = function (tabName) {
+  if (!isMartialArtsCategory() && (tabName === 'admissions' || tabName === 'beltexams')) tabName = 'customforms';
   document.getElementById('app-console-sec-admissions')?.classList.toggle('hidden', tabName !== 'admissions');
   document.getElementById('app-console-sec-beltexams')?.classList.toggle('hidden', tabName !== 'beltexams');
   document.getElementById('app-console-sec-customforms')?.classList.toggle('hidden', tabName !== 'customforms');
@@ -7015,6 +7059,7 @@ window.openPendingAdmissionsModal = function () {
 
 async function loadPendingAdmissions() {
   if (!appState.isAuthenticated || !canUserAccessModule('applications', 'view')) return;
+  if (!isModuleEnabled('admissions')) return;
   const statusFilter = document.getElementById('adm-status-filter')?.value || 'pending';
   const { data } = await fetchWithRetry(`/api/admissions/pending?status=${encodeURIComponent(statusFilter)}`);
   if (data && data.success) {
@@ -7036,7 +7081,7 @@ function renderPendingAdmissionsList() {
   const containers = [document.getElementById('admissions-list-container'), document.getElementById('console-admissions-list')].filter(Boolean);
   containers.forEach(c => {
     if (currentPendingAdmissionsList.length === 0) {
-      c.innerHTML = `<div class="py-10 text-center text-slate-400 text-xs">No admission applications found.</div>`;
+      c.innerHTML = `<div class="py-10 text-center text-slate-400 text-xs">No ${escHtml(tTerm('admission', 'admission').toLowerCase())} applications found.</div>`;
     } else {
       c.innerHTML = currentPendingAdmissionsList.map(a => `
         <div onclick="selectAdmissionForReview('${escHtmlJs(a.id)}')" class="p-3 rounded-xl border cursor-pointer flex items-center gap-3 ${a.id === currentSelectedAdmissionId ? 'bg-red-50 border-red-300' : 'bg-white border-slate-200 hover:bg-slate-50'}">
@@ -7254,6 +7299,8 @@ function setupBeltExamAndCustomFormsHandlers() {
 window.openCustomFormModal = function () {
   const form = document.getElementById('custom-form-builder-form');
   if (form) form.reset();
+  const cfType = document.getElementById('cf-type');
+  if (cfType && !isMartialArtsCategory()) cfType.value = 'custom';
   const sel = document.getElementById('cf-branch');
   if (sel && Array.isArray(appState.branches) && appState.branches.length > 0) {
     sel.innerHTML = appState.branches.map(b => `<option value="${escHtml(b.code || b.id)}">${escHtml(b.name)}</option>`).join('');
@@ -7320,8 +7367,8 @@ window.toggleNewAdmissionActivation = async function (enabled) {
   if (chk) chk.dataset.pending = '1';
   try {
     const ok = await showCustomConfirm({
-      title: enabled ? 'Enable New Admission' : 'Disable New Admission',
-      message: enabled ? 'Enable the public /admission form and accept new admission applications?' : 'Disable the public /admission form and block new admission submissions?',
+      title: enabled ? `Enable New ${tTerm('admission', 'Admission')}` : `Disable New ${tTerm('admission', 'Admission')}`,
+      message: enabled ? `Enable the public /admission form and accept new ${tTerm('admission', 'admission').toLowerCase()} applications?` : `Disable the public /admission form and block new ${tTerm('admission', 'admission').toLowerCase()} submissions?`,
       confirmText: enabled ? 'Enable' : 'Disable',
       type: enabled ? 'info' : 'warning'
     });
@@ -8638,10 +8685,10 @@ const RBAC_PERMISSION_GROUPS = [
     group: 'Application Console & Examinations',
     icon: 'folder_copy',
     items: [
-      { mod: 'applications', act: 'view', label: 'View Admission Applications' },
+      { mod: 'applications', act: 'view', label: `View ${tTerm('admission', 'Admission')} Applications` },
       { mod: 'applications', act: 'create', label: 'Create Custom Applications' },
-      { mod: 'applications', act: 'approve', label: 'Approve Admission Applications' },
-      { mod: 'applications', act: 'reject', label: 'Reject Admission Applications' },
+      { mod: 'applications', act: 'approve', label: `Approve ${tTerm('admission', 'Admission')} Applications` },
+      { mod: 'applications', act: 'reject', label: `Reject ${tTerm('admission', 'Admission')} Applications` },
       { mod: 'applications', act: 'manage', label: 'Manage Application Console' },
       { mod: 'applications', act: 'configure', label: 'Configure Dynamic Application Links' },
       { mod: 'exams', act: 'view', label: 'View Exam / Assessment Applications' },
@@ -9859,8 +9906,10 @@ function renderExportsCenter() {
     ['staff', 'Staff Directory', 'badge', 'Branch-scoped non-reserved staff accounts'],
     ['attendance', 'Member Attendance', 'fact_check', 'Daily check-ins and absence records'],
     ['staff_attendance', 'Staff Attendance', 'schedule', 'Instructor & executive attendance logs'],
-    ['admissions', 'Admission Applications', 'how_to_reg', 'Submitted candidate admission applications'],
-    ['belt_exams', 'Belt Exam Applications', 'military_tech', 'Grading candidate applications and statuses'],
+    ...(isMartialArtsCategory() ? [
+      ['admissions', 'Admission Applications', 'how_to_reg', 'Submitted candidate admission applications'],
+      ['belt_exams', 'Belt Exam Applications', 'military_tech', 'Grading candidate applications and statuses'],
+    ] : []),
     ['financials', 'Fee Invoices', 'payments', 'Member fee invoices and receipts'],
     ['expenses', 'Operational Expenses', 'receipt_long', 'Branch expenditure vouchers and approvals'],
     ['ledger', 'Financial Ledger', 'balance', 'Credit/debit transaction audit entries'],
@@ -10345,7 +10394,7 @@ window.onIndividualEventPresetChange = function () {
   if (!msgEl) return;
   const defaults = {
     fee_overdue: 'Friendly reminder: please clear your pending tuition fee balance at the earliest.',
-    admission_approved: 'Congratulations! Your admission application status has been updated to APPROVED.',
+    admission_approved: `Congratulations! Your ${tTerm('admission', 'admission').toLowerCase()} application status has been updated to APPROVED.`,
     attendance_absent: 'Attendance update: you were marked absent in today’s session.',
     exam_notification: 'Reminder: The upcoming examination schedule has been published.',
     announcement: ''
@@ -10362,7 +10411,12 @@ const LEGACY_BELT_LEVELS = ['White Belt', 'Yellow Belt', 'Orange Belt', 'Green B
 
 function getMemberLevelOptions() {
   const opts = appState.terminology?.level_options;
-  return Array.isArray(opts) && opts.length ? opts.map(String) : LEGACY_BELT_LEVELS;
+  let list = Array.isArray(opts) && opts.length ? opts.map(String) : (isMartialArtsCategory() ? LEGACY_BELT_LEVELS : ['Beginner', 'Intermediate', 'Advanced']);
+  if (!isMartialArtsCategory()) {
+    const filtered = list.filter(v => !/belt|kyu|dan/i.test(String(v)));
+    list = filtered.length ? filtered : ['Beginner', 'Intermediate', 'Advanced'];
+  }
+  return list;
 }
 
 function ensureSelectOption(sel, value) {
@@ -10611,7 +10665,7 @@ function setupFormsAndCalculators() {
     const branchId = document.getElementById('new-student-branch').value;
     if (!branchId) { showLightbox({ title: 'Branch Required', message: 'Please select a branch.', type: 'warning' }); return; }
     const admDate = document.getElementById('new-student-join-date')?.value || '';
-    if (!isValidYmdDate(admDate)) { showLightbox({ title: 'Admission Date Required', message: 'Please select a valid admission date.', type: 'warning' }); return; }
+    if (!isValidYmdDate(admDate)) { showLightbox({ title: `${tTerm('admission', 'Admission')} Date Required`, message: `Please select a valid ${tTerm('admission', 'admission').toLowerCase()} date.`, type: 'warning' }); return; }
     const emailVal = document.getElementById('new-student-contact-email').value.trim();
     if (emailVal && !isValidEmailAddress(emailVal)) {
       showLightbox({ title: 'Invalid Email', message: 'Please enter a valid email address.', type: 'warning' });
@@ -10675,7 +10729,7 @@ function setupFormsAndCalculators() {
   document.getElementById('edit-student-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const editAdmDate = document.getElementById('edit-student-join-date')?.value || '';
-    if (!isValidYmdDate(editAdmDate)) { showLightbox({ title: 'Admission Date Required', message: 'Please select a valid admission date.', type: 'warning' }); return; }
+    if (!isValidYmdDate(editAdmDate)) { showLightbox({ title: `${tTerm('admission', 'Admission')} Date Required`, message: `Please select a valid ${tTerm('admission', 'admission').toLowerCase()} date.`, type: 'warning' }); return; }
     const editEmail = document.getElementById('edit-student-email').value.trim();
     if (editEmail && !isValidEmailAddress(editEmail)) {
       showLightbox({ title: 'Invalid Email', message: 'Please enter a valid email address.', type: 'warning' });
@@ -10745,7 +10799,7 @@ function setupFormsAndCalculators() {
         studentName: student.name,
         branchId: student.branchId || oxyfitDefaultBranchId(),
         feeType: document.getElementById('pay-fee-type').value,
-        category: ({ tuition: 'Tuition Fee', admission: 'Admission Fee', membership_renewal: 'Membership Renewal', exam: 'Examination Fee', other: 'Other Income' })[document.getElementById('pay-fee-type').value] || 'Tuition Fee',
+        category: ({ tuition: 'Tuition Fee', admission: `${tTerm('admission', 'Admission')} Fee`, membership_renewal: 'Membership Renewal', exam: `${tTerm('exam', 'Exam')} Fee`, other: 'Other Income' })[document.getElementById('pay-fee-type').value] || 'Tuition Fee',
         origAmount: parseFloat(payOrig.value || 0),
         discount: document.getElementById('pay-coupon-code')?.value.trim() ? 0 : parseFloat(payDisc.value || 0),
         couponCode: (document.getElementById('pay-coupon-code')?.value || '').trim().toUpperCase() || undefined,
@@ -12970,7 +13024,7 @@ window.renderAdminReferralsTable = function () {
   let rows = appState.referrals || [];
   if (status !== 'all') rows = rows.filter(r => r.status === status);
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">No referrals recorded yet. Referral attribution captured at member enrollment and admission approval will appear here.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">No referrals recorded yet. Referral attribution captured at member enrollment and ${escHtml(tTerm('admission', 'admission').toLowerCase())} approval will appear here.</td></tr>`;
     return;
   }
   const canManage = isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole) || canUserAccessModule('financials', 'edit') || canUserAccessModule('financials', 'create');
@@ -13899,7 +13953,7 @@ function renderMemberDuesSummary(dues) {
   if (payLabel) payLabel.textContent = (dues.key === 'paid' || dues.key === 'advance') ? 'Next Cycle' : 'Payable Now';
   if (noteEl) {
     if (dues.key === 'due') noteEl.textContent = `Pending dues of ${fmt(dues.dueAmount)} — amount is set by your fitness centre and cannot be changed here.`;
-    else if (dues.key === 'upcoming') noteEl.textContent = `Your admission starts on ${dues.admissionDate || 'a future date'} — payable ${fmt(dues.expected)} is set by administration.`;
+    else if (dues.key === 'upcoming') noteEl.textContent = `Your ${tTerm('admission', 'admission').toLowerCase()} starts on ${dues.admissionDate || 'a future date'} — payable ${fmt(dues.expected)} is set by administration.`;
     else if (dues.key === 'advance') noteEl.textContent = `Advance balance ${fmt(dues.advanceAmount)}. Payable ${fmt(dues.expected)} is controlled by administration.`;
     else if (dues.key === 'paid') noteEl.textContent = `Your fees are paid up. You can pay the next cycle (${fmt(dues.payable)}) in advance; the amount is set by your fitness centre.`;
     else noteEl.textContent = `Payable ${fmt(dues.payable)} is set by your fitness centre. Contact reception for changes.`;
@@ -15318,7 +15372,7 @@ function renderEnquiriesTable() {
     return;
   }
   const canEdit = canUserAccessModule('enquiries', 'edit');
-  const canConvert = canUserAccessModule('enquiries', 'approve');
+  const canConvert = canUserAccessModule('enquiries', 'approve') && isMartialArtsCategory() && isModuleEnabled('admissions');
   const canLose = canUserAccessModule('enquiries', 'reject');
   body.innerHTML = rows.map(r => `
     <tr class="hover:bg-slate-50 cursor-pointer" onclick="openEnquiryDetail('${escHtmlJs(r.id)}')">
@@ -15349,7 +15403,7 @@ async function openEnquiryDetail(id) {
   const e = data.enquiry;
   const acts = data.activities || [];
   const canEdit = canUserAccessModule('enquiries', 'edit');
-  const canConvert = canUserAccessModule('enquiries', 'approve');
+  const canConvert = canUserAccessModule('enquiries', 'approve') && isMartialArtsCategory() && isModuleEnabled('admissions');
   const canLose = canUserAccessModule('enquiries', 'reject');
   const statusOpts = Object.entries(ENQUIRY_STATUS_LABELS).map(([k, v]) =>
     `<option value="${k}" ${e.status === k ? 'selected' : ''}>${v}</option>`).join('');
@@ -15385,7 +15439,7 @@ async function openEnquiryDetail(id) {
         <div class="space-y-1 max-h-40 overflow-y-auto"><h4 class="font-bold text-slate-800">Activity</h4>${timeline}</div>
         <div class="flex flex-wrap gap-2 justify-end pt-2 border-t border-slate-100">
           ${canEdit ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-violet-600 text-white font-semibold" onclick="saveEnquiryFollowUp('${escHtmlJs(e.id)}')">Save Follow-up</button>` : ''}
-          ${canConvert && e.status !== 'converted' ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold" onclick="convertEnquiry('${escHtmlJs(e.id)}')">Convert to Admission</button>` : ''}
+          ${canConvert && e.status !== 'converted' ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold" onclick="convertEnquiry('${escHtmlJs(e.id)}')">Convert to ${escHtml(tTerm('admission', 'Admission'))}</button>` : ''}
           ${canLose && e.status !== 'lost' ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-slate-700 text-white font-semibold" onclick="loseEnquiry('${escHtmlJs(e.id)}')">Mark Lost</button>` : ''}
         </div>
       </div>`
@@ -15407,7 +15461,7 @@ async function saveEnquiryFollowUp(id) {
 async function convertEnquiry(id) {
   const { data, error } = await fetchWithRetry(`/api/enquiries/${encodeURIComponent(id)}/convert`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   if (error || !data?.success) { showToast(error || data?.error || 'Convert failed', 'error'); return; }
-  showToast(`Converted to admission ${data.admissionId || ''}`);
+  showToast(`Converted to ${tTerm('admission', 'admission').toLowerCase()} ${data.admissionId || ''}`);
   await loadEnquiries();
   closeLightbox?.();
 }
@@ -15649,6 +15703,10 @@ window.openDashboardMetric = function (kind) {
     return;
   }
   const surface = appState.activeTab === 'admin-dashboard' ? 'admin' : 'ops';
+  if ((kind === 'admissions' || kind === 'pendingAdmissions' || kind === 'exams') && !isMartialArtsCategory()) {
+    showToast('This module is not available for your business category.', 'error');
+    return;
+  }
   const target = (surface === 'admin' && route.adminTarget)
     ? route.adminTarget
     : (route.target || route.adminTarget);
@@ -15690,7 +15748,8 @@ function applyBusinessCategoryUi() {
   const branch = term.branch || 'Branch';
   const admission = term.admission || 'Admission';
   const exam = term.exam || 'Exam';
-  const examEnabled = !!(term.exam_enabled) || isModuleEnabled('exams');
+  const isMartial = isMartialArtsCategory();
+  const examEnabled = isMartial && (!!(term.exam_enabled) || isModuleEnabled('exams'));
   const modules = Array.isArray(appState.enabledModules) ? appState.enabledModules : [];
 
   document.querySelectorAll('[data-term]').forEach(el => {
@@ -15720,8 +15779,8 @@ function applyBusinessCategoryUi() {
   // Module visibility from business category enabledModules. Uses a dedicated class so
   // toggling a module never fights role-based `.hidden` visibility or leaves stale state.
   const moduleNavMap = {
-    exams: ['[data-tab="belt-exam"]', '#nav-belt-exam-link', '.module-exams-only', '[data-module="exams"]', '#app-console-tab-beltexams', '#app-console-sec-beltexams'],
-    admissions: ['[data-tab="admin-settings"][data-admin-sec="approvals"]', '#nav-admin-approvals-link', '.module-admissions-only', '[data-module="admissions"]', '#stat-new-admissions-card', '#stat-pending-admissions-card', '#app-console-tab-admissions', '#app-console-sec-admissions', '#public-admission-open-link'],
+    exams: ['.module-exams-only', '[data-module="exams"]', '#app-console-tab-beltexams', '#app-console-sec-beltexams', '#stat-belt-card'],
+    admissions: ['[data-tab="admin-settings"][data-admin-sec="approvals"]', '#nav-admin-approvals-link', '.module-admissions-only', '[data-module="admissions"]', '#stat-new-admissions-card', '#stat-pending-admissions-card', '#app-console-tab-admissions', '#app-console-sec-admissions', '#public-admission-open-link', '#header-admissions-btn', '#mobile-admissions-btn'],
     enquiries: ['[data-tab="enquiries"]', '#nav-enquiries-link', '#nav-admin-enquiries-link', '#view-enquiries'],
     schedules: ['[data-tab="schedule"]', '#nav-classes-link', '#view-schedule'],
     expenses: ['[data-tab="expenses"]'],
@@ -15731,8 +15790,39 @@ function applyBusinessCategoryUi() {
   Object.entries(moduleNavMap).forEach(([mod, sels]) => {
     let on = !modules.length || modules.includes(mod) || isModuleEnabled(mod);
     if (mod === 'exams') on = on && examEnabled;
+    if (mod === 'admissions') on = on && isMartial && isModuleEnabled('admissions');
     sels.forEach(sel => document.querySelectorAll(sel).forEach(el => el.classList.toggle('module-hide', !on)));
   });
+
+  // Any <option> tagged as module-gated must not stay selectable when the module is off.
+  document.querySelectorAll('select').forEach(sel => {
+    [...sel.options].forEach(opt => {
+      const restricted = opt.classList.contains('module-hide') || opt.hidden;
+      opt.disabled = restricted;
+      if (restricted) opt.hidden = true;
+    });
+    if (sel.selectedOptions.length && sel.selectedOptions[0].disabled) {
+      const firstEnabled = [...sel.options].find(o => !o.disabled);
+      if (firstEnabled) sel.value = firstEnabled.value;
+    }
+  });
+
+  // Custom application form type options: admission / exam links are Karate-only.
+  document.querySelectorAll('#cf-type option').forEach(opt => {
+    const restricted = opt.value === 'admission' || opt.value === 'exam';
+    opt.hidden = restricted && !isMartial;
+    opt.disabled = restricted && !isMartial;
+  });
+  const cfType = document.getElementById('cf-type');
+  if (cfType && !isMartial && (cfType.value === 'admission' || cfType.value === 'exam')) cfType.value = 'custom';
+
+  // Dynamic page subtitle for the shared Applications Console.
+  const consolePage = PAGE_HEADERS && PAGE_HEADERS['belt-exam'];
+  if (consolePage) {
+    consolePage.sub = isMartial
+      ? 'Review admission and exam applications'
+      : 'Manage custom application forms and links';
+  }
 
   // Dynamic placeholders for admission / exam / CRM
   const setPh = (id, text) => { const el = document.getElementById(id); if (el && text) el.setAttribute('placeholder', text); };
@@ -15792,6 +15882,22 @@ async function saveBusinessCategorySettings() {
     timezone: document.getElementById('cfg-timezone')?.value?.trim() || 'Asia/Kolkata',
     domain: document.getElementById('cfg-institution-domain')?.value?.trim() || ''
   };
+  if (body.businessCategory !== appState.businessCategory) {
+    const { data: pv } = await fetchWithRetry('/api/admin/business-category/preview?category=' + encodeURIComponent(body.businessCategory));
+    const preview = pv?.preview;
+    if (!preview) {
+      showToast(pv?.error || 'Could not check what this change affects. Nothing was changed.', 'error');
+      return;
+    }
+    if (preview.requiresConfirmation) {
+      const lines = [`Change the business category from ${preview.from.name} to ${preview.to.name}?`, ''];
+      lines.push('These features will be switched off: ' + preview.featuresLost.map(f => f.name).join(', ') + '.');
+      (preview.recordsHidden || []).forEach(r => lines.push(`${r.count} ${r.label} will be hidden (not deleted).`));
+      lines.push('', preview.dataPolicy);
+      if (!window.confirm(lines.join('\n'))) return;
+      body.confirm = true;
+    }
+  }
   const { data, error } = await fetchWithRetry('/api/admin/business-category', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

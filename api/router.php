@@ -231,6 +231,7 @@ if (!$isPublicApiPath && !in_array($method, ['GET', 'HEAD'], true)) {
 
 // Route Dispatch Pipeline
 require_once __DIR__ . '/routes/public.php';
+require_once __DIR__ . '/routes/platform_features.php';
 require_once __DIR__ . '/routes/core.php';
 require_once __DIR__ . '/routes/students_attendance.php';
 require_once __DIR__ . '/routes/finance.php';

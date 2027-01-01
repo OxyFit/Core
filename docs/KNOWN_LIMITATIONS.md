@@ -111,6 +111,14 @@
 66. **Monitoring needs external wiring.** `/api/public/health` and `/api/admin/operations-health` exist and are tested, but an uptime monitor, alert routing, `OXYFIT_MONITOR_TOKEN`, `OXYFIT_HEALTH_TLS_HOST`, cron and off-site backups must be set up by the operator (`docs/OPERATIONS_RUNBOOK.md`).
 67. **Payment, email, WhatsApp and OIDC are unverified externally.** No credentials of any kind are configured. See the matrix and configuration instructions in `docs/INTEGRATION_STATUS.md`.
 
+## 3g. SaaS Phase 1 residuals (2027-01-01)
+
+68. **No category has 50 working features yet.** Every category has 35 to 39 working features plus 3 externally blocked ones; the rest of its catalogue is planned (`docs/CATEGORY_FEATURE_CATALOGUE.md`). Yoga, dance, cricket, football and basketball, and swimming have no category-specific workflows yet; booking, waitlists and batches are the first planned work (roadmap Phase 2).
+69. **User and member plan limits are not enforced.** The branch limit is enforced; the user and member limits of each plan are defined and reported but not yet checked when users or members are created (roadmap Phase 3).
+70. **No SaaS billing.** Plans are assigned by ROOT. There is no tenant subscription invoicing, trial, renewal or self-service upgrade (roadmap Phase 3).
+71. **Plan restrictions apply to tenants explicitly on Starter or Pro.** Tenants on the default Enterprise plan are unaffected. Before assigning Starter or Pro to an existing tenant, check the features it would lose in `docs/CATEGORY_FEATURE_IMPLEMENTATION_MATRIX.md`.
+72. **The route gate covers mapped prefixes only.** Features are enforced on direct API calls for the routes listed in `api/routes/platform_features.php`. Shared core routes (members, attendance, fees) are not gated because every plan and category includes them; new feature routes must be added to the gate map.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.

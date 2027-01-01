@@ -10,7 +10,7 @@ function getBusinessCategoryCatalog() {
     if ($catalog !== null) return $catalog;
 
     $baseModules = [
-        'dashboard', 'members', 'staff', 'attendance', 'admissions', 'enquiries',
+        'dashboard', 'members', 'staff', 'attendance', 'enquiries',
         'memberships', 'batches', 'schedules', 'financials', 'expenses', 'payroll',
         'idcards', 'reports', 'communications', 'workflows', 'branches', 'support',
         'settings', 'applications', 'ledger', 'audit_logs', 'rbac', 'users'
@@ -115,10 +115,10 @@ function getBusinessCategoryCatalog() {
                 'exam_enabled' => true,
                 'mat_hours' => true
             ],
-            'modules' => array_merge($baseModules, ['exams', 'certificates']),
+            'modules' => array_merge($baseModules, ['admissions', 'exams', 'certificates']),
         ],
-        'cricket_academy' => [
-            'id' => 'cricket_academy',
+        'cricket_sports' => [
+            'id' => 'cricket_sports',
             'name' => 'Cricket Academy & Sports Club',
             'description' => 'Cricket academies and multi-sport cricket clubs.',
             'icon' => 'sports_cricket',
@@ -142,8 +142,8 @@ function getBusinessCategoryCatalog() {
             ],
             'modules' => array_values(array_merge(array_diff($baseModules, ['exams']), ['certificates', 'equipment'])),
         ],
-        'sports_academy' => [
-            'id' => 'sports_academy',
+        'football_basketball' => [
+            'id' => 'football_basketball',
             'name' => 'Football, Basketball & Sports Academy',
             'description' => 'Football, basketball, hockey and multi-sport academies.',
             'icon' => 'sports_soccer',
@@ -192,8 +192,8 @@ function getBusinessCategoryCatalog() {
             ],
             'modules' => array_values(array_diff($baseModules, ['exams', 'batches'])),
         ],
-        'swimming_training' => [
-            'id' => 'swimming_training',
+        'swimming' => [
+            'id' => 'swimming',
             'name' => 'Swimming & Training Centre',
             'description' => 'Swimming pools, aquatic centres and specialised training centres.',
             'icon' => 'pool',
@@ -212,7 +212,7 @@ function getBusinessCategoryCatalog() {
                 'level' => 'Level',
                 'admission' => 'Enrolment',
                 'exam' => 'Level Test',
-                'exam_enabled' => true,
+                'exam_enabled' => false,
                 'mat_hours' => false
             ],
             'modules' => array_values(array_merge($baseModules, ['certificates', 'equipment'])),
@@ -224,7 +224,7 @@ function getBusinessCategoryCatalog() {
     $levelOptions = [
         'gym_fitness' => ['Beginner', 'Intermediate', 'Advanced', 'Athlete'],
         'personal_training' => ['General Fitness', 'Weight Loss', 'Muscle Gain', 'Rehabilitation', 'Sports Performance'],
-        'swimming_training' => ['Learner', 'Beginner', 'Intermediate', 'Advanced', 'Competitive'],
+        'swimming' => ['Learner', 'Beginner', 'Intermediate', 'Advanced', 'Competitive'],
         'martial_arts' => $beltLevels,
     ];
     foreach ($catalog as $id => $def) {
@@ -234,12 +234,9 @@ function getBusinessCategoryCatalog() {
     return $catalog;
 }
 
-function normalizeBusinessCategoryId($categoryId) {
-    $id = strtolower(trim((string)$categoryId));
-    $catalog = getBusinessCategoryCatalog();
-    if ($id !== '' && isset($catalog[$id])) return $id;
-    // Legacy aliases
-    $aliases = [
+/** Legacy and short identifiers accepted in place of a canonical category ID. */
+function oxyfitBusinessCategoryAliases(): array {
+    return [
         'karate' => 'martial_arts',
         'martial' => 'martial_arts',
         'gym' => 'gym_fitness',
@@ -247,15 +244,28 @@ function normalizeBusinessCategoryId($categoryId) {
         'yoga' => 'yoga_meditation',
         'zumba' => 'zumba_dance',
         'dance' => 'zumba_dance',
-        'cricket' => 'cricket_academy',
-        'sports' => 'sports_academy',
-        'football' => 'sports_academy',
+        'cricket' => 'cricket_sports',
+        'cricket_academy' => 'cricket_sports',
+        'sports' => 'football_basketball',
+        'sports_academy' => 'football_basketball',
+        'football' => 'football_basketball',
+        'basketball' => 'football_basketball',
         'pt' => 'personal_training',
-        'swimming' => 'swimming_training',
-        'swim' => 'swimming_training'
+        'swimming_training' => 'swimming',
+        'swim' => 'swimming'
     ];
-    if (isset($aliases[$id])) return $aliases[$id];
-    return 'martial_arts';
+}
+
+function oxyfitIsKnownBusinessCategory($categoryId): bool {
+    $id = strtolower(trim((string)$categoryId));
+    return isset(getBusinessCategoryCatalog()[$id]) || isset(oxyfitBusinessCategoryAliases()[$id]);
+}
+
+/** Canonical category ID. Unknown or empty values fall back to martial_arts for legacy installs. */
+function normalizeBusinessCategoryId($categoryId) {
+    $id = strtolower(trim((string)$categoryId));
+    if ($id !== '' && isset(getBusinessCategoryCatalog()[$id])) return $id;
+    return oxyfitBusinessCategoryAliases()[$id] ?? 'martial_arts';
 }
 
 function getBusinessCategoryDefinition($categoryId) {
@@ -272,6 +282,22 @@ function getDefaultModulesForCategory($categoryId) {
     return array_values(array_unique($mods));
 }
 
+/**
+ * Belt examinations, belt selection and admission intake are exclusive to the
+ * Karate / Martial Arts category. Every other category hides and disables them.
+ */
+function oxyfitIsMartialArtsCategory($categoryId) {
+    return normalizeBusinessCategoryId($categoryId) === 'martial_arts';
+}
+
+function oxyfitCategorySupportsModule($categoryId, $module) {
+    $mod = strtolower(trim((string)$module));
+    if (in_array($mod, ['admissions', 'exams'], true)) {
+        return oxyfitIsMartialArtsCategory($categoryId);
+    }
+    return true;
+}
+
 function mergeTerminology(array $base, array $override = []) {
     foreach ($override as $k => $v) {
         if (is_bool($v) || (is_string($v) && trim($v) !== '')) {
@@ -279,6 +305,37 @@ function mergeTerminology(array $base, array $override = []) {
         }
     }
     return $base;
+}
+
+/**
+ * Remove belt-exam / belt-level terminology remnants for non-martial tenants.
+ */
+function oxyfitSanitizeCategoryTerminology($categoryId, array $terminology) {
+    if (oxyfitIsMartialArtsCategory($categoryId)) return $terminology;
+    $defaults = getDefaultTerminologyForCategory($categoryId);
+    $terminology['exam_enabled'] = false;
+    if (isset($terminology['level']) && preg_match('/belt|kyu|dan/i', (string)$terminology['level'])) {
+        $terminology['level'] = $defaults['level'] ?? 'Level';
+    }
+    if (isset($terminology['exam']) && preg_match('/belt|kyu|dan/i', (string)$terminology['exam'])) {
+        $terminology['exam'] = $defaults['exam'] ?? 'Assessment';
+    }
+    $opts = isset($terminology['level_options']) && is_array($terminology['level_options'])
+        ? $terminology['level_options']
+        : [];
+    $filtered = [];
+    foreach ($opts as $opt) {
+        if (!is_string($opt)) continue;
+        $opt = trim($opt);
+        if ($opt === '') continue;
+        if (preg_match('/belt|kyu|dan/i', $opt)) continue;
+        $filtered[] = $opt;
+    }
+    if (empty($filtered)) {
+        $filtered = $defaults['level_options'] ?? ['Beginner', 'Intermediate', 'Advanced'];
+    }
+    $terminology['level_options'] = array_values(array_unique($filtered));
+    return $terminology;
 }
 
 function resolveInstitutionTerminology(?array $institution = null, ?array $config = null) {
@@ -301,7 +358,8 @@ function resolveInstitutionTerminology(?array $institution = null, ?array $confi
         $decoded = is_array($rawTerm) ? $rawTerm : json_decode((string)$rawTerm, true);
         if (is_array($decoded)) $fromCfg = $decoded;
     }
-    return mergeTerminology(mergeTerminology($base, $fromInst), $fromCfg);
+    $merged = mergeTerminology(mergeTerminology($base, $fromInst), $fromCfg);
+    return oxyfitSanitizeCategoryTerminology($categoryId, $merged);
 }
 
 function resolveInstitutionEnabledModules(?array $institution = null, ?array $config = null) {
@@ -319,12 +377,18 @@ function resolveInstitutionEnabledModules(?array $institution = null, ?array $co
     if ($custom === null && !empty($config['enabledModules'])) {
         $custom = is_array($config['enabledModules']) ? $config['enabledModules'] : json_decode((string)$config['enabledModules'], true);
     }
-    if (!is_array($custom) || empty($custom)) return $defaults;
     $clean = [];
-    foreach ($custom as $m) {
-        $m = strtolower(trim((string)$m));
-        if ($m !== '') $clean[] = $m;
+    if (!is_array($custom) || empty($custom)) {
+        $clean = $defaults;
+    } else {
+        foreach ($custom as $m) {
+            $m = strtolower(trim((string)$m));
+            if ($m !== '') $clean[] = $m;
+        }
     }
+    $clean = array_values(array_filter($clean, static function ($m) use ($categoryId) {
+        return oxyfitCategorySupportsModule($categoryId, $m);
+    }));
     return array_values(array_unique($clean));
 }
 
@@ -332,11 +396,17 @@ function applyBusinessCategoryToInstitution(PDO $pdo, $institutionId, $categoryI
     $def = getBusinessCategoryDefinition($categoryId);
     $categoryId = $def['id'];
     $terminology = mergeTerminology($def['terminology'], $overrides['terminology'] ?? []);
+    $terminology = oxyfitSanitizeCategoryTerminology($categoryId, $terminology);
+    $isMartial = oxyfitIsMartialArtsCategory($categoryId);
     $modules = !empty($overrides['modules']) && is_array($overrides['modules'])
         ? array_values(array_unique($overrides['modules']))
         : $def['modules'];
+    $modules = array_values(array_filter($modules, static function ($m) use ($categoryId) {
+        return oxyfitCategorySupportsModule($categoryId, $m);
+    }));
     $now = date('c');
-    $beltExam = !empty($terminology['exam_enabled']) ? 1 : 0;
+    $beltExam = $isMartial && !empty($terminology['exam_enabled']) ? 1 : 0;
+    $admissionOn = $isMartial ? 1 : 0;
 
     $stmt = $pdo->prepare("UPDATE institutions SET businessCategory = ?, terminologyJson = ?, enabledModulesJson = ?, beltExamEnabled = ?, updatedAt = ? WHERE id = ?");
     $stmt->execute([
@@ -348,22 +418,29 @@ function applyBusinessCategoryToInstitution(PDO $pdo, $institutionId, $categoryI
         $institutionId
     ]);
 
-    $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-    $upsert = $driver === 'mysql'
-        ? "INSERT INTO config (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
-        : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES (?, ?)";
-    $cfgStmt = $pdo->prepare($upsert);
-    $cfgStmt->execute(['businessCategory', $categoryId]);
-    $cfgStmt->execute(['terminologyJson', json_encode($terminology, JSON_UNESCAPED_UNICODE)]);
-    $cfgStmt->execute(['enabledModules', json_encode(array_values($modules), JSON_UNESCAPED_UNICODE)]);
-    $cfgStmt->execute(['beltExamEnabled', $beltExam ? 'true' : 'false']);
-    $cfgStmt->execute(['belt_exam_active', $beltExam ? '1' : '0']);
+    // Shared config table mirrors the default organisation only; additional tenants
+    // keep their category/terminology/modules in their own institution row.
+    if ((string)$institutionId === 'inst_default') {
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $upsert = $driver === 'mysql'
+            ? "INSERT INTO config (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+            : "INSERT OR REPLACE INTO config (`key`, `value`) VALUES (?, ?)";
+        $cfgStmt = $pdo->prepare($upsert);
+        $cfgStmt->execute(['businessCategory', $categoryId]);
+        $cfgStmt->execute(['terminologyJson', json_encode($terminology, JSON_UNESCAPED_UNICODE)]);
+        $cfgStmt->execute(['enabledModules', json_encode(array_values($modules), JSON_UNESCAPED_UNICODE)]);
+        $cfgStmt->execute(['beltExamEnabled', $beltExam ? 'true' : 'false']);
+        $cfgStmt->execute(['belt_exam_active', $beltExam ? '1' : '0']);
+        $cfgStmt->execute(['newAdmissionEnabled', $admissionOn ? 'true' : 'false']);
+        $cfgStmt->execute(['new_admission_active', $admissionOn ? '1' : '0']);
+    }
 
     return [
         'businessCategory' => $categoryId,
         'terminology' => $terminology,
         'enabledModules' => array_values($modules),
-        'beltExamEnabled' => (bool)$beltExam
+        'beltExamEnabled' => (bool)$beltExam,
+        'newAdmissionEnabled' => (bool)$admissionOn
     ];
 }
 

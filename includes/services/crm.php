@@ -414,6 +414,12 @@ function convertEnquiryToAdmission(PDO $db, $enquiryId, array $actor = [], array
     if ($enq['status'] === 'converted') {
         return ['enquiry' => $enq, 'alreadyConverted' => true];
     }
+    if (function_exists('oxyfitGetModuleGateStatus')) {
+        $admissionGate = oxyfitGetModuleGateStatus($db, 'admissions', (string)($enq['institutionId'] ?? ($actor['institutionId'] ?? 'inst_default')));
+        if (empty($admissionGate['enabled'])) {
+            throw new RuntimeException('Admission conversion is not available for this business category.');
+        }
+    }
 
     $now = date('c');
     $appId = function_exists('generateAdmissionId')

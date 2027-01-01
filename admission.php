@@ -21,9 +21,64 @@ $publicBrand = getSiteBrandingConfig(getDB(), $hostTenantId ?: 'inst_default', f
 $publicBrandTitle = trim((string)($publicBrand['appTitle'] ?? '')) ?: 'OxyFit';
 $publicBrandFavicon = trim((string)($publicBrand['faviconUrl'] ?? '')) ?: 'assets/oxyfit-icon.png';
 $publicBrandLogo = trim((string)($publicBrand['logoUrl'] ?? '')) ?: 'assets/oxyfit-logo.png';
-$admissionGate = getNewAdmissionGateStatus(getDB());
-$admissionHasCustomForm = trim((string)($_GET['slug'] ?? '')) !== '';
-$admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomForm;
+$dbConn = getDB();
+$admissionSlug = trim((string)($_GET['slug'] ?? ''));
+$admFormType = '';
+$admFormInstId = null;
+if ($admissionSlug !== '') {
+    try {
+        $slugStmt = $dbConn->prepare("SELECT formType, institutionId FROM application_forms WHERE slug = ? LIMIT 1");
+        $slugStmt->execute([$admissionSlug]);
+        $slugRow = $slugStmt->fetch(PDO::FETCH_ASSOC);
+        if (is_array($slugRow)) {
+            $admFormType = (string)($slugRow['formType'] ?? '');
+            $admFormInstId = trim((string)($slugRow['institutionId'] ?? '')) ?: null;
+        }
+    } catch (Throwable $e) {}
+}
+$admissionGate = getNewAdmissionGateStatus($dbConn, $admFormInstId);
+$admissionCategorySupported = !array_key_exists('categorySupported', $admissionGate) || !empty($admissionGate['categorySupported']);
+$admissionHasCustomForm = false;
+if ($admissionSlug !== '') {
+    $admissionHasCustomForm = true;
+    if ($admFormType === 'admission' && !$admissionCategorySupported) {
+        $admissionHasCustomForm = false;
+    } elseif (in_array($admFormType, ['exam', 'belt_exam'], true)) {
+        $admExamGate = getBeltExamGateStatus($dbConn, $admFormInstId);
+        if (array_key_exists('categorySupported', $admExamGate) && empty($admExamGate['categorySupported'])) {
+            $admissionHasCustomForm = false;
+        }
+    }
+}
+$admissionGateOpen = $admissionHasCustomForm || ($admissionCategorySupported && !empty($admissionGate['enabled']));
+$admBrandPayload = getPublicBrandingPayload($dbConn);
+$admCategory = (string)($admBrandPayload['businessCategory'] ?? 'martial_arts');
+$admMemberTerm = trim((string)($admBrandPayload['terminology']['member'] ?? 'Student')) ?: 'Student';
+if ($admFormInstId) {
+    try {
+        $formInstStmt = $dbConn->prepare("SELECT businessCategory, terminologyJson FROM institutions WHERE id = ? LIMIT 1");
+        $formInstStmt->execute([$admFormInstId]);
+        $formInstRow = $formInstStmt->fetch(PDO::FETCH_ASSOC);
+        if (is_array($formInstRow) && !empty($formInstRow['businessCategory'])) {
+            $admCategory = normalizeBusinessCategoryId($formInstRow['businessCategory']);
+            $formTerm = resolveInstitutionTerminology($formInstRow, ['businessCategory' => $admCategory]);
+            if (!empty($formTerm['member'])) $admMemberTerm = (string)$formTerm['member'];
+        }
+    } catch (Throwable $e) {}
+}
+$admIsMartial = function_exists('oxyfitIsMartialArtsCategory') ? oxyfitIsMartialArtsCategory($admCategory) : true;
+if (!$admIsMartial && $admissionSlug === '') {
+    http_response_code(404);
+    header('Content-Type: text/html; charset=UTF-8');
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Page Not Found</title></head><body><h1>Page Not Found</h1><p>The requested page is not available.</p></body></html>';
+    exit;
+}
+$admPortalLabel = $admIsMartial ? 'Admissions' : 'Applications';
+$admActionLabel = $admIsMartial ? 'Admission' : 'Application';
+$admSubmitLabel = $admIsMartial ? 'Submit Admission Application' : 'Submit Application';
+$admSuccessText = $admIsMartial
+    ? 'Your admission application has been received and queued for Academy Manager review.'
+    : 'Your application has been received and queued for administrator review.';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -31,7 +86,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Online Student Admission - <?= htmlspecialchars($publicBrandTitle, ENT_QUOTES, 'UTF-8') ?></title>
+  <title>Online Student <?= htmlspecialchars($admActionLabel, ENT_QUOTES, 'UTF-8') ?> - <?= htmlspecialchars($publicBrandTitle, ENT_QUOTES, 'UTF-8') ?></title>
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="<?= htmlspecialchars($publicBrandFavicon, ENT_QUOTES, 'UTF-8') ?>">
@@ -48,7 +103,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
   <!-- Tailwind CSS CDN -->
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="assets/vendor/tailwind-public.css" />
-  <script>window.OXYFIT_PAGE_SUFFIX = 'Admissions';</script>
+  <script>window.OXYFIT_PAGE_SUFFIX = <?= json_encode($admPortalLabel) ?>;</script>
   <script src="assets/public-branding.js" defer></script>
 
   <style>
@@ -76,10 +131,10 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
           <h1 class="font-extrabold text-base tracking-tight text-slate-900 flex items-center gap-2">
             <span id="adm-header-title" data-pb-title><?= htmlspecialchars($publicBrandTitle, ENT_QUOTES, 'UTF-8') ?></span>
             <span
-              class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-red-200 bg-red-50 text-red-600 font-bold uppercase">Admissions
+              class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-red-200 bg-red-50 text-red-600 font-bold uppercase"><?= htmlspecialchars($admPortalLabel, ENT_QUOTES, 'UTF-8') ?>
               2026</span>
           </h1>
-          <p class="text-xs text-slate-500 font-medium">Official Online Athlete Enrollment Portal</p>
+          <p class="text-xs text-slate-500 font-medium"><?= $admIsMartial ? 'Official Online Athlete Enrollment Portal' : 'Official Online Application Portal' ?></p>
         </div>
       </div>
 
@@ -105,13 +160,19 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         <div
           class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600/30 border border-red-500/40 text-red-300 text-xs font-bold uppercase tracking-wider">
           <span class="w-2 h-2 rounded-full <?= $admissionGateOpen ? 'bg-red-400 animate-ping' : 'bg-slate-400' ?>"></span>
-          <span><?= $admissionGateOpen ? 'New Admissions Open' : 'New Admissions Closed' ?></span>
+          <span><?= $admissionGateOpen ? htmlspecialchars('New ' . $admPortalLabel . ' Open', ENT_QUOTES, 'UTF-8') : htmlspecialchars('New ' . $admPortalLabel . ' Closed', ENT_QUOTES, 'UTF-8') ?></span>
         </div>
         <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Join <span data-pb-name>OxyFit</span></h2>
         <p class="text-slate-300 text-xs sm:text-sm leading-relaxed">
+          <?php if ($admIsMartial): ?>
           Complete the step-by-step registration wizard below. After submission, your application will be verified by
           the Academy Manager to generate your permanent Student ID (<span
             class="font-mono text-red-400 font-bold" data-pb-id-sample="STD20XXXXX">OxyFitSTD20XXXXX</span>) and Digital Mat Pass.
+          <?php else: ?>
+          Complete the step-by-step application below. After submission, your application will be verified by the
+          administrator to generate your permanent <?= htmlspecialchars($admMemberTerm, ENT_QUOTES, 'UTF-8') ?> ID (<span
+            class="font-mono text-red-400 font-bold" data-pb-id-sample="STD20XXXXX">OxyFitSTD20XXXXX</span>) and digital pass.
+          <?php endif; ?>
         </p>
       </div>
     </div>
@@ -234,7 +295,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
                 class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:ring-2 focus:ring-red-600 focus:outline-none" />
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Admission Date *</label>
+              <label class="block text-xs font-bold text-slate-700 mb-1"><?= htmlspecialchars($admActionLabel, ENT_QUOTES, 'UTF-8') ?> Date *</label>
               <input type="date" id="adm-admission-date" required value="<?= date('Y-m-d') ?>"
                 class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:ring-2 focus:ring-red-600 focus:outline-none" />
             </div>
@@ -454,7 +515,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
             <button type="submit" id="btn-submit-admission"
               class="hidden px-8 py-3.5 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs rounded-xl shadow-lg transition flex items-center justify-center gap-2">
               <span class="material-symbols-outlined text-base">send</span>
-              <span>Submit Admission Application</span>
+              <span><?= htmlspecialchars($admSubmitLabel, ENT_QUOTES, 'UTF-8') ?></span>
             </button>
           </div>
         </div>
@@ -475,7 +536,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
       </div>
       <h3 class="text-xl font-extrabold text-slate-900">Application Submitted!</h3>
       <p class="text-xs text-slate-600 leading-relaxed" id="success-msg-text">
-        Your admission application has been received and queued for Academy Manager review.
+        <?= htmlspecialchars($admSuccessText, ENT_QUOTES, 'UTF-8') ?>
       </p>
       <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-1">
         <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Application Reference ID</span>
@@ -599,7 +660,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         const dob = document.getElementById('adm-dob').value;
         const admissionDate = document.getElementById('adm-admission-date')?.value || '';
         if (!fn || !ln || !dob || !admissionDate) {
-          showWizardError('Please complete all required personal details (First Name, Last Name, Date of Birth, Admission Date).');
+          showWizardError('Please complete all required personal details (First Name, Last Name, Date of Birth, ' + ADM_ACTION_LABEL + ' Date).');
           return false;
         }
       } else if (stepNum === 2) {
@@ -682,6 +743,9 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
       }
     }
 
+    const ADM_PORTAL_LABEL = <?= json_encode($admPortalLabel) ?>;
+    const ADM_ACTION_LABEL = <?= json_encode($admActionLabel) ?>;
+    const ADM_SUBMIT_LABEL = <?= json_encode($admSubmitLabel) ?>;
     let dynamicFormSlug = new URLSearchParams(window.location.search).get('slug') || '';
     let dynamicFormToken = new URLSearchParams(window.location.search).get('token') || '';
 
@@ -702,7 +766,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         const res = await fetch('api/public/form-config' + (qs.toString() ? '?' + qs.toString() : ''));
         const data = await res.json();
         if (data.newAdmissionEnabled === false && !data.form) {
-          document.getElementById('admission-unavailable-reason').textContent = data.newAdmissionReason || 'New admissions are currently closed.';
+          document.getElementById('admission-unavailable-reason').textContent = data.newAdmissionReason || ('New ' + ADM_PORTAL_LABEL.toLowerCase() + ' are currently closed.');
           document.getElementById('admission-unavailable-card').classList.remove('hidden');
           document.getElementById('admission-form-card').classList.add('hidden');
           return;
@@ -901,7 +965,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
           document.getElementById('success-msg-text').textContent = data.message;
           document.getElementById('success-modal').classList.remove('hidden');
         } else {
-          errText.textContent = data.error || 'Failed to submit admission application.';
+          errText.textContent = data.error || ('Failed to submit ' + ADM_ACTION_LABEL.toLowerCase() + ' application.');
           errBox.classList.remove('hidden');
           loadFormToken();
         }
@@ -911,7 +975,7 @@ $admissionGateOpen = !empty($admissionGate['enabled']) || $admissionHasCustomFor
         loadFormToken();
       } finally {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = '<span class="material-symbols-outlined text-base">send</span><span>Submit Admission Application</span>';
+        submitBtn.innerHTML = '<span class="material-symbols-outlined text-base">send</span><span>' + ADM_SUBMIT_LABEL + '</span>';
       }
     });
 

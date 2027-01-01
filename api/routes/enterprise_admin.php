@@ -404,7 +404,9 @@ function handleEnterpriseAdminRoutes($path, $method) {
                 'totalMembers' => $scopeCount('students'),
                 'sessionsToday' => $scopeCount('pt_sessions', ['t.sessionDate = ?'], [$today]),
                 'pendingSessionConfirmations' => $scopeCount('pt_sessions', ["COALESCE(t.confirmationStatus,'') IN ('awaiting_client_confirmation','awaiting_completion_confirmation','client_disputed','escalated')"]),
-                'pendingAdmissions' => oxyfitEntSafeCount($db, "SELECT COUNT(*) FROM pending_admissions WHERE institutionId = ? AND LOWER(COALESCE(status,'')) = 'pending'", [$instId]),
+                'pendingAdmissions' => !empty(oxyfitGetModuleGateStatus($db, 'admissions', $instId)['enabled'])
+                    ? oxyfitEntSafeCount($db, "SELECT COUNT(*) FROM pending_admissions WHERE institutionId = ? AND LOWER(COALESCE(status,'')) = 'pending'", [$instId])
+                    : null,
             ];
             if (hasPermission($user, 'enquiries', 'view')) $data['sales'] = oxyfitDashSales($db, $user);
             jsonResponse(['success' => true, 'dashboard' => $data]);

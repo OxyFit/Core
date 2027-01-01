@@ -47,6 +47,23 @@ function oxyfitEntSectionAccess(array $user): array {
         'custom-roles' => !$isMember && hasPermission($user, 'rbac', 'view'),
     ];
     if (function_exists('oxyfitAuditCanAccess')) $map['audit'] = !$isMember && oxyfitAuditCanAccess($user, 'view');
+
+    // Sections whose feature the organisation does not have (plan, category, switches) are hidden too.
+    require_once __DIR__ . '/../../includes/services/feature_registry.php';
+    $ctx = oxyfitFeatureContextForUser(getDB(), $user);
+    $sectionFeatures = [
+        'crm-leads' => 'crm.leads', 'crm-followups' => 'crm.leads', 'crm-setup' => 'crm.leads', 'crm-reports' => 'crm.leads',
+        'crm-handovers' => 'crm.teams', 'crm-teams' => 'crm.teams', 'crm-automation' => 'crm.automation',
+        'pt-sessions' => 'pt.sessions', 'pt-leave' => 'pt.sessions', 'pt-disputes' => 'pt.sessions', 'pt-settings' => 'pt.sessions',
+        'pt-finance' => 'pt.packages', 'pt-packages' => 'pt.packages', 'pt-invoices' => 'pt.packages', 'pt-rates' => 'pt.settlements', 'pt-settlements' => 'pt.settlements',
+        'payroll' => 'payroll.payslips', 'payroll-manage' => 'payroll.payslips', 'payroll-profiles' => 'payroll.payslips', 'payroll-payslips' => 'payroll.payslips',
+        'memberships' => 'members.memberships', 'invoices' => 'finance.invoices_gst', 'gst-report' => 'finance.invoices_gst', 'geo' => 'geo.signin_restrictions',
+        'custom-roles' => 'rbac.custom_roles', 'audit' => 'audit.logs',
+        'inventory' => 'inventory.stock', 'equipment' => 'inventory.equipment', 'export-centre' => 'reports.export_centre',
+    ];
+    foreach ($sectionFeatures as $section => $featureId) {
+        if (!oxyfitFeatureEvaluate($ctx, $featureId)['enabled']) $map[$section] = false;
+    }
     return $map;
 }
 

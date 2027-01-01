@@ -495,7 +495,11 @@ function handleCoreRoutes($path, $method) {
             $canViewStudents = !$isMemberPortal && ($isTenantFull || hasPermission($user, 'students', 'view') || hasPermission($user, 'members', 'view'));
             $canViewAttendance = !$isMemberPortal && ($isTenantFull || hasPermission($user, 'attendance', 'view'));
             $canViewApplications = !$isMemberPortal && ($isTenantFull || hasPermission($user, 'applications', 'view'));
-            $canViewExams = !$isMemberPortal && ($isTenantFull || hasPermission($user, 'exams', 'view') || hasPermission($user, 'belt_exams', 'view') || hasPermission($user, 'applications', 'view'));
+            $dbInstId = (string)($user['institutionId'] ?? 'inst_default');
+            $admissionsModuleOn = !empty(oxyfitGetModuleGateStatus($db, 'admissions', $dbInstId)['enabled']);
+            $examsModuleOn = !empty(oxyfitGetModuleGateStatus($db, 'exams', $dbInstId)['enabled']);
+            $canViewAdmissions = $canViewApplications && $admissionsModuleOn;
+            $canViewExams = !$isMemberPortal && $examsModuleOn && ($isTenantFull || hasPermission($user, 'exams', 'view') || hasPermission($user, 'belt_exams', 'view') || hasPermission($user, 'applications', 'view'));
             $canViewSchedules = !$isMemberPortal && ($isTenantFull || hasPermission($user, 'schedules', 'view'));
             $canViewUsersFull = !$isMemberPortal && ($isTenantFull || hasPermission($user, 'users', 'view'));
             $canViewAuditActivity = !$isMemberPortal && ($isTenantFull || in_array($memberRoleKey, ['global_manager', 'branch_manager'], true) || hasPermission($user, 'audit_logs', 'view'));
@@ -720,7 +724,7 @@ function handleCoreRoutes($path, $method) {
 
             // Admissions & Belt Exams & Custom Forms
             $pendingAdmissions = [];
-            if ($canViewApplications) {
+            if ($canViewAdmissions) {
                 $paParams = [];
                 $paWhere = buildScopeWhere($user, '', $paParams, $requestedBranch);
                 $paStmt = $db->prepare("SELECT * FROM pending_admissions WHERE {$paWhere} ORDER BY createdAt DESC LIMIT 500");
@@ -749,6 +753,14 @@ function handleCoreRoutes($path, $method) {
                 $afStmt = $db->prepare("SELECT * FROM application_forms WHERE {$afWhere} ORDER BY createdAt DESC");
                 $afStmt->execute($afParams);
                 $applicationForms = $afStmt->fetchAll();
+                if (!$admissionsModuleOn || !$examsModuleOn) {
+                    $applicationForms = array_values(array_filter($applicationForms, static function ($f) use ($admissionsModuleOn, $examsModuleOn) {
+                        $ft = (string)($f['formType'] ?? '');
+                        if ($ft === 'admission' && !$admissionsModuleOn) return false;
+                        if (in_array($ft, ['exam', 'belt_exam'], true) && !$examsModuleOn) return false;
+                        return true;
+                    }));
+                }
 
                 $caParams = [];
                 $caWhere = buildScopeWhere($user, '', $caParams, $requestedBranch);
@@ -856,7 +868,18 @@ function handleCoreRoutes($path, $method) {
                 }
             }
             $config['businessCategory'] = normalizeBusinessCategoryId(($activeInstObj['businessCategory'] ?? '') ?: ($decodedConfig['businessCategory'] ?? ''));
+            $config['enabledModules'] = resolveInstitutionEnabledModules($activeInstObj ?: [], is_array($decodedConfig) ? $decodedConfig : []);
             $config['terminology'] = resolveInstitutionTerminology($activeInstObj ?: [], is_array($decodedConfig) ? $decodedConfig : []);
+            require_once __DIR__ . '/../../includes/services/feature_registry.php';
+            $featureCtx = oxyfitFeatureContextForUser($db, $user);
+            $config['features'] = array_map(fn($f) => $f['enabled'], oxyfitFeatureResolveAll($featureCtx));
+            $config['saasPlan'] = $featureCtx['plan'];
+            if (!oxyfitIsMartialArtsCategory($config['businessCategory'])) {
+                $config['beltExamEnabled'] = 'false';
+                $config['belt_exam_active'] = '0';
+                $config['newAdmissionEnabled'] = 'false';
+                $config['new_admission_active'] = '0';
+            }
             $config['currency'] = oxyfitSafeText(($activeInstObj['currency'] ?? '') ?: ($decodedConfig['currency'] ?? 'INR'), 10) ?: 'INR';
             $config['locale'] = oxyfitSafeText(($activeInstObj['locale'] ?? '') ?: ($decodedConfig['locale'] ?? 'en-IN'), 20) ?: 'en-IN';
             require_once __DIR__ . '/../../includes/services/tax.php';
@@ -1245,6 +1268,11 @@ function handleCoreRoutes($path, $method) {
             if (!preg_match('/^#[0-9a-fA-F]{6}$/', $primaryColor)) {
                 $primaryColor = '#DA092D';
             }
+            require_once __DIR__ . '/../../includes/services/feature_registry.php';
+            $planInput = strtolower(trim((string)($body['plan'] ?? '')));
+            if ($planInput !== '' && !isset(oxyfitSaasPlans()[$planInput])) {
+                jsonError('Unknown SaaS plan. Use one of: ' . implode(', ', array_keys(oxyfitSaasPlans())) . '.', 422);
+            }
             $maxBranches = max(1, (int)($body['maxBranches'] ?? ($existing['maxBranches'] ?? 50)));
             $maxStudents = max(1, (int)($body['maxStudents'] ?? ($existing['maxStudents'] ?? 10000)));
             $now = date('c');
@@ -1258,7 +1286,7 @@ function handleCoreRoutes($path, $method) {
                 'state' => trim((string)($body['state'] ?? ($existing['state'] ?? ''))),
                 'logoUrl' => sanitizeConfigUrl((string)($body['logoUrl'] ?? ($existing['logoUrl'] ?? 'assets/oxyfit-logo.png'))),
                 'primaryColor' => $primaryColor,
-                'plan' => trim((string)($body['plan'] ?? ($existing['plan'] ?? 'enterprise'))) ?: 'enterprise',
+                'plan' => $planInput !== '' ? $planInput : oxyfitNormalizePlan($existing['plan'] ?? 'enterprise'),
                 'maxBranches' => $maxBranches,
                 'maxStudents' => $maxStudents,
                 'status' => $status,
@@ -1385,6 +1413,12 @@ function handleCoreRoutes($path, $method) {
             }
             if (!$isUpdate && !$canManageOwnOrgBranches) {
                 jsonError('You do not have permission to create new branches.', 403);
+            }
+            if (!$isUpdate) {
+                require_once __DIR__ . '/../../includes/services/feature_registry.php';
+                $limitCountStmt = $db->prepare("SELECT COUNT(*) FROM branches WHERE institutionId = ?");
+                $limitCountStmt->execute([$instId]);
+                oxyfitEnforcePlanLimit($db, $instId, 'branches', (int)$limitCountStmt->fetchColumn());
             }
 
             // Identity fields: name + code locked for non-Administrator operational updates
@@ -3293,6 +3327,15 @@ function handleCoreRoutes($path, $method) {
             if ($hasAdmissionKeys && !$canToggleNewAdmission) {
                 jsonError('403 Forbidden. Administration or manager role required to configure New Admission Portal.', 403);
             }
+            if ($hasBeltKeys || $hasAdmissionKeys) {
+                require_once __DIR__ . '/../../includes/business_categories.php';
+                $catStmt = $db->prepare("SELECT businessCategory FROM institutions WHERE id = ? LIMIT 1");
+                $catStmt->execute([(string)($user['institutionId'] ?? 'inst_default')]);
+                $instCategory = normalizeBusinessCategoryId($catStmt->fetchColumn() ?: 'martial_arts');
+                if (!oxyfitIsMartialArtsCategory($instCategory)) {
+                    jsonError('403 Forbidden. This feature is not available for this organisation.', 403);
+                }
+            }
             $sanTenant = oxyfitSanitizeConfigUpdates($body, oxyfitLoadConfigMap($db), false);
             if (!empty($sanTenant['errors'])) {
                 jsonError(implode(' ', $sanTenant['errors']), 422);
@@ -3400,6 +3443,16 @@ function handleCoreRoutes($path, $method) {
         }
         if (empty($san['updates'])) {
             jsonError('No valid configuration values were provided.', 422);
+        }
+        $restrictedRootKeys = ['beltExamEnabled', 'belt_exam_active', 'beltExamLimit', 'beltExamExpiry', 'newAdmissionEnabled', 'new_admission_active'];
+        if (array_intersect(array_keys($san['updates']), $restrictedRootKeys)) {
+            require_once __DIR__ . '/../../includes/business_categories.php';
+            $defaultCatStmt = $db->prepare("SELECT businessCategory FROM institutions WHERE id = 'inst_default' LIMIT 1");
+            $defaultCatStmt->execute();
+            $defaultCategory = normalizeBusinessCategoryId($defaultCatStmt->fetchColumn() ?: ($existingMap['businessCategory'] ?? 'martial_arts'));
+            if (!oxyfitIsMartialArtsCategory($defaultCategory)) {
+                jsonError('403 Forbidden. This feature is not available for this organisation.', 403);
+            }
         }
         dbRunInTransaction(function (PDO $tx) use ($san, $body, $replacePrefix) {
             $stmt = $tx->prepare("{$replacePrefix} config (`key`, `value`) VALUES (?, ?)");
@@ -3690,11 +3743,21 @@ function handleCoreRoutes($path, $method) {
             jsonError('403 Forbidden. Admin role required to change business category.', 403);
         }
         require_once __DIR__ . '/../../includes/business_categories.php';
+        require_once __DIR__ . '/../../includes/services/feature_registry.php';
         $body = getJsonBody();
         $instId = isRootUser($user) && !empty($body['institutionId'])
             ? trim((string)$body['institutionId'])
             : ($user['institutionId'] ?? 'inst_default');
-        $categoryId = normalizeBusinessCategoryId($body['businessCategory'] ?? ($body['category'] ?? ''));
+        $instExists = $db->prepare("SELECT COUNT(*) FROM institutions WHERE id = ?");
+        $instExists->execute([$instId]);
+        if ((int)$instExists->fetchColumn() === 0) jsonError('Organisation not found.', 404);
+        $requestedCategory = strtolower(trim((string)($body['businessCategory'] ?? ($body['category'] ?? ''))));
+        if (!oxyfitIsKnownBusinessCategory($requestedCategory)) jsonError('Unknown business category.', 422);
+        $categoryId = normalizeBusinessCategoryId($requestedCategory);
+        $preview = oxyfitCategorySwitchPreview($db, $instId, $categoryId);
+        if ($preview['requiresConfirmation'] && ($body['confirm'] ?? false) !== true) {
+            jsonError('Changing the business category switches off some features. Review the changes and confirm.', 409, ['code' => 'category_switch_confirmation_required', 'preview' => $preview]);
+        }
         $overrides = [];
         if (!empty($body['terminology']) && is_array($body['terminology'])) {
             $overrides['terminology'] = $body['terminology'];
@@ -3726,7 +3789,14 @@ function handleCoreRoutes($path, $method) {
             $db->prepare("UPDATE institutions SET domain = ? WHERE id = ?")->execute([$domain !== '' ? $domain : null, $instId]);
             $result['domain'] = $domain;
         }
-        logAudit('settings', 'business_category_updated', 'institution', $instId, "Business category set to {$categoryId}.", $result, $user, $instId);
+        if ($preview['changes']) {
+            $db->prepare("INSERT INTO tenant_category_history (id, institutionId, fromCategory, toCategory, reason, previewJson, actorId, actorName, createdAt) VALUES (?, ?, ?, ?, 'switch', ?, ?, ?, ?)")
+                ->execute(['tch_' . bin2hex(random_bytes(8)), $instId, $preview['from']['id'], $categoryId, json_encode($preview, JSON_UNESCAPED_UNICODE), $user['id'] ?? null, $user['name'] ?? ($user['username'] ?? null), gmdate('c')]);
+        }
+        $result['previousCategory'] = $preview['from']['id'];
+        $result['featuresLost'] = array_column($preview['featuresLost'], 'id');
+        $result['featuresGained'] = array_column($preview['featuresGained'], 'id');
+        logAudit('settings', 'business_category_updated', 'institution', $instId, $preview['changes'] ? "Business category changed from {$preview['from']['id']} to {$categoryId}." : "Business category settings updated ({$categoryId}).", $result, $user, $instId);
         jsonResponse(['success' => true, 'message' => 'Business category applied. Modules and terminology updated.', 'result' => $result]);
     }
 

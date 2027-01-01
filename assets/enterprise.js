@@ -1385,16 +1385,19 @@
 
     if (role === 'front_desk' && d.frontDesk) {
       var f = d.frontDesk;
-      html += card('Front Desk Overview', metricGrid([
+      var fdMetrics = [
         dashMetric('New Leads Today', f.newLeadsToday),
         dashMetric('Open Leads', f.openLeads),
         dashMetric('Follow-ups Due Today', f.followupsDueToday),
         dashMetric('Overdue Follow-ups', f.overdueFollowups),
         dashMetric('Total Members', f.totalMembers),
         dashMetric('Sessions Today', f.sessionsToday),
-        dashMetric('Pending Session Confirmations', f.pendingSessionConfirmations),
-        dashMetric('Pending Admissions', f.pendingAdmissions)
-      ]), '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="goto" data-section="crm-leads">Open CRM Leads</button>' +
+        dashMetric('Pending Session Confirmations', f.pendingSessionConfirmations)
+      ];
+      if (f.pendingAdmissions !== null && f.pendingAdmissions !== undefined) {
+        fdMetrics.push(dashMetric('Pending Admissions', f.pendingAdmissions));
+      }
+      html += card('Front Desk Overview', metricGrid(fdMetrics), '<button type="button" class="oxy-btn oxy-btn-primary oxy-btn-sm" data-ent-action="goto" data-section="crm-leads">Open CRM Leads</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="crm-followups">Follow-ups &amp; Calendar</button>' +
         '<button type="button" class="oxy-btn oxy-btn-secondary oxy-btn-sm" data-ent-action="goto" data-section="pt-sessions">PT Sessions</button>');
       html += salesDashHtml(d.sales);

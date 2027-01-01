@@ -315,7 +315,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
                    $lastName,
                    trim((string)($body['gender'] ?? $existing['gender'] ?? '')) ?: ($existing['gender'] ?? 'Male'),
                    $dob,
-                   trim((string)($body['belt'] ?? $existing['belt'] ?? '')) ?: ($existing['belt'] ?? 'White Belt'),
+                   trim((string)($body['belt'] ?? $existing['belt'] ?? '')) ?: ($existing['belt'] ?? oxyfitDefaultMemberLevel($db, $instId)),
                    trim((string)($body['phone'] ?? $body['contactPhone'] ?? $existing['phone'] ?? '')),
                    $emailCheck['email'],
                    trim((string)($body['emergName'] ?? $existing['emergName'] ?? '')),
@@ -477,7 +477,7 @@ function handleStudentsAttendanceRoutes($path, $method) {
 
         $studentId = (string)$student['studentId'];
         $name = trim((string)($student['name'] ?? '')) ?: 'Athlete';
-        $belt = trim((string)($student['belt'] ?? '')) ?: 'White Belt';
+        $belt = trim((string)($student['belt'] ?? '')) ?: oxyfitDefaultMemberLevel($db, $instId);
         $branchId = (string)($student['branchId'] ?: ($user['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId)));
 
         // Restrict delivery to the student's stored email; never allow an arbitrary
@@ -966,7 +966,15 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $where = buildScopeWhere($user, '', $params, $_GET['branch'] ?? 'all');
             $stmt = $db->prepare("SELECT * FROM application_forms WHERE {$where} ORDER BY createdAt DESC");
             $stmt->execute($params);
-            jsonResponse(['success' => true, 'forms' => $stmt->fetchAll()]);
+            $forms = $stmt->fetchAll();
+            $formsInstId = (string)($user['institutionId'] ?? 'inst_default');
+            if (empty(oxyfitGetModuleGateStatus($db, 'admissions', $formsInstId)['enabled'])) {
+                $forms = array_values(array_filter($forms, static fn($f) => ($f['formType'] ?? '') !== 'admission'));
+            }
+            if (empty(oxyfitGetModuleGateStatus($db, 'exams', $formsInstId)['enabled'])) {
+                $forms = array_values(array_filter($forms, static fn($f) => !in_array(($f['formType'] ?? ''), ['exam', 'belt_exam'], true)));
+            }
+            jsonResponse(['success' => true, 'forms' => $forms]);
         }
         if ($method === 'POST' || $method === 'PUT') {
             $user = requirePermission('applications', 'configure');
@@ -1013,7 +1021,13 @@ function handleStudentsAttendanceRoutes($path, $method) {
 
             $formType = array_key_exists('formType', $body) && trim((string)$body['formType']) !== ''
                 ? trim((string)$body['formType'])
-                : ($existing ? ($existing['formType'] ?: 'admission') : 'custom');
+                : ($existing ? ($existing['formType'] ?: 'custom') : 'custom');
+            if ($formType === 'admission' && empty(oxyfitGetModuleGateStatus($db, 'admissions', $formInstId)['enabled'])) {
+                jsonError('This application form type is not available for this organisation.', 422);
+            }
+            if (in_array($formType, ['exam', 'belt_exam'], true) && empty(oxyfitGetModuleGateStatus($db, 'exams', $formInstId)['enabled'])) {
+                jsonError('This application form type is not available for this organisation.', 422);
+            }
 
             $description = array_key_exists('description', $body)
                 ? trim((string)$body['description'])

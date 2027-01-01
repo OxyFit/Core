@@ -3,6 +3,75 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
+## 0. Latest verification — SaaS Phase 1, category and feature engine (2027-01-01)
+
+Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers, each suite creates and drops its own database), run in parallel. `php -l` clean for every tracked PHP file; `node --check app.js` clean; `node tests/browser_smoke.mjs` 44 passed, 0 failed, no uncaught JavaScript errors.
+
+| Suite | SQLite | MySQL 8.0.46 | MariaDB 10.6.28 |
+|---|---|---|---|
+| `run_tests.php` | 378/378 | 378/378 | 378/378 |
+| `test_backup_restore_db.php` | 16/16 | 16/16 | 16/16 |
+| `test_category_engine.php` (new) | 58/58 | 58/58 | 58/58 |
+| `test_concurrency.php` | 8/8 | 8/8 | 8/8 |
+| `test_core_platform.php` | 142/142 | 142/142 | 142/142 |
+| `test_deployment_api.php` | 37/37 | 37/37 | 37/37 |
+| `test_deployment_engine.php` | 243/243 | SQLite only | SQLite only |
+| `test_enterprise.php` | 369/369 | 369/369 | 369/369 |
+| `test_enterprise_vapt.php` | 107/107 | 107/107 | 107/107 |
+| `test_fitness_platform.php` | 53/53 | 53/53 | 53/53 |
+| `test_gst.php` | 38/38 | 38/38 | 38/38 |
+| `test_hardening_regressions.php` | 129/129 | 129/129 | 129/129 |
+| `test_memberships.php` | 32/32 | 32/32 | 32/32 |
+| `test_migration_rbac.php` | 26/26 | 26/26 | 26/26 |
+| `test_monitoring.php` | 20/20 | 20/20 | 20/20 |
+| `test_operations.php` | 110/110 | 110/110 | 110/110 |
+| `test_refunds.php` | 103/103 | 103/103 | 103/103 |
+| `test_release_gates.php` | 52/52 | 52/52 | 52/52 |
+| `test_role_matrix.php` | 48/48 | 48/48 | 48/48 |
+| `test_security_policy.php` | 28/28 | SQLite only | SQLite only |
+| `test_setup_recovery.php` | 59/59 | SQLite only | SQLite only |
+| **Total** | **2,056 passed, 0 failed** | **1,726 passed, 0 failed** | **1,726 passed, 0 failed** |
+
+Notes:
+- `test_fitness_platform.php` crashed on MySQL and MariaDB in an earlier run this pass because a fixture used SQLite-only `INSERT OR IGNORE`; the fixture now uses the driver's syntax, assertions unchanged (D7 in `OXYFIT_KNOWN_DEFECTS.md`).
+- In an earlier parallel run this pass, one `run_tests.php` assertion (member-approval rejection history) failed once on MySQL 8. It passed when rerun alone and in this final parallel run. Tracked as D8, open.
+- `test_category_engine.php` covers registry integrity (routes, tables and tests exist, no dependency cycles), the 8 categories and aliases, the legacy ID migration, each resolution layer, martial-only features across all categories, plan limits and per-category entitlements, catalogue honesty and generated-doc freshness, and over HTTP: direct-API refusal on the Starter plan, branch limit, unknown plan, switch preview, 409 without confirmation, data preserved and history and audit written, tenant, branch and platform switches including cross-tenant attempts, and the browser start-up and enterprise section payloads.
+
+## 0a. Business category exclusivity & sidebar navigation (2026-12-31)
+
+Command: `bash tests/run_all.sh` on isolated SQLite databases (PHP CLI 8.6.0). All 20 suites exited `0`:
+
+| Suite | Result |
+|---|---|
+| `run_tests.php` | 378/378 |
+| `test_backup_restore_db.php` | 16/16 |
+| `test_concurrency.php` | 8/8 |
+| `test_core_platform.php` | 142/142 |
+| `test_deployment_api.php` | 37/37 |
+| `test_deployment_engine.php` | 243/243 |
+| `test_enterprise.php` | 369/369 |
+| `test_enterprise_vapt.php` | 107/107 |
+| `test_fitness_platform.php` | 53/53 |
+| `test_gst.php` | 38/38 |
+| `test_hardening_regressions.php` | 129/129 |
+| `test_memberships.php` | 32/32 |
+| `test_migration_rbac.php` | 26/26 |
+| `test_monitoring.php` | 20/20 |
+| `test_operations.php` | 110/110 |
+| `test_refunds.php` | 103/103 |
+| `test_release_gates.php` | 52/52 |
+| `test_role_matrix.php` | 48/48 |
+| `test_security_policy.php` | 28/28 |
+| `test_setup_recovery.php` | 59/59 |
+| **Total** | **1,998 passed, 0 failed** |
+
+Coverage added in this pass:
+- `tests/test_fitness_platform.php`: every non-martial category has no admissions/exams modules and no belt/kyu/dan terminology or level options; Karate / Martial Arts retains both modules; stored terminology resolution and `applyBusinessCategoryToInstitution` force non-martial tenants off; tenant gates deny portals/modules without leaking feature names; CRM enquiry → admission conversion is blocked; demo tables hide belt exams/pending admissions for non-martial tenants only.
+- `tests/run_tests.php`: public `/admission` and `/belt-exam` non-martial handling, custom legacy form submission path, legacy import category levels, CRM convert UI gating, category-gated markup/options/CSS, and sidebar collapse/rail/group polish assertions.
+- `php -l` passed for all modified PHP files and `node --check` passed for `app.js` and `assets/enterprise.js`.
+
+The MySQL/MariaDB matrix in §0 below was recorded before this pass and should be re-run in staging after deploying these changes. No live production database was modified.
+
 ## 0. Production readiness verification (2026-12-31)
 
 **Engines:** SQLite 3 (PHP 8.6.0 PDO), MySQL 8.0.46 and MariaDB 10.6.28 (`10.6.28-MariaDB-ubu2204`), the last two in disposable local Docker containers. Command: `tests/run_all.sh`, with `OXYFIT_TEST_DB=mysql OXYFIT_TEST_MYSQL_PORT=… OXYFIT_TEST_MYSQL_PASS=…` for MySQL/MariaDB. Every suite creates and drops its own database.
@@ -29,7 +98,9 @@
 | `test_role_matrix.php` | 48/48 | 48/48 | 48/48 |
 | `test_security_policy.php` | 28/28 | SQLite only | SQLite only |
 | `test_setup_recovery.php` | 59/59 | SQLite only | SQLite only |
-| **Total** | **1,970** | **1,640** | **1,640** |
+| **Total** | **1,998** | **1,640** | **1,640** |
+
+² Earlier MySQL/MariaDB matrix counts before the business-category exclusivity and sidebar navigation pass; re-run in staging after deployment.
 
 ¹ The final matrix run exposed a non-deterministic "oldest PT invoice" choice when two invoices were created in the same second (MariaDB returned them in either order). The invoice number was added as a tie-breaker in `oxyfitPtPickSessionInvoice`. The suite then passed 3/3 times on MariaDB and once each on MySQL 8 and SQLite.
 
@@ -47,11 +118,11 @@
 |---|---|---|
 | Enterprise functional (adds PT arrival/substitution/leave/session balance/invoice cancellation, receipts, credit notes, refund vouchers, branch legal entities, tax-inclusive pricing, invoice snapshots, GST report, coupons on PT and customer invoices) | `php tests/test_enterprise.php` | **369 passed, 0 failed** |
 | Enterprise VAPT/security | `php tests/test_enterprise_vapt.php` | **107 passed, 0 failed** |
-| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes, coupon checkout, consent/unsubscribe/opt-out, Meta webhook signature, inventory, equipment, export centre, 20-category demo data) | `php tests/run_tests.php` | **374 passed, 0 failed** |
+| Core regression (includes refund HTTP permission, tenant isolation, forged-webhook, branch GSTIN, CRM commission/conversion/team/scan routes, form builder, gateway validation gate, check-in access rules, membership renewal, bank transfer date, receipt PDF and GST report routes, coupon checkout, consent/unsubscribe/opt-out, Meta webhook signature, inventory, equipment, export centre, 20-category demo data, category-gated public portals/markup and sidebar polish) | `php tests/run_tests.php` | **378 passed, 0 failed** |
 | Migration/RBAC compatibility | `php tests/test_migration_rbac.php` | **26 passed, 0 failed** |
 | Security policy | `php tests/test_security_policy.php` | **28 passed, 0 failed** |
 | Hardening regressions | `php tests/test_hardening_regressions.php` | **129 passed, 0 failed** |
-| Fitness platform | `php tests/test_fitness_platform.php` | **29 passed, 0 failed** |
+| Fitness platform (business category module/terminology exclusivity, tenant gates, CRM conversion block, demo table gating) | `php tests/test_fitness_platform.php` | **53 passed, 0 failed** |
 | Deployment engine | `php tests/test_deployment_engine.php` | **243 passed, 0 failed** |
 | Setup safe recovery & repair | `php tests/test_setup_recovery.php` | **59 passed, 0 failed** |
 | Deployment API | `php tests/test_deployment_api.php` | **37 passed, 0 failed** |

@@ -317,7 +317,7 @@ if ($isDemoHost) {
       class="fixed inset-y-0 left-0 z-50 w-64 md:static md:w-64 md:shrink-0 h-full bg-white text-slate-900 border-r border-slate-200 flex flex-col justify-between transform -translate-x-full md:translate-x-0">
       <div class="flex flex-col h-full overflow-hidden">
         <!-- Logo Header -->
-        <div class="h-14 border-b border-slate-200 px-3 flex items-center justify-between shrink-0 gap-2">
+        <div class="sidebar-header h-14 border-b border-slate-200 px-3 flex items-center justify-between shrink-0 gap-2">
           <div class="flex items-center gap-2 cursor-pointer group min-w-0 flex-1" id="sidebar-logo-container" role="button" tabindex="0" aria-label="Refresh portal data" title="Click to refresh portal data" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
             <div id="sidebar-logo-box" class="sidebar-logo-slot shrink-0<?= $brand['sidebarShowLogo'] ? ' flex' : ' hidden' ?><?= !empty($brand['sidebarLogoIconOnly']) ? ' logo-display-icon' : ' logo-display-full' ?>">
               <img id="nav-logo" src="<?= $esc($brand['sidebarLogoUrl']) ?>" alt="<?= $esc($brand['sidebarTitle']) ?>" class="object-contain" onerror="this.onerror=null; this.src='assets/oxyfit-logo.png';" />
@@ -330,7 +330,7 @@ if ($isDemoHost) {
               <p class="text-[11px] text-slate-500 font-normal truncate<?= $brand['sidebarShowSubtitle'] ? '' : ' hidden' ?>" id="nav-app-subtitle"><?= $esc($brand['sidebarSubtitle']) ?></p>
             </div>
           </div>
-          <button type="button" id="sidebar-collapse-toggle" onclick="toggleSidebarCollapse()" class="hidden md:flex lg:hidden p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 shrink-0" title="Collapse sidebar" aria-label="Collapse sidebar" aria-expanded="true">
+          <button type="button" id="sidebar-collapse-toggle" onclick="toggleSidebarCollapse()" class="hidden md:flex p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 transition shrink-0" title="Collapse sidebar" aria-label="Collapse sidebar" aria-controls="desktop-sidebar" aria-expanded="true">
             <span class="material-symbols-outlined text-base" id="sidebar-collapse-icon">chevron_left</span>
           </button>
         </div>
@@ -349,7 +349,7 @@ if ($isDemoHost) {
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">handshake</span>
               <span class="truncate">Enquiries &amp; CRM</span>
             </a>
-            <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">Members &amp; Admissions</div>
+            <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">Members &amp; Directory</div>
             <a href="#" data-tab="directory" id="nav-directory-link" class="sidebar-nav-item flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">groups</span>
               <span class="truncate term-members-label">Member Directory</span>
@@ -654,9 +654,9 @@ if ($isDemoHost) {
 
             <button onclick="openPendingAdmissionsModal()" id="header-admissions-btn"
               class="hidden header-control-pill px-2.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 flex items-center gap-1.5 shadow-sm transition"
-              title="Pending Online Admission Applications">
+              title="Pending Online Applications">
               <span class="material-symbols-outlined text-base text-red-600">how_to_reg</span>
-              <span class="hidden lg:inline">Admissions</span>
+              <span class="hidden lg:inline" data-term="admission" data-term-tpl="{term}s">Admissions</span>
               <span id="header-admissions-badge" class="bg-red-600 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
             </button>
 
@@ -1499,7 +1499,7 @@ if ($isDemoHost) {
         <div class="flex items-center gap-2 border-b border-slate-200 pb-2 flex-wrap">
           <button type="button" id="app-console-tab-admissions" onclick="switchAppConsoleTab('admissions')" class="module-admissions-only px-4 py-2.5 rounded-2xl font-extrabold text-xs transition bg-red-600 text-white shadow-sm flex items-center gap-2">
             <span class="material-symbols-outlined text-sm">how_to_reg</span>
-            <span>New Admission Applications</span>
+            <span data-term="admission" data-term-tpl="New {term} Applications">New Admission Applications</span>
             <span id="admissions-console-count-badge" class="px-2 py-0.5 rounded-full bg-white/20 text-white font-mono text-[10px]">0</span>
           </button>
           <button type="button" id="app-console-tab-beltexams" onclick="switchAppConsoleTab('beltexams')" class="module-exams-only px-4 py-2.5 rounded-xl font-extrabold text-xs transition bg-slate-100 text-slate-600 hover:bg-slate-200 flex items-center gap-2">
@@ -1519,7 +1519,7 @@ if ($isDemoHost) {
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div class="flex items-center gap-2">
                 <span class="material-symbols-outlined text-red-600">tune</span>
-                <h3 class="font-extrabold text-sm text-slate-900 uppercase tracking-wider">New Admission Portal Access</h3>
+                <h3 class="font-extrabold text-sm text-slate-900 uppercase tracking-wider" data-term="admission" data-term-tpl="New {term} Portal Access">New Admission Portal Access</h3>
               </div>
               <span id="new-admission-active-status-badge" class="px-3 py-1 bg-emerald-50 text-emerald-700 font-bold text-xs rounded-full border border-emerald-200">Active</span>
             </div>
@@ -1681,7 +1681,7 @@ if ($isDemoHost) {
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
                 <h3 class="font-semibold text-base text-slate-900">Configured Application Links</h3>
-                <p class="text-xs text-slate-500">Shareable branch-specific admission, exam, and custom application links with configurable expiry.</p>
+                <p class="text-xs text-slate-500">Shareable branch-specific <span class="module-admissions-only">admission, </span><span class="module-exams-only">exam, </span>and custom application links with configurable expiry.</p>
               </div>
               <button type="button" data-perm="applications:configure" onclick="openCustomFormModal()" class="action-btn-write px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-xl shadow text-xs flex items-center gap-1.5 shrink-0">
                 <span class="material-symbols-outlined text-sm">add_link</span>
@@ -2780,7 +2780,7 @@ if ($isDemoHost) {
               </form>
               <section data-cfg-panel="portals" class="oxy-cfg-panel hidden">
                 <header class="oxy-cfg-panel-head"><span class="material-symbols-outlined">toggle_on</span><div><h4>Portals</h4><p>Control public pages linked from the login screen.</p></div></header>
-            <div class="oxy-cfg-group">
+            <div class="oxy-cfg-group module-exams-only">
               <div class="oxy-cfg-group-head"><h5 data-term="exam" data-term-tpl="{term} portal">Exam portal</h5><p>Show or hide the public exam application link on the login page. When off, the portal address is also blocked.</p></div>
               <label for="cfg-belt-exam-enabled" class="flex items-center justify-between gap-4 p-3.5 bg-white border border-slate-200 rounded-xl cursor-pointer">
                 <span class="min-w-0"><span class="block font-semibold text-slate-900">Portal enabled</span><span class="block text-[11px] text-slate-500">Changes apply straight away.</span></span>
@@ -2885,7 +2885,7 @@ if ($isDemoHost) {
                   <span class="material-symbols-outlined text-indigo-600">tag</span>
                   <span>Ecosystem ID Variables</span>
                 </h3>
-                <p class="text-xs text-slate-500">Configure ID format variables for Staff, Members, Tickets, Admissions, Exams &amp; Finance. Leave blank until you set your organisation standard.</p>
+                <p class="text-xs text-slate-500">Configure ID format variables for Staff, Members, Tickets<span class="module-admissions-only">, Admissions</span><span class="module-exams-only">, Exams</span> &amp; Finance. Leave blank until you set your organisation standard.</p>
               </div>
               <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Platform-wide</span>
             </div>
@@ -2922,8 +2922,8 @@ if ($isDemoHost) {
                   <div><label class="text-slate-600 block mb-0.5">Staff</label><input type="text" id="idfmt-ent-staff" value="" placeholder="STF" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
                   <div><label class="text-slate-600 block mb-0.5">Member</label><input type="text" id="idfmt-ent-student" value="" placeholder="MBR" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
                   <div><label class="text-slate-600 block mb-0.5">Ticket</label><input type="text" id="idfmt-ent-ticket" value="" placeholder="TKT" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
-                  <div><label class="text-slate-600 block mb-0.5">Admission</label><input type="text" id="idfmt-ent-admission" value="" placeholder="ADM" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
-                  <div><label class="text-slate-600 block mb-0.5">Exam</label><input type="text" id="idfmt-ent-exam" value="" placeholder="EXM" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
+                  <div class="module-admissions-only"><label class="text-slate-600 block mb-0.5">Admission</label><input type="text" id="idfmt-ent-admission" value="" placeholder="ADM" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
+                  <div class="module-exams-only"><label class="text-slate-600 block mb-0.5">Exam</label><input type="text" id="idfmt-ent-exam" value="" placeholder="EXM" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
                   <div><label class="text-slate-600 block mb-0.5">Invoice</label><input type="text" id="idfmt-ent-invoice" value="" placeholder="INV" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
                   <div><label class="text-slate-600 block mb-0.5">Expense</label><input type="text" id="idfmt-ent-expense" value="" placeholder="EXP" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
                   <div><label class="text-slate-600 block mb-0.5">Ledger</label><input type="text" id="idfmt-ent-ledger" value="" placeholder="LED" oninput="renderIdFormatPreview()" class="w-full font-mono uppercase" /></div>
@@ -3321,7 +3321,7 @@ if ($isDemoHost) {
                   <span class="material-symbols-outlined text-cyan-600">account_tree</span>
                   <span>Workflow Automation</span>
                 </h3>
-                <p class="text-[11px] text-slate-500">Automatic follow-ups for admissions, attendance, fee reminders and exams, sent once per event.</p>
+                <p class="text-[11px] text-slate-500">Automatic follow-ups for <span class="module-admissions-only">admissions, </span>attendance, fee reminders<span class="module-exams-only"> and exams</span>, sent once per event.</p>
               </div>
               <div class="flex items-center gap-2">
                 <button type="button" data-perm="workflows:manage" onclick="openWorkflowEditorModal()" class="action-btn-write px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow flex items-center gap-1.5">
@@ -3823,7 +3823,7 @@ if ($isDemoHost) {
                   <option value="id_card">ID Card</option>
                   <option value="receipt">Receipt</option>
                   <option value="attendance_present">Attendance</option>
-                  <option value="admission_approved">Admission</option>
+                  <option value="admission_approved" class="module-admissions-only">Admission</option>
                   <option value="custom">Custom</option>
                 </select>
               </div>
@@ -4362,7 +4362,7 @@ if ($isDemoHost) {
                   <select id="wipe-scope" class="w-full" onchange="loadDangerWipePreview()">
                     <option value="demo">Demo data only (genuine records are not touched)</option>
                     <option value="crm">CRM: enquiries, follow-ups, ownership, handovers and referrals</option>
-                    <option value="members">Members: profiles, attendance, admissions, exams, BMI and uninvoiced PT</option>
+                    <option value="members">Members: profiles, attendance, BMI and uninvoiced PT</option>
                     <option value="finance">Finance: unpaid dues, unused coupons and unused vendors</option>
                     <option value="operations">Operations: schedules, batches, assets, support tickets and form responses</option>
                     <option value="logs">Delivery logs and finished background jobs</option>
@@ -4567,10 +4567,10 @@ if ($isDemoHost) {
             <option value="all">All Events</option>
             <option value="fee_overdue">Payment Reminder</option>
             <option value="fee_paid">Payment Receipt</option>
-            <option value="admission_submitted">Admission Update</option>
+            <option value="admission_submitted" class="module-admissions-only">Admission Update</option>
             <option value="attendance_present">Attendance Present</option>
             <option value="attendance_absent">Attendance Absent</option>
-            <option value="exam_notification">Exam Reminder</option>
+            <option value="exam_notification" class="module-exams-only">Exam Reminder</option>
             <option value="announcement">Announcement</option>
           </select>
           <button type="button" onclick="loadGlobalNotificationsHistory()" class="ml-auto px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg font-semibold text-slate-700">Refresh</button>
@@ -4586,7 +4586,7 @@ if ($isDemoHost) {
             <select id="gnt-bulk-audience" class="w-full font-semibold">
               <option value="all_students">All Active Members</option>
               <option value="fee_defaulters">Members with Pending / Overdue Fees</option>
-              <option value="exam_candidates" class="term-exam-label">Exam Candidates</option>
+              <option value="exam_candidates" class="module-exams-only term-exam-label">Exam Candidates</option>
             </select>
           </div>
           <div>
@@ -4658,9 +4658,9 @@ if ($isDemoHost) {
             <label class="font-semibold text-slate-700 block mb-1">Notification Type *</label>
             <select id="ind-notif-event" onchange="onIndividualEventPresetChange()" class="w-full font-semibold">
               <option value="fee_overdue">Payment Reminder</option>
-              <option value="admission_approved">Admission Status Update</option>
+              <option value="admission_approved" class="module-admissions-only">Admission Status Update</option>
               <option value="attendance_absent">Attendance Notification</option>
-              <option value="exam_notification">Examination Reminder</option>
+              <option value="exam_notification" class="module-exams-only">Examination Reminder</option>
               <option value="announcement">Custom Message</option>
             </select>
           </div>
@@ -4715,16 +4715,16 @@ if ($isDemoHost) {
           <div>
             <label class="font-semibold text-slate-700 block mb-1">Template Code *</label>
             <select id="mt-code" onchange="loadSelectedMessageTemplate(this.value)" class="w-full font-semibold">
-              <option value="admission_submitted">Application Submission</option>
-              <option value="admission_confirmation">Admission Confirmation</option>
-              <option value="admission_approved">Application Approval</option>
-              <option value="admission_rejected">Application Rejection</option>
+              <option value="admission_submitted" class="module-admissions-only">Application Submission</option>
+              <option value="admission_confirmation" class="module-admissions-only">Admission Confirmation</option>
+              <option value="admission_approved" class="module-admissions-only">Application Approval</option>
+              <option value="admission_rejected" class="module-admissions-only">Application Rejection</option>
               <option value="attendance_present">Attendance Present</option>
               <option value="attendance_absent">Attendance Absent</option>
               <option value="fee_payment">Fee Payment Confirmation</option>
               <option value="payment_receipt">Payment Receipt</option>
               <option value="fee_overdue">Overdue Fee Reminder</option>
-              <option value="exam_notification">Examination Notification</option>
+              <option value="exam_notification" class="module-exams-only">Examination Notification</option>
               <option value="follow_up">Follow-Up Message</option>
               <option value="announcement">General Announcement</option>
             </select>
@@ -4812,27 +4812,27 @@ if ($isDemoHost) {
         <div>
           <label class="font-semibold text-slate-700 block mb-1">Category *</label>
           <select id="wf-category" class="w-full font-semibold">
-            <option value="admission">Admission Follow-ups</option>
+            <option value="admission" class="module-admissions-only">Admission Follow-ups</option>
             <option value="attendance">Attendance Automation</option>
             <option value="fee_collection">Fee Collection Automation</option>
-            <option value="examination">Examination Automation</option>
+            <option value="examination" class="module-exams-only">Examination Automation</option>
           </select>
         </div>
         <div>
           <label class="font-semibold text-slate-700 block mb-1">Trigger Event *</label>
           <select id="wf-trigger" class="w-full font-semibold">
-            <option value="admission_submitted">Admission Submitted</option>
-            <option value="admission_incomplete_followup">Incomplete Admission Follow-Up (Scheduled)</option>
+            <option value="admission_submitted" class="module-admissions-only">Admission Submitted</option>
+            <option value="admission_incomplete_followup" class="module-admissions-only">Incomplete Admission Follow-Up (Scheduled)</option>
             <option value="pending_approval_reminder">Pending Approval Admin Reminder (Scheduled)</option>
-            <option value="admission_approved">Application Approved</option>
-            <option value="admission_rejected">Application Rejected</option>
+            <option value="admission_approved" class="module-admissions-only">Application Approved</option>
+            <option value="admission_rejected" class="module-admissions-only">Application Rejected</option>
             <option value="attendance_present">Attendance Marked Present</option>
             <option value="attendance_absent">Attendance Marked Absent</option>
             <option value="attendance_daily_summary">Daily Attendance Summary (Scheduled)</option>
             <option value="fee_paid">Fee Payment Received</option>
             <option value="fee_overdue">Fee Overdue Reminder (Scheduled)</option>
-            <option value="exam_submitted">Examination Submitted</option>
-            <option value="exam_notification">Examination Result / Schedule</option>
+            <option value="exam_submitted" class="module-exams-only">Examination Submitted</option>
+            <option value="exam_notification" class="module-exams-only">Examination Result / Schedule</option>
           </select>
         </div>
         <div>
@@ -4867,7 +4867,7 @@ if ($isDemoHost) {
       <div class="p-5 bg-slate-50 flex items-center justify-between border-b border-slate-200 shrink-0">
         <div class="flex items-center gap-2.5">
           <span class="material-symbols-outlined text-red-600 text-xl">add_link</span>
-          <div><h3 class="font-semibold text-base text-slate-900">Create Dynamic Application Link</h3><p class="text-xs text-slate-500">Shareable branch-specific admission, exam, or custom application link</p></div>
+          <div><h3 class="font-semibold text-base text-slate-900">Create Dynamic Application Link</h3><p class="text-xs text-slate-500"><span class="module-admissions-only">Admission, </span><span class="module-exams-only">exam, </span>or custom application link</p></div>
         </div>
         <button type="button" onclick="closeSpecificModal('custom-form-modal')" class="p-1.5 rounded-lg bg-slate-200/80 hover:bg-slate-300 text-slate-700"><span class="material-symbols-outlined">close</span></button>
       </div>
@@ -4876,8 +4876,8 @@ if ($isDemoHost) {
         <div>
           <label class="font-semibold text-slate-700 block mb-1">Form Type *</label>
           <select id="cf-type" class="w-full font-semibold">
-            <option value="admission">New Admission Link</option>
-            <option value="exam" data-term="exam" data-term-tpl="{term} Link">Exam Link</option>
+            <option value="admission" class="module-admissions-only">New Admission Link</option>
+            <option value="exam" class="module-exams-only" data-term="exam" data-term-tpl="{term} Link">Exam Link</option>
             <option value="custom">Custom Application Form</option>
           </select>
         </div>
@@ -4986,7 +4986,7 @@ if ($isDemoHost) {
               <div class="space-y-1.5">
                 <div class="flex justify-between"><span class="text-slate-500">Gender:</span> <strong id="sd-gender" class="text-slate-900">Male</strong></div>
                 <div class="flex justify-between"><span class="text-slate-500">Date of Birth:</span> <strong id="sd-dob" class="text-slate-900">N/A</strong></div>
-                <div class="flex justify-between"><span class="text-slate-500">Admission Date:</span> <strong id="sd-joindate" class="text-slate-900">N/A</strong></div>
+                <div class="flex justify-between"><span class="text-slate-500"><span data-term="admission" data-term-tpl="{term} Date">Admission Date</span>:</span> <strong id="sd-joindate" class="text-slate-900">N/A</strong></div>
                 <div class="flex justify-between"><span class="text-slate-500">Fee Status:</span> <span id="sd-fee-status-badge" class="status-badge status-unmarked text-[10px]">—</span></div>
                 <div class="flex justify-between"><span class="text-slate-500">Account Status:</span> <strong id="sd-account-status" class="text-slate-900">ACTIVE</strong></div>
               </div>
@@ -5069,8 +5069,8 @@ if ($isDemoHost) {
           <div><label class="font-semibold text-slate-700 block mb-1">Full Name *</label><input type="text" id="edit-student-name" required class="w-full" /></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Gender *</label><select id="edit-student-gender" required class="w-full"><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Date of Birth</label><input type="date" id="edit-student-dob" class="w-full" /></div>
-          <div><label class="font-semibold text-slate-700 block mb-1">Admission Date *</label><input type="date" id="edit-student-join-date" required class="w-full font-bold" /></div>
-          <div><label class="font-semibold text-slate-700 block mb-1"><span data-term="level">Level</span> *</label><select id="edit-student-belt" required class="w-full font-bold"><option value="White Belt">White Belt</option><option value="Yellow Belt">Yellow Belt</option><option value="Orange Belt">Orange Belt</option><option value="Green Belt">Green Belt</option><option value="Blue Belt">Blue Belt</option><option value="Purple Belt">Purple Belt</option><option value="Brown Belt">Brown Belt</option><option value="Black Belt">Black Belt</option></select></div>
+          <div><label class="font-semibold text-slate-700 block mb-1"><span data-term="admission" data-term-tpl="{term} Date">Admission Date</span> *</label><input type="date" id="edit-student-join-date" required class="w-full font-bold" /></div>
+          <div><label class="font-semibold text-slate-700 block mb-1"><span data-term="level">Level</span> *</label><select id="edit-student-belt" required class="w-full font-bold"></select></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Phone *</label><input type="tel" id="edit-student-phone" required class="w-full font-mono" /></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Email *</label><input type="email" id="edit-student-email" required class="w-full" /></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Emergency Contact Person</label><input type="text" id="edit-student-emerg-name" class="w-full" /></div>
@@ -5255,10 +5255,10 @@ if ($isDemoHost) {
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div><label class="font-semibold text-slate-700 block mb-1"><span data-term="level">Level</span> *</label><select id="new-student-belt" class="w-full font-bold"><option value="White Belt">White Belt</option><option value="Yellow Belt">Yellow Belt</option><option value="Orange Belt">Orange Belt</option><option value="Green Belt">Green Belt</option><option value="Blue Belt">Blue Belt</option><option value="Purple Belt">Purple Belt</option><option value="Brown Belt">Brown Belt</option><option value="Black Belt">Black Belt</option></select></div>
+          <div><label class="font-semibold text-slate-700 block mb-1"><span data-term="level">Level</span> *</label><select id="new-student-belt" class="w-full font-bold"></select></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Gender</label><select id="new-student-gender" class="w-full font-bold"><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select></div>
           <div><label class="font-semibold text-slate-700 block mb-1">Date of Birth</label><input type="date" id="new-student-dob" class="w-full" /></div>
-          <div><label class="font-extrabold text-red-700 block mb-1">Admission Date *</label><input type="date" id="new-student-join-date" required value="<?= date('Y-m-d') ?>" class="w-full font-bold border-red-300" /></div>
+          <div><label class="font-extrabold text-red-700 block mb-1"><span data-term="admission" data-term-tpl="{term} Date">Admission Date</span> *</label><input type="date" id="new-student-join-date" required value="<?= date('Y-m-d') ?>" class="w-full font-bold border-red-300" /></div>
         </div>
 
         <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
@@ -5351,9 +5351,9 @@ if ($isDemoHost) {
             <label class="font-semibold text-slate-700 block mb-1">Fee Category *</label>
             <select id="pay-fee-type" class="w-full font-bold">
               <option value="tuition">Tuition Fee</option>
-              <option value="admission">Admission Fee</option>
+              <option value="admission" class="module-admissions-only">Admission Fee</option>
               <option value="membership_renewal">Membership Renewal (extends expiry)</option>
-              <option value="exam">Examination Fee</option>
+              <option value="exam" class="module-exams-only">Examination Fee</option>
               <option value="other">Other Income</option>
             </select>
           </div>
@@ -5404,14 +5404,14 @@ if ($isDemoHost) {
   </div>
 
   <!-- MODAL: PENDING ADMISSIONS REVIEW -->
-  <div id="pending-admissions-modal" class="hidden fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 modal-backdrop-container" data-dismissible="true" role="dialog" aria-modal="true">
+  <div id="pending-admissions-modal" class="module-admissions-only hidden fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 modal-backdrop-container" data-dismissible="true" role="dialog" aria-modal="true">
     <div class="bg-white w-full max-w-5xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col h-auto max-h-[90vh] md:h-[740px] modal-box">
       <div class="p-6 bg-slate-50 text-slate-900 flex items-center justify-between border-b border-slate-200 shrink-0">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-red-100 border border-red-200 flex items-center justify-center text-red-600"><span class="material-symbols-outlined text-2xl">how_to_reg</span></div>
           <div>
             <h3 class="font-extrabold text-lg text-slate-900 flex items-center gap-2">
-              <span>Online Member Admissions</span>
+              <span data-term="admission" data-term-tpl="Online Member {term}s">Online Member Admissions</span>
               <span id="adm-modal-count-badge" class="bg-red-600 text-white font-mono text-[10px] font-extrabold px-2 py-0.5 rounded-full">0 Pending</span>
             </h3>
             <p class="text-xs text-slate-500">Verification & Enrollment Approval Workflow</p>

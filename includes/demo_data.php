@@ -9,10 +9,11 @@
  */
 
 require_once __DIR__ . '/functions.php';
+require_once __DIR__ . '/business_categories.php';
 
 /** Applicable demo tables in dependency-safe cleanup order. */
-function oxyfitDemoTables(): array {
-    return [
+function oxyfitDemoTables(?string $institutionId = null): array {
+    $tables = [
         'pt_sessions' => ['label' => 'PT Sessions', 'icon' => 'fitness_center', 'group' => 'Personal Training'],
         'pt_assignments' => ['label' => 'PT Assignments', 'icon' => 'person_pin', 'group' => 'Personal Training'],
         'crm_followups' => ['label' => 'CRM Follow-ups', 'icon' => 'event_note', 'group' => 'CRM'],
@@ -34,6 +35,17 @@ function oxyfitDemoTables(): array {
         'vendors' => ['label' => 'Vendors', 'icon' => 'storefront', 'group' => 'Finance'],
         'students' => ['label' => 'Members', 'icon' => 'group', 'group' => 'Members'],
     ];
+    if ($institutionId !== null && $institutionId !== '') {
+        try {
+            $st = getDB()->prepare("SELECT businessCategory FROM institutions WHERE id = ? LIMIT 1");
+            $st->execute([$institutionId]);
+            $cat = normalizeBusinessCategoryId((string)($st->fetchColumn() ?: 'martial_arts'));
+            if (!oxyfitIsMartialArtsCategory($cat)) {
+                unset($tables['belt_exams'], $tables['pending_admissions']);
+            }
+        } catch (Throwable $e) {}
+    }
+    return $tables;
 }
 
 /** Tables that receive the dedicated demo marker columns. */
@@ -266,16 +278,31 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
         $base = ['institutionId' => $institutionId, 'isDemo' => 1, 'demoBatchId' => $batchId];
         $counts = array_fill_keys(oxyfitDemoMarkedTables(), 0);
 
+        $demoCategory = 'martial_arts';
+        try {
+            $catStmt = $db->prepare("SELECT businessCategory FROM institutions WHERE id = ? LIMIT 1");
+            $catStmt->execute([$institutionId]);
+            $cfgCatStmt = $db->prepare("SELECT `value` FROM config WHERE `key` = 'businessCategory' LIMIT 1");
+            $cfgCatStmt->execute();
+            $demoCategory = normalizeBusinessCategoryId((string)($catStmt->fetchColumn() ?: ($cfgCatStmt->fetchColumn() ?: 'martial_arts')));
+        } catch (Throwable $e) {}
+        $isMartialDemo = oxyfitIsMartialArtsCategory($demoCategory);
+        $demoLevels = oxyfitInstitutionLevelOptions($db, $institutionId, $demoCategory);
+        if (empty($demoLevels)) $demoLevels = getDefaultTerminologyForCategory($demoCategory)['level_options'] ?? ['Beginner', 'Intermediate', 'Advanced'];
+        $memberLevels = $isMartialDemo
+            ? ['White Belt', 'Yellow Belt', 'Orange Belt', 'Green Belt', 'Blue Belt']
+            : array_values(array_map(static fn($i) => (string)$demoLevels[$i % max(1, count($demoLevels))], range(0, 4)));
+
         // 1. Members (5)
         $studentIds = [];
         $studentCodes = [];
         $studentNames = [];
         $memberSeed = [
-            ['Demo Member One', 'Female', 'White Belt', 'Monthly'],
-            ['Demo Member Two', 'Male', 'Yellow Belt', 'Quarterly'],
-            ['Demo Member Three', 'Female', 'Orange Belt', 'Half-Yearly'],
-            ['Demo Member Four', 'Male', 'Green Belt', 'Monthly'],
-            ['Demo Member Five', 'Female', 'Blue Belt', 'Annual'],
+            ['Demo Member One', 'Female', $memberLevels[0], 'Monthly'],
+            ['Demo Member Two', 'Male', $memberLevels[1], 'Quarterly'],
+            ['Demo Member Three', 'Female', $memberLevels[2], 'Half-Yearly'],
+            ['Demo Member Four', 'Male', $memberLevels[3], 'Monthly'],
+            ['Demo Member Five', 'Female', $memberLevels[4], 'Annual'],
         ];
         foreach ($memberSeed as $i => $m) {
             $n = $i + 1;
@@ -304,7 +331,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'pincode' => '00000' . $n,
                 'accountStatus' => 'active',
                 'branchId' => $branchId,
-                'joinDate' => $n === 1 ? date('Y-m-d', strtotime('-2 days')) : date('Y-m-d', strtotime('-' . (30 * ($n - 1)) . ' days')),
+                'joinDate' => $n === 1 ? max(date('Y-m-01'), date('Y-m-d', strtotime('-2 days'))) : date('Y-m-d', strtotime('-' . (30 * ($n - 1)) . ' days')),
                 'matHours' => 10 * $n,
                 'monthlyFee' => 2500.00,
                 'dueAmount' => $n % 2 === 0 ? 0.00 : 500.00,
@@ -505,7 +532,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'phone' => '90000003' . str_pad((string)$n, 2, '0', STR_PAD_LEFT),
                 'email' => "demo.enquiry{$n}@example.test",
                 'source' => ['website', 'walk_in', 'referral', 'social', 'website'][$i],
-                'interest' => ['Membership', 'Belt Exam', 'Personal Training', 'Kids Program', 'Fitness'][$i],
+                'interest' => ($isMartialDemo ? ['Membership', 'Belt Exam', 'Personal Training', 'Kids Program', 'Fitness'] : ['Membership', 'Personal Training', 'Kids Program', 'Group Class', 'Fitness'])[$i],
                 'status' => $status,
                 'priority' => $i % 2 === 0 ? 'normal' : 'high',
                 'assignedName' => 'Demo Staff ' . $n,
@@ -519,7 +546,8 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
             $counts['enquiries']++;
         }
 
-        // 10. Belt exams (5) — linked to demo students
+        // 10. Belt exams (5) — linked to demo students (Karate / Martial Arts only)
+        if ($isMartialDemo) {
         $belts = [
             ['White Belt', 'Yellow Belt'],
             ['Yellow Belt', 'Orange Belt'],
@@ -547,8 +575,10 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
             ]));
             $counts['belt_exams']++;
         }
+        }
 
-        // 11. Pending admissions (5)
+        // 11. Pending admissions (5) — Karate / Martial Arts only
+        if ($isMartialDemo) {
         foreach ($studentNames as $i => $name) {
             $n = $i + 1;
             oxyfitDemoInsertRow($db, 'pending_admissions', array_merge($base, [
@@ -563,7 +593,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'gender' => $i % 2 === 0 ? 'Female' : 'Male',
                 'dob' => '200' . $i . '-0' . ($i + 1) . '-1' . $n,
                 'bloodGroup' => 'O+',
-                'belt' => 'White Belt',
+                'belt' => $isMartialDemo ? 'White Belt' : (string)($demoLevels[0] ?? 'Beginner'),
                 'membershipPlan' => 'Monthly',
                 'admissionDate' => $today,
                 'parentName' => 'Demo Parent ' . $n,
@@ -577,6 +607,7 @@ function oxyfitDemoImport(PDO $db, string $institutionId = 'inst_default', strin
                 'createdAt' => $now,
             ]));
             $counts['pending_admissions']++;
+        }
         }
 
         // 12. Financial ledger (5) — linked to demo fee payments
@@ -837,7 +868,7 @@ function oxyfitDemoDelete(PDO $db, string $institutionId = 'inst_default', strin
 function oxyfitDemoCounts(PDO $db, string $institutionId): array {
     $institutionId = oxyfitDemoNormalizeInstitution($institutionId);
     $counts = [];
-    foreach (oxyfitDemoTables() as $table => $meta) {
+    foreach (oxyfitDemoTables($institutionId) as $table => $meta) {
         $n = 0;
         if (oxyfitDemoTableExists($db, $table) && oxyfitDemoColumnExists($db, $table, 'isDemo')) {
             try {
@@ -867,7 +898,7 @@ function oxyfitDemoStatus(PDO $db, string $institutionId = 'inst_default'): arra
         }
     } catch (Throwable $e) {}
     $categories = [];
-    foreach (oxyfitDemoTables() as $table => $meta) {
+    foreach (oxyfitDemoTables($institutionId) as $table => $meta) {
         $categories[] = [
             'table' => $table,
             'label' => $meta['label'],

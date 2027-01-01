@@ -118,12 +118,16 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     // ---- Data export centre ----
     $tables['data_export_jobs'] = "CREATE TABLE IF NOT EXISTS data_export_jobs (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NULL, userId {$v()} NOT NULL, userName {$v(160)} NULL, dataset {$v(40)} NOT NULL, format {$v(10)} NOT NULL DEFAULT 'csv', fieldsJson {$txt} NULL, filtersJson {$txt} NULL, status {$v(20)} NOT NULL DEFAULT 'queued', rowCount {$int} DEFAULT 0, fileName {$v(190)} NULL, filePath {$v(255)} NULL, fileSize {$int} DEFAULT 0, sha256 {$v(64)} NULL, error TEXT NULL, downloadCount {$int} DEFAULT 0, expiresAt {$v(40)} NULL, createdAt {$v(40)} NULL, startedAt {$v(40)} NULL, completedAt {$v(40)} NULL){$suffix}";
 
+    // ---- Business category engine ----
+    $tables['tenant_category_history'] = "CREATE TABLE IF NOT EXISTS tenant_category_history (id {$pk}, institutionId {$v()} NOT NULL, fromCategory {$v(50)} NULL, toCategory {$v(50)} NOT NULL, reason {$v(40)} NOT NULL DEFAULT 'switch', previewJson {$txt} NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, createdAt {$v(40)} NOT NULL){$suffix}";
+
     return $tables;
 }
 
 function oxyfitEnterpriseIndexes(string $driver): array {
     $mysql = $driver === 'mysql';
     $idx = [];
+    $idx['idx_tenant_category_history'] = ['tenant_category_history', ['institutionId', 'createdAt']];
     $idx['idx_crm_ownership_enquiry'] = ['crm_lead_ownership', ['institutionId', 'enquiryId']];
     $idx['idx_crm_handovers_enquiry'] = ['crm_handovers', ['institutionId', 'enquiryId', 'createdAt']];
     $idx['idx_crm_followups_due'] = ['crm_followups', ['institutionId', 'ownerUserId', 'status', 'dueAt']];
@@ -372,6 +376,8 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
         ['users', 'lastLoginGeoVerified', 'TINYINT(1) DEFAULT 0'],
         ['staff_salaries', 'periodId', 'VARCHAR(80) NULL'],
         ['staff_salaries', 'payslipId', 'VARCHAR(80) NULL'],
+        ['institutions', 'disabledFeaturesJson', 'LONGTEXT NULL'],
+        ['branches', 'disabledFeaturesJson', 'LONGTEXT NULL'],
     ];
     $cache = [];
     foreach ($columns as [$table, $col, $def]) {
@@ -412,6 +418,30 @@ function oxyfitWidenGeoCoordinateColumns(PDO $pdo): void {
     }
 }
 
+/**
+ * Three category identifiers were renamed (cricket_academy, sports_academy, swimming_training). Stored
+ * values are rewritten to the canonical identifier once, and each tenant's rename is recorded in
+ * tenant_category_history. The old identifiers remain accepted as aliases.
+ */
+function oxyfitCanonicaliseCategoryIds(PDO $pdo): void {
+    $renames = ['cricket_academy' => 'cricket_sports', 'sports_academy' => 'football_basketball', 'swimming_training' => 'swimming'];
+    try {
+        $sel = $pdo->prepare("SELECT id FROM institutions WHERE businessCategory = ?");
+        $upd = $pdo->prepare("UPDATE institutions SET businessCategory = ? WHERE id = ? AND businessCategory = ?");
+        $hist = $pdo->prepare("INSERT INTO tenant_category_history (id, institutionId, fromCategory, toCategory, reason, actorId, actorName, createdAt) VALUES (?, ?, ?, ?, 'identifier_rename', 'system', 'System migration', ?)");
+        foreach ($renames as $old => $new) {
+            $sel->execute([$old]);
+            foreach ($sel->fetchAll(PDO::FETCH_COLUMN) as $instId) {
+                $upd->execute([$new, $instId, $old]);
+                if ($upd->rowCount() > 0) $hist->execute(['tch_' . bin2hex(random_bytes(8)), $instId, $old, $new, gmdate('c')]);
+            }
+            $pdo->prepare("UPDATE config SET `value` = ? WHERE `key` = 'businessCategory' AND `value` = ?")->execute([$new, $old]);
+        }
+    } catch (Throwable $e) {
+        error_log('[Category identifiers] ' . $e->getMessage());
+    }
+}
+
 function oxyfitEnterpriseMigrate(PDO $pdo): void {
     $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
     foreach (oxyfitEnterpriseTableDdl($driver) as $ddl) {
@@ -431,6 +461,8 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
     } catch (Throwable $e) {
         error_log('[Security Policy Baseline] ' . $e->getMessage());
     }
+
+    oxyfitCanonicaliseCategoryIds($pdo);
 
     // Existing leads keep their already-issued human-readable code as their lead code.
     try {

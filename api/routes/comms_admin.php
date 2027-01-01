@@ -767,6 +767,7 @@ function handleCommsAdminRoutes($path, $method) {
         $targets = [];
         $params = [];
         if ($audience === 'exam_candidates') {
+            oxyfitRequireModuleEnabled($db, 'exams', $instId);
             $where = buildScopeWhere($user, '', $params, $branch, 'dojoBranch');
             $stmt = $db->prepare("SELECT be.studentId, be.candidateName AS name, be.dojoBranch AS branchId, be.targetBelt, s.phone, s.email, s.parentName FROM belt_exams be LEFT JOIN students s ON s.studentId = be.studentId AND s.institutionId = be.institutionId WHERE " . str_replace('dojoBranch', 'be.dojoBranch', str_replace('institutionId', 'be.institutionId', $where)) . " AND be.status = 'pending' LIMIT 300");
             $stmt->execute($params);

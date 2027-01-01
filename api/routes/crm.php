@@ -160,6 +160,7 @@ function handleCrmRoutes($path, $method) {
         $existing = getEnquiryById($db, $m[1], isRootUser($user) ? null : $instId);
         if (!$existing) jsonError('Enquiry not found.', 404);
         assertBranchAccess($user, $existing['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
+        oxyfitRequireModuleEnabled($db, 'admissions', (string)($existing['institutionId'] ?? $instId));
         try {
             $result = convertEnquiryToAdmission($db, $existing['id'], $user, $body);
             logAudit('enquiries', 'converted', 'enquiry', $existing['id'], "Enquiry converted to admission.", $result, $user);

@@ -1110,7 +1110,7 @@ function outputExcelDownload($filename, $sheetTitle, array $headers, array $rows
 // Centralised Belt Examination Portal Visibility & Access Gate
 function getBeltExamGateStatus(?PDO $db, $institutionId = null) {
     if (!$db) {
-        return ['enabled' => false, 'reason' => 'Database connection unavailable.'];
+        return ['enabled' => false, 'reason' => 'Database connection unavailable.', 'categorySupported' => false];
     }
     $cfg = [];
     try {
@@ -1119,46 +1119,57 @@ function getBeltExamGateStatus(?PDO $db, $institutionId = null) {
         }
     } catch (Throwable $e) {}
 
-    $globalActive = (($cfg['beltExamEnabled'] ?? 'false') === 'true') && (($cfg['belt_exam_active'] ?? '0') === '1');
-    if (!$globalActive) {
-        return ['enabled' => false, 'reason' => 'Belt Examination applications are currently disabled by administration.'];
+    if (!function_exists('resolveInstitutionEnabledModules')) {
+        require_once __DIR__ . '/business_categories.php';
     }
-
     $beltGateInstId = $institutionId ?: resolveInstitutionIdByHost($db, 'inst_default');
+    $instRow = null;
     if ($beltGateInstId) {
         try {
             $stmt = $db->prepare("SELECT beltExamEnabled, businessCategory, enabledModulesJson FROM institutions WHERE id = ?");
             $stmt->execute([$beltGateInstId]);
-            $instRow = $stmt->fetch(PDO::FETCH_ASSOC);
-            if (is_array($instRow)) {
-                if (isset($instRow['beltExamEnabled']) && $instRow['beltExamEnabled'] !== null && (int)$instRow['beltExamEnabled'] === 0) {
-                    return ['enabled' => false, 'reason' => 'Belt Examination portal is disabled for this institution.'];
-                }
-                if (!function_exists('resolveInstitutionEnabledModules')) {
-                    require_once __DIR__ . '/business_categories.php';
-                }
-                $mods = resolveInstitutionEnabledModules($instRow, $cfg);
-                if (is_array($mods) && !in_array('exams', $mods, true)) {
-                    return ['enabled' => false, 'reason' => 'The Belt Examination module is disabled for this organisation.'];
-                }
-            }
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (is_array($row)) $instRow = $row;
         } catch (Throwable $e) {}
+    }
+    $category = normalizeBusinessCategoryId($instRow['businessCategory'] ?? ($cfg['businessCategory'] ?? 'martial_arts'));
+    if (!oxyfitIsMartialArtsCategory($category)) {
+        return [
+            'enabled' => false,
+            'reason' => 'This application portal is not available for this organisation.',
+            'categorySupported' => false
+        ];
+    }
+
+    $globalActive = (($cfg['beltExamEnabled'] ?? 'false') === 'true') && (($cfg['belt_exam_active'] ?? '0') === '1');
+    if (!$globalActive) {
+        return ['enabled' => false, 'reason' => 'Belt Examination applications are currently disabled by administration.', 'categorySupported' => true];
+    }
+
+    if (is_array($instRow)) {
+        if (isset($instRow['beltExamEnabled']) && $instRow['beltExamEnabled'] !== null && (int)$instRow['beltExamEnabled'] === 0) {
+            return ['enabled' => false, 'reason' => 'Belt Examination portal is disabled for this institution.', 'categorySupported' => true];
+        }
+        $mods = resolveInstitutionEnabledModules($instRow, $cfg);
+        if (is_array($mods) && !in_array('exams', $mods, true)) {
+            return ['enabled' => false, 'reason' => 'The Belt Examination module is disabled for this organisation.', 'categorySupported' => true];
+        }
     }
 
     $beltExamExpiry = $cfg['beltExamExpiry'] ?? '';
     if (!empty($beltExamExpiry) && strtotime($beltExamExpiry . ' 23:59:59') < time()) {
-        return ['enabled' => false, 'reason' => 'Exam application deadline has passed.'];
+        return ['enabled' => false, 'reason' => 'Exam application deadline has passed.', 'categorySupported' => true];
     }
 
     $beltExamLimit = (int)($cfg['beltExamLimit'] ?? 0);
     if ($beltExamLimit > 0) {
         $beltExamCount = (int)$db->query("SELECT COUNT(*) FROM belt_exams")->fetchColumn();
         if ($beltExamCount >= $beltExamLimit) {
-            return ['enabled' => false, 'reason' => 'Maximum exam application limit reached.'];
+            return ['enabled' => false, 'reason' => 'Maximum exam application limit reached.', 'categorySupported' => true];
         }
     }
 
-    return ['enabled' => true, 'reason' => null];
+    return ['enabled' => true, 'reason' => null, 'categorySupported' => true];
 }
 
 // Centralised New Admission Portal Visibility & Access Gate
@@ -1166,7 +1177,7 @@ function getBeltExamGateStatus(?PDO $db, $institutionId = null) {
 // public New Admission link and /admission portal work out of the box.
 function getNewAdmissionGateStatus(?PDO $db, $institutionId = null) {
     if (!$db) {
-        return ['enabled' => false, 'reason' => 'Database connection unavailable.'];
+        return ['enabled' => false, 'reason' => 'Database connection unavailable.', 'categorySupported' => false];
     }
     $cfg = [];
     try {
@@ -1174,6 +1185,26 @@ function getNewAdmissionGateStatus(?PDO $db, $institutionId = null) {
             $cfg[$r['key']] = $r['value'];
         }
     } catch (Throwable $e) {}
+
+    if (!function_exists('resolveInstitutionEnabledModules')) {
+        require_once __DIR__ . '/business_categories.php';
+    }
+    $gateInstId = $institutionId ?: resolveInstitutionIdByHost($db, 'inst_default');
+    $instRow = [];
+    try {
+        $st = $db->prepare("SELECT businessCategory, enabledModulesJson, status FROM institutions WHERE id = ? LIMIT 1");
+        $st->execute([$gateInstId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (is_array($row)) $instRow = $row;
+    } catch (Throwable $e) {}
+    $category = normalizeBusinessCategoryId($instRow['businessCategory'] ?? ($cfg['businessCategory'] ?? 'martial_arts'));
+    if (!oxyfitIsMartialArtsCategory($category)) {
+        return [
+            'enabled' => false,
+            'reason' => 'This online intake is not available for this organisation.',
+            'categorySupported' => false
+        ];
+    }
 
     $falsey = static function ($v) {
         if ($v === false || $v === 0 || $v === '0') return true;
@@ -1184,29 +1215,18 @@ function getNewAdmissionGateStatus(?PDO $db, $institutionId = null) {
     $explicitOff = (array_key_exists('newAdmissionEnabled', $cfg) && $falsey($cfg['newAdmissionEnabled']))
         || (array_key_exists('new_admission_active', $cfg) && $falsey($cfg['new_admission_active']));
     if ($explicitOff) {
-        return ['enabled' => false, 'reason' => 'New admissions are currently disabled by administration.'];
+        return ['enabled' => false, 'reason' => 'New admissions are currently disabled by administration.', 'categorySupported' => true];
     }
 
     // Central module availability gate: the admissions module must be enabled for the tenant.
     try {
-        if (!function_exists('resolveInstitutionEnabledModules')) {
-            require_once __DIR__ . '/business_categories.php';
-        }
-        $gateInstId = $institutionId ?: resolveInstitutionIdByHost($db, 'inst_default');
-        $instRow = [];
-        try {
-            $st = $db->prepare("SELECT businessCategory, enabledModulesJson, status FROM institutions WHERE id = ? LIMIT 1");
-            $st->execute([$gateInstId]);
-            $row = $st->fetch(PDO::FETCH_ASSOC);
-            if (is_array($row)) $instRow = $row;
-        } catch (Throwable $e) {}
         $mods = resolveInstitutionEnabledModules($instRow, $cfg);
         if (is_array($mods) && !in_array('admissions', $mods, true)) {
-            return ['enabled' => false, 'reason' => 'The New Admission module is disabled for this organisation.'];
+            return ['enabled' => false, 'reason' => 'The New Admission module is disabled for this organisation.', 'categorySupported' => true];
         }
     } catch (Throwable $e) {}
 
-    return ['enabled' => true, 'reason' => null];
+    return ['enabled' => true, 'reason' => null, 'categorySupported' => true];
 }
 
 /**
@@ -1235,6 +1255,14 @@ function oxyfitGetModuleGateStatus(?PDO $db, $module, $institutionId = null) {
     } catch (Throwable $e) {}
     if (!function_exists('resolveInstitutionEnabledModules')) {
         require_once __DIR__ . '/business_categories.php';
+    }
+    $category = normalizeBusinessCategoryId($instRow['businessCategory'] ?? ($cfg['businessCategory'] ?? 'martial_arts'));
+    if (!oxyfitCategorySupportsModule($category, $mod)) {
+        return [
+            'enabled' => false,
+            'reason' => 'This feature is not available for this organisation.',
+            'categorySupported' => false
+        ];
     }
     $mods = resolveInstitutionEnabledModules($instRow, $cfg);
     if (is_array($mods) && !in_array($mod, $mods, true)) {

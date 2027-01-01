@@ -1826,10 +1826,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
                 // Module selection is no longer part of setup; use the category defaults.
+                // Belt exams and admission intake are exclusive to Karate / Martial Arts.
                 $selectedModules = array_values(array_unique(getDefaultModulesForCategory($businessCategory)));
-                applyBusinessCategoryToInstitution($pdo, 'inst_default', $businessCategory, ['modules' => $selectedModules]);
-                $admissionsOn = in_array('admissions', $selectedModules, true);
-                $examsOn = in_array('exams', $selectedModules, true);
+                $catApplied = applyBusinessCategoryToInstitution($pdo, 'inst_default', $businessCategory, ['modules' => $selectedModules]);
+                $selectedModules = $catApplied['enabledModules'] ?? $selectedModules;
+                $admissionsOn = !empty($catApplied['newAdmissionEnabled']);
+                $examsOn = !empty($catApplied['beltExamEnabled']);
                 $pdo->prepare("UPDATE institutions SET enabledModulesJson = ?, beltExamEnabled = ?, updatedAt = ? WHERE id = 'inst_default'")
                     ->execute([json_encode($selectedModules, JSON_UNESCAPED_UNICODE), $examsOn ? 1 : 0, date('c')]);
                 $cfgUpsertMod = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
@@ -2329,7 +2331,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <div id="eco-panel-3" role="region" aria-labelledby="eco-tab-3" class="eco-panel setup-step-panel space-y-3" hidden>
                 <div class="p-3.5 rounded-[10px] bg-red-50 border border-red-200 text-[11px] text-red-900 space-y-1">
                   <p class="font-bold">Explicit destructive confirmation required — this cannot be undone without restoring the verified backup</p>
-                  <p>This permanently deletes all customers, members, staff, fees, attendance, admissions, exams, config rows and other tenant data by dropping database tables and rebuilding a clean schema. Protected configuration files, secrets and uploads remain untouched. A verified pre-reset backup is created first, and your session is signed out on completion.</p>
+                  <p>This permanently deletes all customers, members, staff, fees, attendance, application records, config rows and other tenant data by dropping database tables and rebuilding a clean schema. Protected configuration files, secrets and uploads remain untouched. A verified pre-reset backup is created first, and your session is signed out on completion.</p>
                 </div>
                 <form id="eco-reset-form" onsubmit="return ecoRunReset(event)" class="space-y-3 text-xs" autocomplete="off">
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2347,7 +2349,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </div>
                     <div>
                       <label for="reset-business-category" class="block text-xs font-semibold text-slate-700 mb-1">Business category</label>
-                      <select id="reset-business-category" name="reset_business_category" class="w-full">
+                      <select id="reset-business-category" name="reset_business_category" class="w-full" onchange="ecoResetCategoryChanged()">
                         <?php foreach ($setupCats as $cid => $cdef): ?>
                           <option value="<?= htmlspecialchars($cid) ?>"<?= $cid === $selectedCat ? ' selected' : '' ?>><?= htmlspecialchars($cdef['name']) ?></option>
                         <?php endforeach; ?>
@@ -2384,9 +2386,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                       <label for="reset-admin-pass" class="block text-xs font-semibold text-slate-700 mb-1">Administrator password</label>
                       <input type="password" id="reset-admin-pass" name="reset_admin_pass" autocomplete="new-password" placeholder="Blank = random temporary password · min 8 characters" class="w-full font-mono" />
                     </div>
-                    <div class="md:col-span-2 flex flex-wrap items-center gap-4">
-                      <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-admissions" value="admissions" checked class="text-red-600" /> <span>Admissions module</span></label>
+                    <div id="reset-martial-modules" class="md:col-span-2 flex flex-wrap items-center gap-4"<?= oxyfitIsMartialArtsCategory($selectedCat) ? '' : ' style="display:none"' ?>>
+                      <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-admissions" value="admissions"<?= oxyfitIsMartialArtsCategory($selectedCat) ? ' checked' : '' ?> class="text-red-600" /> <span>Admissions module</span></label>
                       <label class="inline-flex items-center gap-2"><input type="checkbox" id="reset-module-exams" value="exams" class="text-red-600" /> <span>Belt Exams module</span></label>
+                      <span class="text-[11px] text-slate-500 w-full">Admissions and belt exams are exclusive to Karate / Martial Arts academies.</span>
                     </div>
                   </div>
                   <div class="space-y-2 p-3.5 rounded-[10px] bg-red-50/60 border border-red-200">
@@ -3063,7 +3066,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <input type="checkbox" name="demo_import" value="1" id="demo_import" class="mt-0.5 text-red-600" />
               <div>
                 <strong class="block text-slate-900">Import demo dataset after installation</strong>
-                <span class="block text-slate-500 text-[11px] mt-1">Creates 5 clearly marked demo records for members, attendance, fee payments, vendors, expenses, schedules, batches, batch members, enquiries, belt exams, pending admissions and ledger entries. Every row carries a dedicated demo marker, and deletion never touches genuine records. You can import, restore, schedule or delete it later from System → Demo Data Management.</span>
+                <span class="block text-slate-500 text-[11px] mt-1">Creates 5 clearly marked demo records for core modules (members, attendance, fee payments, vendors, expenses, schedules, batches, batch members, enquiries and ledger entries) plus belt exams and pending admissions when Karate / Martial Arts is selected. Every row carries a dedicated demo marker, and deletion never touches genuine records. You can import, restore, schedule or delete it later from System → Demo Data Management.</span>
               </div>
             </label>
             <div class="flex items-center gap-2 p-3.5 rounded-[12px] bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-medium">
@@ -4180,6 +4183,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (url.value === 'https://demo.oxyfit.app') url.value = '';
       }
     }
+
+    function ecoResetCategoryChanged() {
+      const sel = document.getElementById('reset-business-category');
+      const box = document.getElementById('reset-martial-modules');
+      if (!sel || !box) return;
+      const val = String(sel.value || '').toLowerCase();
+      const isMartial = val === 'martial_arts' || val === 'karate' || val === 'martial';
+      box.style.display = isMartial ? '' : 'none';
+      ['reset-module-admissions', 'reset-module-exams'].forEach(id => {
+        const chk = document.getElementById(id);
+        if (!chk) return;
+        chk.disabled = !isMartial && id === 'reset-module-exams';
+        if (!isMartial && id === 'reset-module-admissions') chk.checked = false;
+        if (!isMartial && id === 'reset-module-exams') chk.checked = false;
+      });
+    }
+    window.ecoResetCategoryChanged = ecoResetCategoryChanged;
 
     async function ecoRunReset(event) {
       if (event) event.preventDefault();
