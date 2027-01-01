@@ -30,6 +30,8 @@ Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases and headle
 | `tests/ecosystem_ui_flow.mjs` (WWW/Docs/Legal flows) | 21/21 |
 | `tests/ecosystem_visual_qa.mjs` (8 viewports, Core/WWW/Docs/Legal) | 36/36 |
 
+Additional layout audit: `tests/ui_audit.mjs` (desktop, all 12 demo roles, every sidebar destination) audited **379 pages with 0 issues** after updating its page-header selector to recognise the role-home header (`.oxy-home-head`). Tablet and phone coverage in this pass comes from `test_navigation_ui.mjs`, `test_branch_ui.mjs` and `ecosystem_visual_qa.mjs`.
+
 **What the new tests prove:**
 - **Branch scope (server):** All Branches aggregation/filtering for dashboard, search and database snapshot; CRM report partition; switch persistence through verify-session and `X-Branch-Id`; 403 for unauthorised branches for branch manager, front desk, member, ROOT and cross-institution callers; safe reset and old-branch loss after permission changes.
 - **Branch selector (browser):** options, All Branches aggregation, busy/loading state, KPI scoping, request header, search filtering, refresh persistence, reset, rollback on server failure, invalid option rejection, branch-manager restrictions, client-side permission-loss reset, hidden control for ROOT/member.
