@@ -552,6 +552,7 @@
         API.open(map[id]);
       }, true);
     });
+    if (typeof window.oxyfitApplySidebarGroups === 'function') window.oxyfitApplySidebarGroups();
   }
 
   function boot() {

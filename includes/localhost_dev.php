@@ -70,32 +70,114 @@ function oxyfitIsLocalDevelopmentEnvironment(): bool {
 }
 
 /**
- * Local-only bootstrap password. Read from OXYFIT_LOCAL_DEV_PASSWORD or the gitignored
- * config/local_dev_password.txt so it never ships in the repository or release packages.
- * Returns '' when not configured, which disables default accounts entirely.
+ * Local-only bootstrap passwords. Read from environment variables or the gitignored
+ * config/local_dev_password.txt so plaintext never ships in the repository or release packages.
+ * Supported file formats:
+ *   - a single line: used for both root and admin (legacy format)
+ *   - root=<password> / admin=<password> lines (optional default=<password>)
+ *   - JSON object with root/admin/default keys
+ * Account-specific environment variables: OXYFIT_LOCAL_DEV_ROOT_PASSWORD,
+ * OXYFIT_LOCAL_DEV_ADMIN_PASSWORD (OXYFIT_LOCAL_DEV_PASSWORD remains the shared fallback).
+ * Returns '' per account when not configured, which disables that default account entirely.
  */
-function oxyfitLocalDevDefaultPassword(): string {
-    $env = trim((string)(getenv('OXYFIT_LOCAL_DEV_PASSWORD') ?: ''));
-    if ($env !== '') {
-        return $env;
-    }
+function oxyfitLocalDevPasswords(): array {
+    $out = ['root' => '', 'admin' => '', 'default' => ''];
+
+    $envValue = static function (string $key): string {
+        $v = getenv($key);
+        if ($v !== false && trim((string)$v) !== '') {
+            return trim((string)$v);
+        }
+        if (!empty($_ENV[$key])) {
+            return trim((string)$_ENV[$key]);
+        }
+        return '';
+    };
+
+    $out['root'] = $envValue('OXYFIT_LOCAL_DEV_ROOT_PASSWORD');
+    $out['admin'] = $envValue('OXYFIT_LOCAL_DEV_ADMIN_PASSWORD');
+    $out['default'] = $envValue('OXYFIT_LOCAL_DEV_PASSWORD');
+
     $file = __DIR__ . '/../config/local_dev_password.txt';
     if (is_file($file) && is_readable($file)) {
-        return trim((string)strtok((string)file_get_contents($file), "\r\n"));
+        $raw = (string)file_get_contents($file);
+        $trimmed = trim($raw);
+        if ($trimmed !== '' && $trimmed[0] === '{') {
+            $decoded = json_decode($trimmed, true);
+            if (is_array($decoded)) {
+                foreach (['root', 'admin', 'default'] as $key) {
+                    if (isset($decoded[$key]) && is_scalar($decoded[$key]) && trim((string)$decoded[$key]) !== '') {
+                        $out[$key] = trim((string)$decoded[$key]);
+                    }
+                }
+            }
+        } else {
+            foreach (preg_split('/\r\n|\r|\n/', $raw) ?: [] as $line) {
+                $line = trim($line);
+                if ($line === '' || $line[0] === '#') {
+                    continue;
+                }
+                if (strpos($line, '=') !== false) {
+                    [$key, $val] = explode('=', $line, 2);
+                    $key = strtolower(trim($key));
+                    $val = trim($val);
+                    if (in_array($key, ['root', 'admin', 'default'], true) && $val !== '') {
+                        $out[$key] = $val;
+                    }
+                } elseif ($out['default'] === '') {
+                    $out['default'] = $line;
+                }
+            }
+        }
     }
-    return '';
+
+    if ($out['root'] === '') {
+        $out['root'] = $out['default'];
+    }
+    if ($out['admin'] === '') {
+        $out['admin'] = $out['default'];
+    }
+    return $out;
 }
 
-/** True for the well-known dev bootstrap password (matched by SHA-256 so the plaintext is not shipped) or the configured one. */
+/** Local-only bootstrap password for one account (or the shared default when no account is given). */
+function oxyfitLocalDevDefaultPassword(?string $account = null): string {
+    $passwords = oxyfitLocalDevPasswords();
+    $key = strtolower(trim((string)$account));
+    if ($key === 'root' || $key === 'admin') {
+        return $passwords[$key];
+    }
+    if ($passwords['root'] !== '') {
+        return $passwords['root'];
+    }
+    if ($passwords['admin'] !== '') {
+        return $passwords['admin'];
+    }
+    return $passwords['default'];
+}
+
+/** True for the well-known dev bootstrap passwords (matched by SHA-256 so plaintext is not shipped) or configured ones. */
 function oxyfitIsKnownDevDefaultPassword(string $password): bool {
     if ($password === '') {
         return false;
     }
-    if (hash_equals('7060c4640fd24892a9000b5c47997dd97822551498c5cb25946b7f7d99835550', hash('sha256', $password))) {
-        return true;
+    $fingerprints = [
+        '912ba7aeefeb067fd5adee61453a32aa0a3f1e9762c5532ebbbb15cebca2b90a', // legacy root dev default
+        '7060c4640fd24892a9000b5c47997dd97822551498c5cb25946b7f7d99835550', // legacy admin dev default
+    ];
+    $hash = hash('sha256', $password);
+    foreach ($fingerprints as $fingerprint) {
+        if (hash_equals($fingerprint, $hash)) {
+            return true;
+        }
     }
-    $configured = oxyfitLocalDevDefaultPassword();
-    return $configured !== '' && hash_equals($configured, $password);
+    $passwords = oxyfitLocalDevPasswords();
+    foreach (['root', 'admin', 'default'] as $key) {
+        if ($passwords[$key] !== '' && hash_equals($passwords[$key], $password)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -125,14 +207,18 @@ function oxyfitEnsureLocalDevDefaultAccounts(PDO $pdo): array {
     if (!function_exists('oxyfitHashPassword')) {
         require_once __DIR__ . '/security_policy.php';
     }
-    $plain = oxyfitLocalDevDefaultPassword();
-    if ($plain === '') {
+    $credentials = oxyfitLocalDevPasswords();
+    if ($credentials['root'] === '' && $credentials['admin'] === '' && $credentials['default'] === '') {
         return ['applied' => false, 'reason' => 'no_local_dev_password_configured'];
     }
     $now = date('c');
     $applied = [];
 
     foreach ([['root', 'root_0'], ['admin', '1']] as [$username, $fallbackId]) {
+        $plain = oxyfitLocalDevDefaultPassword($username);
+        if ($plain === '') {
+            continue;
+        }
         $stmt = $pdo->prepare("SELECT id, username, role, password, mustChangePassword, passwordChangedAt FROM users WHERE LOWER(username) = ? LIMIT 1");
         $stmt->execute([$username]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);

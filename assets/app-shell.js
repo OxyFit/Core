@@ -104,11 +104,15 @@
   function ensureGroup(wrap, key) {
     var g = wrap.querySelector(':scope > [data-oxy-group="' + key + '"]');
     if (g) return g;
-    g = document.createElement('div');
+    g = document.createElement('section');
     g.className = 'oxy-nav-group';
     g.setAttribute('data-oxy-group', key);
     g.setAttribute('role', 'group');
-    g.innerHTML = '<div class="oxy-nav-group-label">' + icon(GROUPS[key][1], 'oxy-nav-group-icon') + '<span class="oxy-nav-group-text"></span></div><div class="oxy-nav-items"></div>';
+    g.innerHTML = '<div class="oxy-nav-group-head">' +
+      icon(GROUPS[key][1], 'oxy-nav-group-icon') +
+      '<span class="oxy-nav-group-text"></span>' +
+      '</div>' +
+      '<div class="oxy-nav-items"></div>';
     wrap.appendChild(g);
     return g;
   }
@@ -175,16 +179,26 @@
       };
       kids.sort(function (x, y) { return rank(x) - rank(y); }).forEach(function (u) { items.appendChild(u); });
       var key = g.getAttribute('data-oxy-group');
-      g.querySelector('.oxy-nav-group-text').textContent = groupLabel(key);
+      var labelText = groupLabel(key);
+      var head = g.querySelector('.oxy-nav-group-head');
+      g.querySelector('.oxy-nav-group-text').textContent = labelText;
+      if (head) {
+        head.title = labelText;
+        var headIcon = head.querySelector('.material-symbols-outlined');
+        if (headIcon) headIcon.textContent = GROUPS[key][1];
+      }
       $$('a[data-tab]', items).forEach(function (a) {
         var ent = a.getAttribute('data-ent-section');
         var span = a.querySelector('span.truncate');
         if (ent && ENT_RELABEL[ent] && span && !memberHost) span.textContent = ENT_RELABEL[ent];
         var label = span ? span.textContent.trim() : a.textContent.trim();
         if (label) { a.title = label; if (!a.getAttribute('aria-label')) a.setAttribute('aria-label', label); }
+        // Descriptions live only as hover tooltips in the expanded sidebar; no extra DOM rows.
+        var oldDesc = a.querySelector(':scope > .oxy-nav-desc');
+        if (oldDesc) oldDesc.remove();
       });
-      var anyShown = kids.some(unitShown);
-      g.hidden = !anyShown;
+      var visibleCount = kids.filter(unitShown).length;
+      g.hidden = visibleCount === 0;
     });
   }
   organizeHost.seq = 0;
@@ -284,18 +298,34 @@
     return null;
   }
 
+  function syncRailActive() {
+    $$('#desktop-sidebar .oxy-nav-group').forEach(function (g) {
+      var active = !!g.querySelector('.oxy-nav-items a.sidebar-nav-active');
+      g.classList.toggle('has-active', active);
+      if (active) g.dataset.active = '1'; else delete g.dataset.active;
+    });
+  }
+
+  /* The header intentionally carries no page title or breadcrumb; the sidebar
+   * active item is the single orientation cue. Emit a product analytics event
+   * when the active navigation entry changes (deduplicated per page key). */
+  var lastPageKey = null;
   function updatePageContext() {
-    var el = document.getElementById('oxy-page-context');
-    if (!el) return;
+    syncRailActive();
     var a = activeNavLink();
-    if (!a) { el.innerHTML = ''; el.hidden = true; return; }
-    var span = a.querySelector('span.truncate');
-    var g = a.getAttribute('data-oxy-group');
-    var page = span ? span.textContent.trim() : '';
-    el.hidden = false;
-    el.innerHTML = (g ? '<span class="oxy-crumb-group">' + icon(GROUPS[g] ? GROUPS[g][1] : 'apps', 'oxy-crumb-icon') + esc(groupLabel(g)) + '</span>' + icon('chevron_right', 'oxy-crumb-sep') : '') +
-      '<span class="oxy-crumb-page" aria-current="page">' + esc(page) + '</span>';
-    el.setAttribute('aria-label', 'You are here: ' + (g ? groupLabel(g) + ', ' : '') + page);
+    var key = a ? (a.getAttribute('data-oxy-key') || linkKey(a)) : '';
+    if (key && key !== lastPageKey) {
+      lastPageKey = key;
+      var span = a.querySelector('span.truncate');
+      if (window.oxyfitAnalytics && typeof window.oxyfitAnalytics.track === 'function') {
+        window.oxyfitAnalytics.track('feature_navigation', { feature_key: key, feature_name: span ? span.textContent.trim() : key });
+      }
+      if (key === 'tab:dashboard' || key === 'tab:admin-dashboard') {
+        if (window.oxyfitAnalytics && typeof window.oxyfitAnalytics.track === 'function') {
+          window.oxyfitAnalytics.track('dashboard_view', { dashboard: isRoot() ? 'root' : (isAdmin() ? 'admin' : 'role') });
+        }
+      }
+    }
   }
 
   function headerButton(id, ic, label) {
@@ -387,13 +417,14 @@
   }
 
   function updateBellBadge() {
-    var b = document.getElementById('oxy-header-bell');
-    if (!b) return;
     var n = attentionItems().length;
-    var badge = b.querySelector('.oxy-header-badge');
-    badge.hidden = n === 0;
-    badge.textContent = String(n);
-    b.setAttribute('aria-label', n ? 'Notification centre, ' + n + ' item' + (n === 1 ? '' : 's') + ' need attention' : 'Notification centre');
+    ['oxy-header-bell', 'oxy-mobile-bell'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (!b) return;
+      var badge = b.querySelector('.oxy-header-badge');
+      if (badge) { badge.hidden = n === 0; badge.textContent = String(n); }
+      b.setAttribute('aria-label', n ? 'Notification centre, ' + n + ' item' + (n === 1 ? '' : 's') + ' need attention' : 'Notification centre');
+    });
   }
 
   function renderHelp(p) {
@@ -412,13 +443,12 @@
   function openPreferences() {
     var old = document.getElementById('oxy-prefs-modal');
     if (old) old.remove();
-    var compact = !!document.getElementById('desktop-sidebar')?.classList.contains('sidebar-collapsed');
     var m = document.createElement('div');
     m.id = 'oxy-prefs-modal';
     m.className = 'oxy-modal-backdrop';
     m.innerHTML = '<div class="oxy-modal" role="dialog" aria-modal="true" aria-labelledby="oxy-prefs-title">' +
       '<div class="oxy-modal-head"><h3 id="oxy-prefs-title">' + icon('tune') + ' Preferences</h3><button type="button" class="oxy-header-icon-btn" data-close aria-label="Close preferences">' + icon('close') + '</button></div>' +
-      '<label class="oxy-pref-row"><span><b>Compact sidebar</b><small>Show icons only on tablet and desktop screens.</small></span><input type="checkbox" id="oxy-pref-compact"' + (compact ? ' checked' : '') + '></label>' +
+      '<div class="oxy-pref-row"><span><b>Navigation</b><small>The sidebar is always expanded with every authorised page visible.</small></span><span class="oxy-pref-note">Always on</span></div>' +
       '<div class="oxy-pref-row"><span><b>Recently opened pages</b><small>Stored only in this browser and shown in search.</small></span><button type="button" class="oxy-btn-ghost" id="oxy-pref-clear-recent">Clear</button></div>' +
       '<div class="oxy-pref-row"><span><b>Password</b><small>Change the password for this account.</small></span><button type="button" class="oxy-btn-ghost" id="oxy-pref-password">Change</button></div>' +
       '</div>';
@@ -426,33 +456,41 @@
     var close = function () { m.remove(); };
     m.addEventListener('click', function (e) { if (e.target === m || e.target.closest('[data-close]')) close(); });
     m.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
-    m.querySelector('#oxy-pref-compact').addEventListener('change', function (e) { if (typeof window.toggleSidebarCollapse === 'function') window.toggleSidebarCollapse(e.target.checked); });
     m.querySelector('#oxy-pref-clear-recent').addEventListener('click', function () { try { localStorage.removeItem(recentKey()); } catch (e) {} toast('Recent pages cleared.', 'success'); });
     m.querySelector('#oxy-pref-password').addEventListener('click', function () { close(); document.getElementById('menu-reset-password')?.click(); });
-    m.querySelector('#oxy-pref-compact').focus();
+    m.querySelector('[data-close]')?.focus();
+  }
+
+  function setupMobileHeaderButtons() {
+    var actions = document.getElementById('mobile-header-actions');
+    var profile = document.getElementById('mobile-profile-btn');
+    if (!actions || !profile || document.getElementById('oxy-mobile-bell')) return;
+    var bell = headerButton('oxy-mobile-bell', 'notifications', 'Notification centre');
+    bell.classList.add('oxy-mobile-icon-btn');
+    var help = headerButton('oxy-mobile-help', 'help', 'Help and shortcuts');
+    help.classList.add('oxy-mobile-icon-btn');
+    actions.insertBefore(bell, profile);
+    actions.insertBefore(help, profile);
+    var bp = popover(bell, 'oxy-mobile-bell-popover');
+    var hp = popover(help, 'oxy-mobile-help-popover');
+    bell.addEventListener('click', function () { togglePopover(bell, bp, renderNotifications); });
+    help.addEventListener('click', function () { togglePopover(help, hp, renderHelp); });
   }
 
   function setupHeader() {
-    var header = document.querySelector('#app-main-column > header.hidden.md\\:flex > div');
-    if (header && !document.getElementById('oxy-page-context')) {
-      var ctx = document.createElement('nav');
-      ctx.id = 'oxy-page-context';
-      ctx.className = 'oxy-page-context';
-      ctx.hidden = true;
-      header.insertBefore(ctx, header.firstChild);
-    }
     var right = document.getElementById('header-right-actions');
     var profile = document.getElementById('admin-profile-btn');
     if (right && profile && !document.getElementById('oxy-header-help')) {
       var help = headerButton('oxy-header-help', 'help', 'Help and shortcuts');
       var bell = headerButton('oxy-header-bell', 'notifications', 'Notification centre');
-      right.insertBefore(help, profile);
       right.insertBefore(bell, profile);
+      right.insertBefore(help, profile);
       var hp = popover(help, 'oxy-help-popover');
       var bp = popover(bell, 'oxy-bell-popover');
       help.addEventListener('click', function () { togglePopover(help, hp, renderHelp); });
       bell.addEventListener('click', function () { togglePopover(bell, bp, renderNotifications); });
     }
+    setupMobileHeaderButtons();
     var dd = document.getElementById('admin-profile-dropdown');
     var pw = document.getElementById('menu-reset-password');
     if (dd && pw && !document.getElementById('menu-preferences')) {
@@ -469,6 +507,8 @@
   function syncHeaderForRole() {
     var bell = document.getElementById('oxy-header-bell');
     if (bell) bell.hidden = isMember();
+    var mbell = document.getElementById('oxy-mobile-bell');
+    if (mbell) mbell.hidden = isMember();
     updateBellBadge();
   }
 
@@ -822,8 +862,8 @@
 
   function setLegacyHidden(hidden) {
     var legacy = isAdmin()
-      ? [document.getElementById('admin-kpi-grid')]
-      : [document.getElementById('main-dash-stats-grid'), $('#view-dashboard > .flex.items-center.justify-end')];
+      ? [document.getElementById('admin-kpi-grid'), $('#view-admin-dashboard > .oxy-page-header')]
+      : [document.getElementById('main-dash-stats-grid'), $('#view-dashboard > .flex.items-center.justify-end'), $('#view-dashboard > .oxy-page-header')];
     legacy.forEach(function (el) { if (el) el.classList.toggle('oxy-legacy-hidden', hidden); });
   }
 
@@ -874,7 +914,11 @@
     var name = (d.user && d.user.name ? d.user.name.split(' ')[0] : '');
     var scope = d.scope && d.scope.branch && d.scope.branch !== 'all' ? 'Branch ' + d.scope.branch : 'All permitted branches';
     var when = new Date(d.generatedAt || Date.now());
+    var alerts = [];
     var kpis = (d.kpis || []).map(function (k, i) {
+      if ((k.tone === 'warning' || k.tone === 'danger') && k.value !== null && k.value !== undefined && Number(k.value) > 0) {
+        alerts.push({ k: k, i: i });
+      }
       var inner = '<span class="oxy-kpi-top"><span class="oxy-kpi-label">' + esc(k.label) + '</span><span class="oxy-kpi-icon">' + icon(k.icon) + '</span></span>' +
         '<span class="oxy-kpi-value">' + esc(fmtValue(k)) + '</span><span class="oxy-kpi-hint">' + esc(k.hint || '') + '</span>';
       var label = esc(k.label + ': ' + fmtValue(k) + '. ' + (k.hint || ''));
@@ -882,18 +926,30 @@
         ? '<button type="button" class="oxy-kpi tone-' + esc(k.tone || 'default') + '" data-oxy-kpi="' + i + '" aria-label="' + label + '">' + inner + '</button>'
         : '<div class="oxy-kpi is-static tone-' + esc(k.tone || 'default') + '" role="group" aria-label="' + label + '">' + inner + '</div>';
     }).join('');
+    var alertsHtml = alerts.length ? '<div class="oxy-home-alerts" role="region" aria-label="Needs attention">' +
+      '<div class="oxy-home-alerts-head">' + icon('notification_important') + '<strong>Needs attention</strong><span>' + alerts.length + (alerts.length === 1 ? ' item' : ' items') + '</span></div>' +
+      '<div class="oxy-home-alert-list">' + alerts.slice(0, 4).map(function (a) {
+        var body = '<span class="oxy-alert-dot tone-' + esc(a.k.tone || 'warning') + '"></span>' + icon(a.k.icon) +
+          '<span class="oxy-alert-text"><b>' + esc(a.k.label) + '</b><small>' + esc(fmtValue(a.k) + ' · ' + (a.k.hint || '')) + '</small></span>';
+        return canOpen(a.k.link)
+          ? '<button type="button" class="oxy-home-alert tone-' + esc(a.k.tone || 'warning') + '" data-oxy-alert="' + a.i + '">' + body + icon('chevron_right', 'oxy-alert-go') + '</button>'
+          : '<div class="oxy-home-alert is-static tone-' + esc(a.k.tone || 'warning') + '">' + body + '</div>';
+      }).join('') + '</div></div>' : '';
     var actions = (d.actions || []).map(function (a) {
       return '<button type="button" class="oxy-action" data-oxy-action="' + esc(a.key) + '">' + icon(a.icon) + '<span>' + esc(a.label) + '</span></button>';
     }).join('');
     host.innerHTML =
-      '<div class="oxy-home-head"><div><h2 id="oxy-home-title">' + esc(greeting()) + (name ? ', ' + esc(name) : '') + '</h2>' +
+      '<div class="oxy-home-head"><div class="oxy-home-title-wrap"><span class="oxy-home-kicker">' + icon('space_dashboard') + 'Role workspace</span>' +
+      '<h2 id="oxy-home-title">' + esc(greeting()) + (name ? ', ' + esc(name) : '') + '</h2>' +
       '<p><span class="oxy-role-chip">' + icon('verified_user') + esc(d.profile.label) + '</span> ' + esc(d.profile.description || '') + '</p></div>' +
       '<div class="oxy-home-meta"><span>' + icon('location_on') + esc(scope) + '</span><span>' + icon('schedule') + 'Updated ' + esc(when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) + '</span>' +
       '<button type="button" class="oxy-btn-ghost" data-oxy-refresh aria-label="Refresh dashboard">' + icon('refresh') + '<span>Refresh</span></button></div></div>' +
+      alertsHtml +
       (actions ? '<div class="oxy-actions" role="toolbar" aria-label="Quick actions">' + actions + '</div>' : '') +
       (kpis ? '<div class="oxy-kpi-grid">' + kpis + '</div>' : '<div class="oxy-card oxy-list-empty">' + icon('info') + 'No dashboard figures are available for the permissions on your role. Ask an administrator if you expected to see data here.</div>') +
       '<div class="oxy-home-cols">' + trendHtml(d.trend) + listsHtml(d.lists, reg) + '</div>' + branchesHtml(d.branches);
     $$('[data-oxy-kpi]', host).forEach(function (b) { b.addEventListener('click', function () { openTarget(d.kpis[Number(b.getAttribute('data-oxy-kpi'))].link); }); });
+    $$('[data-oxy-alert]', host).forEach(function (b) { b.addEventListener('click', function () { openTarget(d.kpis[Number(b.getAttribute('data-oxy-alert'))].link); }); });
     $$('[data-oxy-action]', host).forEach(function (b) { b.addEventListener('click', function () { runAction(b.getAttribute('data-oxy-action')); }); });
     $$('[data-oxy-list]', host).forEach(function (b) { b.addEventListener('click', function () { openTarget(reg.lists[Number(b.getAttribute('data-oxy-list'))].link); }); });
     $$('[data-oxy-item]', host).forEach(function (b) {
@@ -987,7 +1043,6 @@
     wrap('switchTab', function (tab) { if (tab === 'dashboard' || tab === 'admin-dashboard') loadHome(false); updatePageContext(); });
     wrap('renderDashboard', function () { loadHome(false); });
     wrap('renderAdminDashboard', function () { loadHome(false); });
-    wrap('switchBranchContext', function () { setTimeout(function () { loadHome(true); }, 0); });
     organizeSidebar();
     onRoleChange();
   }

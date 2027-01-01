@@ -136,6 +136,12 @@
 82. **Some search results open the list, not the record.** Expenses, refunds, PT assignments, classes and branches open their screen rather than a single record, because those screens have no record-level deep link yet. Staff open the profile when the staff directory is already loaded, otherwise the staff list. Members, leads, payments, invoices and tickets open the record itself, and form responses open the submissions list filtered to that response.
 83. **Browser coverage.** The navigation test ran in headless Chrome at three screen sizes. Safari, Firefox and physical devices were not tested in this pass.
 
+## 3j. Ecosystem UI/UX rebuild residuals (2027-01-01)
+
+84. **Live GTM workspace content is not verified.** Exact-host container routing, single loader/noscript placement, consent defaults/update, allowlisted/sanitised events and SPA dedupe are verified in PHP and via Node VM plus localhost browser checks. The tags, triggers and variables configured inside `GTM-PRNT6C8R` and `GTM-PZPQRRCC` in the real Tag Manager accounts were not available, and no live production hostname was exercised.
+85. **Production hostnames/DNS/TLS remain unverified.** GTM host classification was tested with simulated hosts and request metadata; production DNS, TLS and actual `www.oxyfit.org` / `*.oxyfit.app` delivery are operator responsibilities.
+86. **MySQL/MariaDB were not rerun in the final ecosystem pass.** Containers were unavailable locally, so the final verification ran on SQLite only. The schema/API changes in this pass are additive (branch-session normalization, reporting branch assertions and search scoping) and the prior three-engine baseline remains the latest MySQL/MariaDB run.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.

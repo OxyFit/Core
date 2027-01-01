@@ -8,6 +8,26 @@ This report closes the six-chunk programme. It states what was built, what was t
 
 ---
 
+## Ecosystem UI/UX rebuild — shell, branch context, setup and GTM (2027-01-01)
+
+Guide: `docs/NAVIGATION_SEARCH_AND_DASHBOARDS.md`. Evidence: `docs/TEST_RESULTS.md` section 0-eco.
+
+| Requirement area | Status | Evidence |
+|---|---|---|
+| A. Expanded permanent desktop/tablet sidebar, no rail/flyout/collapse, all authorised items visible, independent scrolling; mobile bottom nav + grouped More sheet | Completed and tested | `test_navigation_ui.mjs` (407), `ecosystem_visual_qa.mjs` (36) |
+| B. No page/dashboard title or breadcrumbs in header; search left, branch selector/notifications/help/profile right; fixed-size non-clipping controls | Completed and tested | `test_navigation_ui.mjs`, `ecosystem_visual_qa.mjs` header clipping/width checks |
+| C. Full-height fixed shell, flexible main, independent scrolling, no body scroll/double scrollbars/horizontal overflow; popovers not clipped | Completed and tested at all 8 target viewports | `ecosystem_visual_qa.mjs` |
+| D. Branch selector: All Branches within scope, individual branches, persistence across refresh/sign-in, clear indicator/reset, server-side per-request branch enforcement, scoped reload of dashboards/search/reports, safe permission-loss reset, hidden for ROOT/member | Completed and tested | `test_branch_scope.php` (36), `test_branch_ui.mjs` (27) |
+| E. Role-aware dashboards for all tenant roles/custom roles with real scoped data; ROOT keeps platform dashboard | Completed (existing role home) and re-verified under branch context | `test_global_search.php` (85), `test_branch_scope.php`, `test_navigation_ui.mjs` |
+| F. Setup wizard repair/simplification (single-page sections, SMTP not blocking, data preserved, non-destructive, CSRF/session, completion lock, no HTML credentials, one-time session download, ROOT/admin separation) | Completed and tested | `test_setup_install.php` (58), `test_setup_recovery.php` (59) |
+| G. GTM isolation (exact-host containers, single load, noscript after `<body>`, consent defaults/update, no PII/tokens/query strings, controlled events, SPA dedupe, no GTM on Docs/Legal/localhost) | Completed and tested in helpers, browser localhost and Node VM; live Tag Manager workspace not verified | `test_gtm.php` (121), `test_gtm_client.mjs` (62) |
+| H. Official branding and visual consistency across Core/WWW/Docs/Legal without merging products or removing existing features | Completed and tested for layout/flow/print/mobile nav | `ecosystem_visual_qa.mjs`, `ecosystem_ui_flow.mjs` (21) |
+| I. Regression (PHP SQLite 27 suites, 2,508 assertions; 7 browser/client suites, 609 checks) | Completed locally; MySQL/MariaDB not rerun in this pass | `docs/TEST_RESULTS.md` section 0-eco |
+| J. Documentation and changelog | Completed | this section, navigation guide, test results, known limitations 84–86, changelog |
+| Live GTM containers, production hostnames, Safari, physical devices, live SMTP/payment/OIDC | **Not verified** | Known Limitations 84–86 |
+
+---
+
 ## SaaS transformation status (updated 2027-01-01)
 
 This section supersedes the earlier readiness figures for the SaaS roadmap only; the Chunk 1–6 delivery record below is unchanged.

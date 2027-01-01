@@ -994,12 +994,16 @@ function getCurrentUser() {
                 return in_array($branch, $allowedBranches, true) || in_array($branch, $userBranchAliases, true);
             };
             // Revalidate stored session branch and any header branch against live permissions
-            if ($sessionBranch !== '' && $sessionBranch !== 'all' && !$isBranchAllowed($sessionBranch)) {
+            if ($sessionBranch === 'all' && !$canUseAllBranches) {
+                $sessionBranch = $liveBranch !== '' ? $liveBranch : oxyfitResolveDefaultBranchId($db, $liveInstitution);
+            } elseif ($sessionBranch !== '' && $sessionBranch !== 'all' && !$isBranchAllowed($sessionBranch)) {
                 $sessionBranch = $liveBranch !== '' ? $liveBranch : oxyfitResolveDefaultBranchId($db, $liveInstitution);
             } elseif ($sessionBranch !== '' && $sessionBranch !== 'all') {
                 $sessionBranch = oxyfitCanonicalBranchCode($db, $liveInstitution, $sessionBranch);
             }
-            if ($headerBranch !== null && $headerBranch !== 'all' && !$isBranchAllowed($headerBranch)) {
+            if ($headerBranch === 'all' && !$canUseAllBranches) {
+                $headerBranch = null;
+            } elseif ($headerBranch !== null && $headerBranch !== 'all' && !$isBranchAllowed($headerBranch)) {
                 $headerBranch = null;
             } elseif ($headerBranch !== null && $headerBranch !== 'all') {
                 $headerBranch = oxyfitCanonicalBranchCode($db, $liveInstitution, $headerBranch);

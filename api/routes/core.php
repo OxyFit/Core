@@ -445,6 +445,9 @@ function handleCoreRoutes($path, $method) {
         if (isSuperAdminRole($user['role'])) {
             jsonError('403 Forbidden. This account does not use branch switching.', 403);
         }
+        if (isMemberPortalRole($user['role'] ?? '')) {
+            jsonError('403 Forbidden. The member portal does not use internal branch switching.', 403);
+        }
         $body = getJsonBody();
         $targetBranch = trim((string)($body['branchId'] ?? ''));
         $targetInst = trim((string)($body['institutionId'] ?? $user['institutionId']));
@@ -461,8 +464,13 @@ function handleCoreRoutes($path, $method) {
             assertBranchAccess($user, $targetBranch, $targetInst);
             // Store the canonical branch code so all id/code variants map to one context.
             $targetBranch = oxyfitCanonicalBranchCode($db, $targetInst, $targetBranch);
+        } else {
+            // 'all' is allowed for every role but only roles whose scope spans all assigned
+            // branches may hold the sentinel; others resolve to their canonical branch so the
+            // persisted session, UI indicator and subsequent requests stay consistent.
+            $resolvedDto = sanitizeUserDto($user, $db, 'all', $targetInst);
+            $targetBranch = (string)($resolvedDto['activeBranchId'] ?? 'all');
         }
-        // 'all' is allowed for every role: queries are clamped to permitted branches.
 
         $token = $user['sessionToken'] ?? getRequestBearerToken();
         if ($token) {

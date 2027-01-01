@@ -3,6 +3,42 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
+## 0-eco. Latest verification — ecosystem UI/UX rebuild, branch context, setup and GTM isolation (2027-01-01)
+
+Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases and headless Chrome. No workspace runtime database was modified. MySQL/MariaDB containers were not available for this pass; the new setup/GTM/branch suites and the full SQLite suite ran locally.
+
+**PHP suites** — `tests/run_all.sh` (SQLite): **27 suites, 2,508 passed, 0 failed.** New/changed suites:
+
+| Suite | Result |
+|---|---|
+| `test_branch_scope.php` (new) | 36/36 |
+| `test_gtm.php` (new) | 121/121 |
+| `test_setup_install.php` (new, isolated fresh-install fixture) | 58/58 |
+| `test_setup_recovery.php` | 59/59 |
+| `run_tests.php` (shell assertions updated) | 378/378 |
+| All other PHP suites (22) | 1,856/1,856 |
+
+**Browser/client suites** — **609 checks, 0 failed:**
+
+| Suite | Result |
+|---|---|
+| `tests/test_navigation_ui.mjs` (all roles, shell/header/sidebar/search) | 407/407 |
+| `tests/browser_smoke.mjs` | 44/44 |
+| `tests/alerts_browser_smoke.mjs` | 12/12 |
+| `tests/test_branch_ui.mjs` (new) | 27/27 |
+| `tests/test_gtm_client.mjs` (new, Node VM + localhost browser) | 62/62 |
+| `tests/ecosystem_ui_flow.mjs` (WWW/Docs/Legal flows) | 21/21 |
+| `tests/ecosystem_visual_qa.mjs` (8 viewports, Core/WWW/Docs/Legal) | 36/36 |
+
+**What the new tests prove:**
+- **Branch scope (server):** All Branches aggregation/filtering for dashboard, search and database snapshot; CRM report partition; switch persistence through verify-session and `X-Branch-Id`; 403 for unauthorised branches for branch manager, front desk, member, ROOT and cross-institution callers; safe reset and old-branch loss after permission changes.
+- **Branch selector (browser):** options, All Branches aggregation, busy/loading state, KPI scoping, request header, search filtering, refresh persistence, reset, rollback on server failure, invalid option rejection, branch-manager restrictions, client-side permission-loss reset, hidden control for ROOT/member.
+- **GTM (server + client):** exact host matrix for `www.oxyfit.org`/apex → `GTM-PRNT6C8R` only and `www.oxyfit.app`/`demo.oxyfit.app`/customer `<tenant>.oxyfit.app` → `GTM-PZPQRRCC` only; substring/nested/reserved/wrong-surface/spoofed-meta/localhost rejects; single loader; consent defaults denied; noscript placement; no hardcoded containers; Docs/Legal clean; identical helper copies; allowlisted events with PII/phone/email/token/query stripping and 80-char truncation; deny drops events; grant flushes one page_view; stored grant restores; SPA pushState/replaceState/same-path dedupe; localhost emits no GTM script, meta, event or network request on Core and WWW.
+- **Setup install (isolated HTTP server):** first-run page sections, no bootstrap passwords in HTML, no SMTP fields/requirement; missing/wrong CSRF and expired session rejected without writes; SQLite path traversal/non-`.sqlite`, missing/localhost/demo-without-opt-in URL and invalid timezone rejected; unreachable MySQL reports a clean error; interrupted/partial existing database blocks install and preserves its data; fresh install writes protected config/lock, creates/migrates SQLite, provisions separate reserved ROOT (`root`) and tenant admin (`admin`) accounts, persists config and stores no SMTP settings; success page masks credentials and rotates CSRF; credential download requires POST+session+current CSRF, supports JSON/TXT with `no-store`, and refuses other sessions; repeated POST redirects, setup GET redirects after completion, `force=1` requires platform administrator, and repeated/force attempts leave config/lock/data unchanged; config and lock are not world-readable/writable.
+- **Ecosystem visual/flow:** Core/WWW/Docs/Legal shell at 1920×1080, 1600×900, 1440×900, 1366×768, 1024×768, 768×1024, 390×844 and 360×800 with no horizontal overflow, header clipping, label clipping, document scroll or breadcrumbs; WWW/Docs/Legal mobile navigation drawers, legal TOC/navigation/print styling, and no removed product features.
+
+**Not verified in this pass:** live GTM container contents/tags in Tag Manager, production DNS/TLS/hostnames, Safari, physical devices, live SMTP/mailbox, payment/OIDC providers, MySQL/MariaDB rerun.
+
 ## 0-nav. Latest verification — navigation, global search and role dashboards (2027-01-01)
 
 Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers), plus the browser suites below. Totals: **SQLite 2,293 passed, 0 failed; MySQL 1,963 passed, 0 failed; MariaDB 1,963 passed, 0 failed.**

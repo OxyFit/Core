@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/config/app.php';
+require_once __DIR__ . '/config/analytics.php';
 
 $lockFile = __DIR__ . '/config/installed.lock';
 $configFile = __DIR__ . '/config/database.php';
@@ -86,6 +87,7 @@ if ($isDemoHost) {
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
 
+  <link href="assets/oxyfit-tokens.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <link href="styles.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <link href="assets/enterprise.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <link href="assets/app-shell.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
@@ -97,9 +99,12 @@ if ($isDemoHost) {
   <script src="assets/vendor/jsQR.js" integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx"></script>
   <script src="assets/vendor/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H"></script>
   <script src="assets/vendor/html2pdf.bundle.min.js" integrity="sha384-EaWTV/aVUkLz3tfwg3+5ycX7Q/d9ET9ruOKUgUuFIRUCfzHO1eo2J62a844iWPmY"></script>
+  <script src="assets/oxyfit-analytics.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" defer></script>
+<?= oxyfitRenderGtmHead('app') ?>
 </head>
 
 <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen" data-auth-notice="<?= htmlspecialchars($authNoticeReason, ENT_QUOTES, 'UTF-8') ?>">
+<?= oxyfitRenderGtmNoscript('app') ?>
   <a href="#app-main-scroll" class="oxy-skip-link">Skip to main content</a>
 
   <!-- ========================================== -->
@@ -314,9 +319,8 @@ if ($isDemoHost) {
     <!-- ========================================== -->
     <!-- STATIC SIDEBAR NAVIGATION (DRAWER ON SM)   -->
     <!-- ========================================== -->
-    <nav id="desktop-sidebar"
-      class="fixed inset-y-0 left-0 z-50 w-64 md:static md:w-64 md:shrink-0 h-full bg-white text-slate-900 border-r border-slate-200 flex flex-col justify-between transform -translate-x-full md:translate-x-0">
-      <div class="flex flex-col h-full overflow-hidden">
+    <nav id="desktop-sidebar" aria-label="Primary navigation">
+      <div class="oxy-sidebar-inner">
         <!-- Logo Header -->
         <div class="sidebar-header h-14 border-b border-slate-200 px-3 flex items-center justify-between shrink-0 gap-2">
           <div class="flex items-center gap-2 cursor-pointer group min-w-0 flex-1" id="sidebar-logo-container" role="button" tabindex="0" aria-label="Refresh portal data" title="Click to refresh portal data" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
@@ -331,12 +335,9 @@ if ($isDemoHost) {
               <p class="text-[11px] text-slate-500 font-normal truncate<?= $brand['sidebarShowSubtitle'] ? '' : ' hidden' ?>" id="nav-app-subtitle"><?= $esc($brand['sidebarSubtitle']) ?></p>
             </div>
           </div>
-          <button type="button" id="sidebar-collapse-toggle" onclick="toggleSidebarCollapse()" class="hidden md:flex p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 transition shrink-0" title="Collapse sidebar" aria-label="Collapse sidebar" aria-controls="desktop-sidebar" aria-expanded="true">
-            <span class="material-symbols-outlined text-base" id="sidebar-collapse-icon">chevron_left</span>
-          </button>
         </div>
 
-        <div class="sidebar-scroll-area p-3 overflow-y-auto flex-1 space-y-2.5">
+        <div class="sidebar-scroll-area oxy-sidebar-scroll" id="sidebar-scroll-area">
 
           <!-- OPERATIONAL CONSOLE (OPERATIONAL ROLES ONLY — HIDDEN FOR ROOT & ADMIN) -->
           <div id="operational-sidebar-nav" class="hidden space-y-0.5">
@@ -613,7 +614,7 @@ if ($isDemoHost) {
     <div id="app-main-column" class="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
 
       <!-- MOBILE STATIC HEADER (H-14) -->
-      <header class="md:hidden shrink-0 z-30 bg-white border-b border-slate-200 px-2.5 sm:px-3 h-14 flex items-center justify-between shadow-sm gap-1.5 sm:gap-2">
+      <header class="md:hidden shrink-0 z-30 bg-white border-b border-slate-200 px-2.5 sm:px-3 h-14 flex items-center justify-between gap-1.5 sm:gap-2 oxy-mobile-header">
         <div class="flex items-center gap-2 shrink-0">
           <div id="mobile-brand-box" class="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-sm cursor-pointer h-9<?= ($brand['mobileShowLogo'] || $brand['mobileShowTitle']) ? '' : ' hidden' ?>" role="button" tabindex="0" aria-label="Go to home" onclick="goHome()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goHome();}">
             <img id="mobile-nav-logo" src="<?= $esc($brand['mobileLogoUrl']) ?>" alt="<?= $esc($brand['mobileTitle']) ?>" class="w-6 h-6 object-contain<?= $brand['mobileShowLogo'] ? '' : ' hidden' ?>" onerror="this.onerror=null; this.src='assets/oxyfit-icon.png';" />
@@ -630,7 +631,7 @@ if ($isDemoHost) {
           <div id="mobile-search-dropdown" class="hidden absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-2xl border border-slate-200 py-3 z-50 max-h-80 overflow-y-auto text-xs"></div>
         </div>
 
-        <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+        <div id="mobile-header-actions" class="flex items-center gap-1.5 shrink-0 ml-auto relative">
           <button onclick="openPendingAdmissionsModal()" id="mobile-admissions-btn" aria-label="Pending admission applications" title="Pending admissions" class="hidden relative h-9 w-9 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center shrink-0">
             <span class="material-symbols-outlined text-lg" aria-hidden="true">how_to_reg</span>
             <span id="mobile-admissions-badge" class="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 inline-flex items-center justify-center bg-red-600 text-white font-mono text-[9px] font-bold rounded-full leading-none">0</span>
@@ -641,58 +642,55 @@ if ($isDemoHost) {
         </div>
       </header>
 
-      <!-- DESKTOP / TABLET / TV STATIC HEADER (H-14) -->
-      <header class="hidden md:flex shrink-0 z-40 bg-white/95 backdrop-blur-md h-14 border-b border-slate-200 items-center">
-        <div class="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 h-full min-w-0">
-          <div class="modern-search-wrapper relative flex-1 min-w-0 max-w-sm lg:max-w-md">
-            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg pointer-events-none">search</span>
-            <input id="global-search-input" type="text" placeholder="Search users, records..." class="modern-search-input" />
-            <button id="global-search-clear-btn" class="search-clear-btn hidden absolute right-2.5 top-1/2 -translate-y-1/2" type="button" title="Clear search">
-              <span class="material-symbols-outlined text-xs font-bold">close</span>
-            </button>
-            <div id="global-search-results-dropdown" class="hidden absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-2xl border border-slate-200 py-3 z-50 max-h-96 overflow-y-auto text-xs space-y-3"></div>
+      <!-- DESKTOP / TABLET HEADER: search left, branch selector + notifications + help + profile right. No page title, no breadcrumbs. -->
+      <header class="hidden md:flex shrink-0 z-40 oxy-app-header">
+        <div class="oxy-header-inner">
+          <div id="oxy-header-left" class="oxy-header-left">
+            <div class="modern-search-wrapper oxy-header-search" role="search">
+              <span class="material-symbols-outlined oxy-header-search-icon" aria-hidden="true">search</span>
+              <input id="global-search-input" type="search" placeholder="Search records and pages…" class="modern-search-input" aria-label="Search records and pages" autocomplete="off" />
+              <button id="global-search-clear-btn" class="search-clear-btn hidden" type="button" title="Clear search" aria-label="Clear search">
+                <span class="material-symbols-outlined" aria-hidden="true">close</span>
+              </button>
+              <div id="global-search-results-dropdown" class="hidden oxy-search-panel"></div>
+            </div>
           </div>
 
-          <div id="header-right-actions" class="flex items-center gap-2 relative shrink-0 ml-auto">
-            <select id="header-branch-switcher" onchange="switchBranchContext(this.value)" class="bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 max-w-[170px] lg:max-w-[210px]" title="Active Branch Scope">
-              <option value="all">All Branches</option>
-            </select>
+          <div id="oxy-header-right" class="oxy-header-right">
+            <div class="oxy-branch-control">
+              <span class="material-symbols-outlined oxy-branch-icon" aria-hidden="true">apartment</span>
+              <select id="header-branch-switcher" onchange="switchBranchContext(this.value)" class="oxy-branch-switcher" title="Active branch scope" aria-label="Active branch scope">
+                <option value="all">All Branches</option>
+              </select>
+            </div>
 
-            <button onclick="openPendingAdmissionsModal()" id="header-admissions-btn"
-              class="hidden header-control-pill px-2.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 flex items-center gap-1.5 shadow-sm transition"
-              title="Pending Online Applications">
-              <span class="material-symbols-outlined text-base text-red-600">how_to_reg</span>
-              <span class="hidden lg:inline" data-term="admission" data-term-tpl="{term}s">Admissions</span>
-              <span id="header-admissions-badge" class="bg-red-600 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
-            </button>
+            <div id="header-right-actions" class="oxy-header-actions">
+              <button id="admin-profile-btn" type="button" class="oxy-profile-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">
+                <span class="material-symbols-outlined oxy-profile-avatar" aria-hidden="true">account_circle</span>
+                <span class="oxy-profile-meta">
+                  <span class="oxy-profile-name" id="header-user-display">admin</span>
+                  <span id="header-role-badge" class="role-badge role-<?= $esc($srvRoleKey ?: 'staff') ?>"><?= $esc($srvRoleLabel) ?></span>
+                </span>
+                <span class="material-symbols-outlined oxy-profile-caret" aria-hidden="true">expand_more</span>
+              </button>
 
-            <button id="admin-profile-btn"
-              class="header-control-pill px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 flex items-center gap-1.5 transition shadow-sm">
-              <span class="material-symbols-outlined text-lg text-slate-700">account_circle</span>
-              <span class="text-xs font-mono font-semibold hidden xl:inline" id="header-user-display">admin</span>
-              <span id="header-role-badge" class="role-badge role-<?= $esc($srvRoleKey ?: 'staff') ?>"><?= $esc($srvRoleLabel) ?></span>
-              <span class="material-symbols-outlined text-sm text-slate-400">arrow_drop_down</span>
-            </button>
-
-            <!-- PROFILE DROPDOWN (WITH LOGOUT AT THE END) -->
-            <div id="admin-profile-dropdown" class="hidden absolute right-0 top-full mt-1.5 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 text-xs">
-              <div class="px-4 py-2 border-b border-slate-100">
-                <div class="font-semibold text-slate-900" id="dropdown-user-name">OxyFit Administrator</div>
-                <div class="text-[10px] text-slate-400" id="dropdown-user-email">admin@oxyfit.org</div>
-                <div class="mt-1"><span id="dropdown-user-role-badge" class="role-badge role-<?= $esc($srvRoleKey ?: 'staff') ?>"><?= $esc($srvRoleLabel) ?></span></div>
+              <!-- PROFILE DROPDOWN -->
+              <div id="admin-profile-dropdown" class="hidden oxy-profile-dropdown" role="menu">
+                <div class="oxy-profile-dropdown-head">
+                  <div class="oxy-profile-dropdown-name" id="dropdown-user-name">OxyFit Administrator</div>
+                  <div class="oxy-profile-dropdown-email" id="dropdown-user-email">admin@oxyfit.org</div>
+                  <div class="mt-1"><span id="dropdown-user-role-badge" class="role-badge role-<?= $esc($srvRoleKey ?: 'staff') ?>"><?= $esc($srvRoleLabel) ?></span></div>
+                </div>
+                <a href="#" id="menu-view-profile" class="oxy-profile-menu-item" role="menuitem">
+                  <span class="material-symbols-outlined" aria-hidden="true">person</span><span>View Profile</span>
+                </a>
+                <a href="#" id="menu-reset-password" class="oxy-profile-menu-item" role="menuitem">
+                  <span class="material-symbols-outlined" aria-hidden="true">lock_reset</span><span>Change Password</span>
+                </a>
+                <a href="#" id="menu-dropdown-logout" onclick="event.preventDefault(); triggerLogout();" class="oxy-profile-menu-item is-danger" role="menuitem">
+                  <span class="material-symbols-outlined" aria-hidden="true">logout</span><span>Sign Out</span>
+                </a>
               </div>
-              <a href="#" id="menu-view-profile" class="flex items-center gap-2.5 px-4 py-2.5 text-slate-700 hover:bg-slate-50 font-medium">
-                <span class="material-symbols-outlined text-red-600 text-base">person</span>
-                <span>View Profile</span>
-              </a>
-              <a href="#" id="menu-reset-password" class="flex items-center gap-2.5 px-4 py-2.5 text-slate-700 hover:bg-slate-50 font-medium border-t border-slate-100">
-                <span class="material-symbols-outlined text-amber-600 text-base">lock_reset</span>
-                <span>Change Password</span>
-              </a>
-              <a href="#" id="menu-dropdown-logout" onclick="event.preventDefault(); triggerLogout();" class="flex items-center gap-2.5 px-4 py-2.5 text-red-600 hover:bg-red-50 font-semibold border-t border-slate-100">
-                <span class="material-symbols-outlined text-red-600 text-base">logout</span>
-                <span>Sign Out</span>
-              </a>
             </div>
           </div>
         </div>

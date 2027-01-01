@@ -135,10 +135,18 @@ final class OxyfitSearchContext {
         return $this->branchNames[$id] ?? $id;
     }
 
-    /** Tenant and branch scope; ROOT is platform-wide. */
+    /** Tenant and branch scope; ROOT is platform-wide. Active branch context narrows the permitted scope. */
     public function scope(string $alias, array &$params, string $branchCol = 'branchId'): string {
         if ($this->root) return '1=1';
-        return buildScopeWhere($this->user, $alias, $params, 'all', $branchCol);
+        $active = trim((string)($this->user['activeBranchId'] ?? 'all'));
+        if ($active === '' || $active === '*') $active = 'all';
+        return buildScopeWhere($this->user, $alias, $params, $active, $branchCol);
+    }
+
+    /** True when the user has narrowed search to one explicit branch context. */
+    public function activeBranch(): string {
+        $active = trim((string)($this->user['activeBranchId'] ?? 'all'));
+        return ($active === '' || $active === '*' || $active === 'all') ? 'all' : $active;
     }
 
     /** "(a LIKE ? OR b LIKE ? …)" over text columns, plus digit-only phone matching when the query has 4+ digits. */
@@ -361,12 +369,18 @@ function oxyfitSearchClasses(OxyfitSearchContext $c): array {
         // Timetable rows may target every branch ('all').
         $where = 'institutionId = ?';
         $p[] = $c->inst;
-        $allowed = getScopedBranchIds($c->user, $c->db);
-        if (is_array($allowed)) {
-            $allowed = array_values(array_filter(array_map('strval', $allowed), static fn($b) => $b !== '' && $b !== 'all'));
-            $ph = $allowed ? implode(',', array_fill(0, count($allowed), '?')) : "''";
-            $where .= " AND (branchId = 'all' OR branchId IN ({$ph}))";
-            array_push($p, ...$allowed);
+        $active = $c->activeBranch();
+        if ($active !== 'all') {
+            $where .= " AND (branchId = 'all' OR branchId = ?)";
+            $p[] = $active;
+        } else {
+            $allowed = getScopedBranchIds($c->user, $c->db);
+            if (is_array($allowed)) {
+                $allowed = array_values(array_filter(array_map('strval', $allowed), static fn($b) => $b !== '' && $b !== 'all'));
+                $ph = $allowed ? implode(',', array_fill(0, count($allowed), '?')) : "''";
+                $where .= " AND (branchId = 'all' OR branchId IN ({$ph}))";
+                array_push($p, ...$allowed);
+            }
         }
     }
     $where .= ' AND ' . $c->match(['sessionTitle', 'programFocus', 'instructorName', 'dayOfWeek'], $p);
@@ -384,6 +398,8 @@ function oxyfitSearchTickets(OxyfitSearchContext $c): array {
     } elseif (isTenantAdmin($c->user) || (function_exists('supportTicketIsTenantWideManager') && supportTicketIsTenantWideManager($c->user))) {
         $where = 'institutionId = ?';
         $p[] = $c->inst;
+        $active = $c->activeBranch();
+        if ($active !== 'all') { $where .= ' AND branchId = ?'; $p[] = $active; }
     } else {
         $where = $c->scope('', $p);
     }
@@ -403,7 +419,11 @@ function oxyfitSearchForms(OxyfitSearchContext $c): array {
         $where = 'f.institutionId = ?';
         $p[] = $c->inst;
         $tenantWide = function_exists('oxyfitPlatformIsTenantWide') ? oxyfitPlatformIsTenantWide($c->user) : $c->tenantFull();
-        if (!$tenantWide) {
+        $active = $c->activeBranch();
+        if ($active !== 'all') {
+            $where .= " AND (f.branchId IS NULL OR f.branchId = '' OR f.branchId = ?)";
+            $p[] = $active;
+        } elseif (!$tenantWide) {
             $allowed = getScopedBranchIds($c->user, $c->db);
             if (is_array($allowed)) {
                 $allowed = array_values(array_filter(array_map('strval', $allowed), static fn($b) => $b !== '' && $b !== 'all'));

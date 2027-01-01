@@ -465,32 +465,8 @@ window.toggleMobileSidebar = function (open) {
 // ==========================================
 // RESPONSIVE NAVIGATION (MOBILE / TABLET / DESKTOP)
 // ==========================================
+// Legacy storage key from the retired compact rail; cleaned up so older browsers forget it.
 const SIDEBAR_COLLAPSE_KEY = 'oxyfit_sidebar_collapsed';
-
-function applySidebarCollapsed(collapsed) {
-  const sidebar = document.getElementById('desktop-sidebar');
-  if (!sidebar) return;
-  sidebar.classList.toggle('sidebar-collapsed', !!collapsed);
-  const icon = document.getElementById('sidebar-collapse-icon');
-  if (icon) icon.textContent = collapsed ? 'chevron_right' : 'chevron_left';
-  const btn = document.getElementById('sidebar-collapse-toggle');
-  if (btn) {
-    btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    btn.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-    btn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-  }
-  sidebar.querySelectorAll('.sidebar-nav-item').forEach(link => {
-    const label = link.querySelector('span.truncate')?.textContent?.trim();
-    if (label) {
-      link.title = collapsed ? label : '';
-      if (collapsed) link.setAttribute('aria-label', label);
-      else link.removeAttribute('aria-label');
-      link.classList.toggle('sidebar-item-tip', !!collapsed);
-    }
-  });
-  sidebar.setAttribute('data-collapsed', collapsed ? '1' : '0');
-  if (typeof applySidebarGroups === 'function') applySidebarGroups();
-}
 
 // Sidebar groups are fixed and always expanded; assets/app-shell.js arranges links into icon-labelled groups.
 function applySidebarGroups() {
@@ -498,25 +474,10 @@ function applySidebarGroups() {
 }
 window.oxyfitApplySidebarGroups = applySidebarGroups;
 
-window.toggleSidebarCollapse = function (force) {
-  const sidebar = document.getElementById('desktop-sidebar');
-  if (!sidebar) return;
-  const next = typeof force === 'boolean' ? force : !sidebar.classList.contains('sidebar-collapsed');
-  applySidebarCollapsed(next);
-  try { localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? '1' : '0'); } catch (e) {}
-};
-
-function syncSidebarCollapseForViewport() {
+function cleanupLegacySidebarPreference() {
   if (typeof hasServerDashboardShell === 'function' && !hasServerDashboardShell()) return;
-  // Small mobile (<768px) uses the bottom app bar + More sheet; the desktop
-  // sidebar is hidden by CSS. Tablet and desktop share the persisted rail state.
-  if (window.matchMedia('(max-width: 767px)').matches) {
-    applySidebarCollapsed(false);
-    return;
-  }
-  let stored = false;
-  try { stored = localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1'; } catch (e) {}
-  applySidebarCollapsed(stored);
+  try { localStorage.removeItem(SIDEBAR_COLLAPSE_KEY); } catch (e) {}
+  applySidebarGroups();
 }
 
 function refreshMobileMoreSheet() {
@@ -603,12 +564,12 @@ window.toggleMobileMoreSheet = function (open) {
 };
 
 function setupResponsiveNavigation() {
-  syncSidebarCollapseForViewport();
+  cleanupLegacySidebarPreference();
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      syncSidebarCollapseForViewport();
+      cleanupLegacySidebarPreference();
       if (window.matchMedia('(min-width: 768px)').matches) {
         window.toggleMobileMoreSheet(false);
       }
@@ -1353,16 +1314,25 @@ function populateContextSwitchers() {
 
   if (branchSel) {
     branchSel.classList.toggle('hidden', isRoot || isMember);
+    branchSel.closest('.oxy-branch-control')?.classList.toggle('hidden', isRoot || isMember);
     if (!isRoot && !isMember) {
       const visibleBranches = getPermittedBranches();
 
-      // Active Scope defaults to "All" for every role; backend clamps to permitted branches.
-      let html = `<option value="all" ${appState.activeBranchId === 'all' ? 'selected' : ''}>All Permitted Branches</option>`;
+      // Active Scope defaults to "All Branches" (within the user's authorised scope); backend clamps to permitted branches.
+      let html = `<option value="all" ${appState.activeBranchId === 'all' ? 'selected' : ''}>All Branches</option>`;
       html += visibleBranches.map(b => {
         const code = b.code || b.id;
         return `<option value="${escHtml(code)}" ${appState.activeBranchId === code ? 'selected' : ''}>${escHtml(b.name)} (${escHtml(code)})</option>`;
       }).join('');
+      // If the active branch is no longer permitted (permission change/removal), reset safely to All Branches.
+      const activeCode = String(appState.activeBranchId || 'all');
+      if (activeCode !== 'all' && !visibleBranches.some(b => String(b.code || b.id) === activeCode)) {
+        appState.activeBranchId = 'all';
+        branchSel.value = 'all';
+      }
       branchSel.innerHTML = html || `<option value="${escHtml(oxyfitDefaultBranchId())}">Default branch (${escHtml(oxyfitDefaultBranchId())})</option>`;
+      if (Array.from(branchSel.options).some(o => o.value === appState.activeBranchId)) branchSel.value = appState.activeBranchId;
+      branchSel.disabled = !visibleBranches.length;
     }
   }
 
@@ -1426,15 +1396,39 @@ window.switchInstitutionContext = async function (instId) {
 };
 
 window.switchBranchContext = async function (branchId) {
-  appState.activeBranchId = branchId;
-  await apiFetch('/api/auth/switch-branch', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ institutionId: appState.activeInstitutionId, branchId })
-  });
-  await loadDatabase();
-  await renderAllViews();
-  showToast(`Active branch scope: ${branchId === 'all' ? 'All Branches' : branchId}`);
+  const prev = appState.activeBranchId || 'all';
+  const target = branchId === 'all' ? 'all' : String(branchId || '');
+  const permitted = getPermittedBranches();
+  if (target !== 'all' && !permitted.some(b => String(b.code || b.id) === target)) {
+    const prevValid = prev === 'all' || permitted.some(b => String(b.code || b.id) === prev);
+    appState.activeBranchId = prevValid ? prev : 'all';
+    populateContextSwitchers();
+    showToast('That branch is not available for your role. Branch scope was reset safely.', 'error');
+    return;
+  }
+  const sel = document.getElementById('header-branch-switcher');
+  appState.activeBranchId = target;
+  if (sel) { sel.disabled = true; sel.setAttribute('aria-busy', 'true'); }
+  try {
+    const res = await apiFetch('/api/auth/switch-branch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ institutionId: appState.activeInstitutionId, branchId: target })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) throw new Error(data.error || 'Could not switch branch scope.');
+    appState.activeBranchId = data.activeBranchId || target;
+    if (window.oxyfitAnalytics?.track) window.oxyfitAnalytics.track('branch_scope_changed', { scope: appState.activeBranchId === 'all' ? 'all' : 'branch' });
+    await loadDatabase();
+    await renderAllViews();
+    showToast(`Active branch scope: ${appState.activeBranchId === 'all' ? 'All Branches' : appState.activeBranchId}`);
+  } catch (e) {
+    appState.activeBranchId = prev;
+    populateContextSwitchers();
+    showToast(e.message || 'Could not switch branch scope.', 'error');
+  } finally {
+    if (sel) { sel.disabled = false; sel.removeAttribute('aria-busy'); }
+  }
 };
 
 // ==========================================
@@ -2008,7 +2002,10 @@ function applyAuthenticatedSession(user, token, pushHistory) {
   appState.currentUser = user;
   appState.userRole = normalizeRoleKey(user.role) || 'staff';
   appState.activeInstitutionId = user.institutionId || 'inst_default';
-  appState.activeBranchId = 'all';
+  // Restore the server-validated branch scope (refresh persistence); the backend clamps
+  // any 'all' sentinel or unauthorized branch to the live permitted scope.
+  const restoredBranch = String(user.activeBranchId || '').trim();
+  appState.activeBranchId = restoredBranch || 'all';
   appState.isAuthenticated = true;
 
   storeSessionTokenForReload(user, token);
@@ -2288,6 +2285,9 @@ async function performLogin(username, password, mfaCode) {
       try { if (typeof window.oxyfitInitEnterprise === 'function') window.oxyfitInitEnterprise(); } catch (e) {}
       if (canUserAccessModule('applications') && !isSuperAdminRole(appState.userRole)) loadPendingAdmissions().catch(() => {});
       showToast(`Signed in as ${data.user.username} (${data.user.role.toUpperCase()})`);
+      if (window.oxyfitAnalytics && typeof window.oxyfitAnalytics.track === 'function') {
+        window.oxyfitAnalytics.track('login_success', { method: data.user.mfaVerified ? 'password_mfa' : 'password' });
+      }
       return true;
     } else {
       if (data && data.fieldErrors && data.fieldErrors.formToken && formTokenErr) {
@@ -2786,6 +2786,9 @@ window.triggerLogout = async function (isInactivity = false) {
     if (!ok) return;
   }
   if (typeof stopMemberUpiStatusPolling === 'function') stopMemberUpiStatusPolling();
+  if (window.oxyfitAnalytics && typeof window.oxyfitAnalytics.track === 'function') {
+    window.oxyfitAnalytics.track('logout', { method: isInactivity ? 'inactivity' : 'manual' });
+  }
   if (inactivityTimer) clearTimeout(inactivityTimer);
   document.querySelectorAll('.modal-backdrop-container').forEach(m => m.classList.add('hidden'));
   document.getElementById('admin-profile-dropdown')?.classList.add('hidden');
@@ -2855,6 +2858,7 @@ function applyRolePermissions() {
   document.getElementById('global-search-input')?.closest('.modern-search-wrapper')?.classList.toggle('hidden', isMember);
   document.getElementById('mobile-search-input')?.closest('.relative')?.classList.toggle('hidden', isMember);
   document.getElementById('header-branch-switcher')?.classList.toggle('hidden', isRoot || isMember);
+  document.getElementById('header-branch-switcher')?.closest('.oxy-branch-control')?.classList.toggle('hidden', isRoot || isMember);
   // Payslips are available to Admin/Root as well as operational finance roles.
   const canUsePayslips = isRoot || isTenantAdm || canUserAccessModule('financials', 'create');
   document.getElementById('sp-tab-btn-payslips')?.classList.toggle('hidden', !canUsePayslips);
@@ -2994,9 +2998,8 @@ function applyRolePermissions() {
   applyStandardPageHeaders();
   capMobileBottomNav();
   refreshMobileMoreSheet();
-  // Keep tablet collapse tooltips in sync after permission changes.
-  const sidebar = document.getElementById('desktop-sidebar');
-  if (sidebar?.classList.contains('sidebar-collapsed')) applySidebarCollapsed(true);
+  // Keep the rail grouping in sync after permission changes.
+  applySidebarGroups();
 }
 
 /** One header pattern for every operational page: icon, title, subtitle, actions (Enquiries & CRM style). */

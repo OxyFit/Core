@@ -84,11 +84,12 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
 
     if (!$existingRoot) {
         $isLocal = oxyfitIsLocalDevelopmentEnvironment() && empty($opts['customerInstall']);
-        if ($isLocal && oxyfitLocalDevDefaultPassword() === '') {
+        $localRootPass = $isLocal ? oxyfitLocalDevDefaultPassword('root') : '';
+        if ($isLocal && $localRootPass === '') {
             $isLocal = false;
         }
         if ($suppliedRootPass === null && $isLocal) {
-            $rootPlain = oxyfitLocalDevDefaultPassword();
+            $rootPlain = $localRootPass;
             $rootMustChange = 1;
         } else {
             $rootPlain = $suppliedRootPass ?: oxyfitGenerateInitialPassword();
@@ -140,11 +141,12 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
 
     if (!$existingAdmin) {
         $isLocal = oxyfitIsLocalDevelopmentEnvironment() && empty($opts['customerInstall']);
-        if ($isLocal && oxyfitLocalDevDefaultPassword() === '') {
+        $localAdminPass = $isLocal ? oxyfitLocalDevDefaultPassword('admin') : '';
+        if ($isLocal && $localAdminPass === '') {
             $isLocal = false;
         }
         if ($suppliedAdminPass === null && $isLocal) {
-            $adminPlain = oxyfitLocalDevDefaultPassword();
+            $adminPlain = $localAdminPass;
             $adminMustChange = 1;
         } else {
             $adminPlain = $suppliedAdminPass ?: oxyfitGenerateInitialPassword();

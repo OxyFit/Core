@@ -1904,9 +1904,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (@file_put_contents($configFile, $configContent) === false) {
                 throw new Exception("Database initialized, but unable to write config/database.php. Check /config directory permissions.");
             }
+            @chmod($configFile, 0640);
             if (@file_put_contents($lockFile, "INSTALLED_ON=" . date('c')) === false) {
                 throw new Exception("Database initialized, but unable to write config/installed.lock. Check /config directory permissions before launching.");
             }
+            @chmod($lockFile, 0640);
 
             // Post-install site and cron URLs always use the required production FQDN.
             $siteBase = rtrim($appBaseUrl, '/');

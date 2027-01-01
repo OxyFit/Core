@@ -856,14 +856,18 @@ function handleEnterpriseCrmRoutes($path, $method) {
     if ($path === '/enterprise/crm/reports' && $method === 'GET') {
         $user = requireAuth();
         oxyfitEntRequire($user, 'crm_reports', 'view', 'enquiries');
-        $filters = ['branch' => trim((string)($_GET['branch'] ?? 'all')), 'dateFrom' => trim((string)($_GET['dateFrom'] ?? '')), 'dateTo' => trim((string)($_GET['dateTo'] ?? ''))];
+        $reportBranch = trim((string)($_GET['branch'] ?? 'all'));
+        if ($reportBranch !== '' && $reportBranch !== 'all') assertBranchAccess($user, $reportBranch);
+        $filters = ['branch' => $reportBranch, 'dateFrom' => trim((string)($_GET['dateFrom'] ?? '')), 'dateTo' => trim((string)($_GET['dateTo'] ?? ''))];
         $reports = oxyfitCrmBuildReports($db, $user, $filters);
         jsonResponse(['success' => true, 'reports' => $reports, 'generatedAt' => date('c')]);
     }
     if ($path === '/enterprise/crm/reports/export' && $method === 'GET') {
         $user = requireAuth();
         oxyfitEntRequire($user, 'crm_reports', 'export', 'enquiries');
-        $reports = oxyfitCrmBuildReports($db, $user, ['branch' => trim((string)($_GET['branch'] ?? 'all'))]);
+        $exportBranch = trim((string)($_GET['branch'] ?? 'all'));
+        if ($exportBranch !== '' && $exportBranch !== 'all') assertBranchAccess($user, $exportBranch);
+        $reports = oxyfitCrmBuildReports($db, $user, ['branch' => $exportBranch]);
         $rows = [];
         $sum = $reports['summary'] ?? [];
         $rows[] = ['SUMMARY', 'Total Leads', $sum['totalLeads'] ?? 0, 'Won', $sum['won'] ?? 0, 'Lost', $sum['lost'] ?? 0, 'Pipeline Value', $sum['pipelineValue'] ?? 0, 'Conversion %', $sum['conversionRate'] ?? 0];

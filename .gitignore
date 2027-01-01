@@ -48,3 +48,6 @@ tools/frontend/node_modules/
 
 # Product alert reporter credentials (never commit)
 **/alert_config.php
+
+# Generated visual QA output
+tests/visual_qa_results.json

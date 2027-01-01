@@ -10,15 +10,19 @@ This guide covers the application shell for every signed-in role: the grouped si
 | `includes/services/role_home.php` | Role home dashboard: profile selection, KPI catalogue, layouts, quick actions, lists, trend and branch table |
 | `api/routes/workspace.php` | `GET /api/search` and `GET /api/dashboard/home` |
 | `includes/enterprise_schema.php` | Additive scope indexes used by search and the dashboards |
-| `assets/app-shell.js`, `assets/app-shell.css` | Sidebar grouping, header (page context, help, notification centre, preferences), search panel and role home rendering |
+| `assets/app-shell.js`, `assets/app-shell.css` | Expanded sidebar, no-title header (search left; branch selector, notification centre, help and profile right), search panel and role home rendering |
+| `config/analytics.php`, `assets/oxyfit-analytics.js` | Exact-host GTM container routing, consent defaults and allowlisted client analytics |
 | `tests/test_global_search.php` | Server-side security and correctness tests (85 assertions, all three database engines) |
 | `tests/test_navigation_ui.mjs` | Headless Chrome checks for every demo role at desktop, tablet and phone sizes |
+| `tests/test_branch_scope.php`, `tests/test_branch_ui.mjs` | Branch scope API enforcement and browser checks |
+| `tests/test_gtm.php`, `tests/test_gtm_client.mjs` | GTM host isolation/markup and client consent/event/SPA checks |
 
 `app.js` keeps its existing functions. `assets/app-shell.js` wraps a few of them (`applyRolePermissions`, `switchTab`, `renderDashboard`, `renderAdminDashboard`, `switchBranchContext`, `refreshMobileMoreSheet`, `updateSidebarNavHighlight`) to run its own step afterwards. If `app-shell.js` fails to load, `app.js` falls back to the previous client-side search and the legacy dashboard cards.
 
 ## 2. Sidebar
 
-- Groups are fixed and always expanded; there are no collapse toggles. The previous `oxyfit_sidebar_groups` preference is deleted from local storage on load.
+- From 768px wide the sidebar is permanently expanded (264px desktop, 240px tablet) and independently scrollable. There is no collapsed rail, flyout, collapse button or accordion. The legacy collapse keys `oxyfit_sidebar_groups` and `oxyfit_sidebar_collapsed` are deleted from local storage on load.
+- Groups are fixed and always expanded with every authorised item visible.
 - Groups, in order: Overview, *Members* & Membership (uses the organisation's member term, for example "Students & Membership"), Classes & Attendance, Personal Training, CRM & Sales, Finance & Billing, GST & Compliance, Communication, Forms & Engagement, Reports & Analytics, Staff & Workforce, Operations, Administration, Support, and Platform (ROOT only). Anything unmapped falls into More. Members see My Membership, Training & Progress, and Help & Preferences.
 - Every group and every link shows an icon; links carry `title` and `aria-label` for tooltips and the collapsed rail.
 - A group is shown only when it contains at least one visible link, so roles never see empty groups.
@@ -29,12 +33,13 @@ This guide covers the application shell for every signed-in role: the grouped si
 
 ## 3. Header
 
-- **Page context** (desktop ≥1024 px): group › page, updated on every navigation.
-- **Search** (section 4). Shortcuts: `/` or Ctrl/Cmd+K focuses the search box, Esc closes it.
+- There is **no page title, dashboard title or breadcrumb trail** in the header; the `#oxy-page-title` element no longer exists. Content sections keep their own headings.
+- **Search** on the left (section 4), fixed width: 340px desktop, 280px at 1024–1279px, 190px tablet, hidden for members. Shortcuts: `/` or Ctrl/Cmd+K focuses the search box, Esc closes it.
+- **Branch selector** on the right: All Branches plus the branches in the caller's authorised scope (140px tablet, 176px at 1024–1279px, desktop auto/fixed control). The selection persists in the server session across refresh and sign-in. Changing branch reloads dashboards, tables, lists, reports and search with a busy state; an unauthorised selection is rejected (server 403) and rolled back, and a branch lost through a permission change is reset safely to All Branches. Hidden for ROOT and member portal roles.
 - **Notification centre** (bell): lists the caller's own dashboard figures that need attention (warning or danger KPIs with a value above zero) and links to them. Users with `communications:view` also get a link to the message log; ROOT gets a link to Notifications & Alerts. There is no per-user inbox (Known Limitations 79). Hidden for members.
 - **Help**: documentation (docs.oxyfit.org), contact support (opens the support section where the role has it) and the keyboard shortcuts.
-- **Profile menu**: existing profile and logout, plus **Preferences** (compact sidebar, clear recent pages, change password).
-- **Branch context**: the existing branch selector. Changing branch reloads the role home for that branch; the server refuses branches outside the caller's scope.
+- **Profile menu**: existing profile and logout, plus **Preferences** (clear recent pages, change password; navigation is always expanded).
+- All header controls have fixed dimensions and do not clip or wrap at any supported viewport.
 
 ## 4. Global search
 
@@ -128,12 +133,15 @@ The profile comes from the role. Custom roles built from a template use that tem
 
 ## 6. Layout
 
-- On tablet and desktop the shell is full height: the header and sidebar stay fixed, the sidebar and the main content scroll independently, and the document itself does not scroll.
-- On phones the header stays fixed, the content scrolls, and the bottom navigation and More sheet replace the sidebar.
-- No horizontal overflow at 1440, 834 or 390 px wide (checked by `tests/test_navigation_ui.mjs`).
+- On tablet and desktop (`>=768px`) the shell is full height: the header and sidebar stay fixed, the sidebar and the main content scroll independently, and the document itself does not scroll.
+- On phones (`<768px`) the header stays fixed, the content scrolls, and the bottom navigation and grouped More sheet replace the sidebar.
+- Verified with no horizontal overflow, clipped labels or clipped header controls at 1920×1080, 1600×900, 1440×900, 1366×768, 1024×768, 768×1024, 390×844 and 360×800 (`tests/ecosystem_visual_qa.mjs`, `tests/test_navigation_ui.mjs`).
 
 ## 7. Tests
 
 - `php tests/test_global_search.php` (set `OXYFIT_TEST_DB=mysql` and the `OXYFIT_TEST_MYSQL_*` variables to run on MySQL or MariaDB). It seeds the demo tenant, a second tenant and synthetic records, signs in all 12 demo accounts plus a custom role, and checks authentication, method, member refusal, tenant isolation, branch restriction (including a forged `branch` parameter), assigned and team lead ownership, hidden modules per role, phone, exact-ID and wildcard handling, SQL injection, limits, paging, masking, dashboard profiles, KPI shape, finance exclusion, ownership counts, custom-role KPIs and the presence of the scope indexes.
-- `node tests/test_navigation_ui.mjs [--shots=dir] [role…]` checks, for every demo role: grouped sidebar with no toggles, icons and labels on every item, no empty groups, no ROOT-only items for tenants, member-only groups for members, header items, role badge, role home with server KPIs, KPI click-through, search panel, highlighting, keyboard navigation, empty state, Features & Navigation, click-through of every sidebar item (six roles), layout at three sizes, and console errors.
-- The browser test proves the interface only. Server-side authorisation is proven by `test_global_search.php` and the existing RBAC suites.
+- `node tests/test_navigation_ui.mjs [--shots=dir] [role…]` checks, for every demo role: grouped sidebar with no toggles, icons and labels on every item, no empty groups, no ROOT-only items for tenants, member-only groups for members, no-title header with no breadcrumbs, fixed-width search, branch/profile layout, role badge, role home with server KPIs, KPI click-through, search panel, highlighting, keyboard navigation, empty state, Features & Navigation, click-through of every sidebar item (six roles), layout at three sizes, and console errors.
+- `php tests/test_branch_scope.php` checks server-side branch scope for dashboards, search, database snapshots, CRM reports/exports, switch persistence across refresh and `X-Branch-Id`, unauthorised branch refusals for branch manager, front desk, member, ROOT and cross-institution callers, and safe reset after permission changes.
+- `node tests/test_branch_ui.mjs` checks selector options, All Branches aggregation, loading state, KPI scoping, request header, search filtering, refresh persistence, reset, rollback on failure, invalid options, branch-manager restrictions, client-side permission-loss reset, and the hidden control for ROOT/members.
+- `php tests/test_gtm.php` and `node tests/test_gtm_client.mjs` prove exact-host GTM isolation, single loader/noscript placement, consent defaults/banner/update, allowlisted and sanitised events, query/PII/token stripping, SPA page-view dedupe, and no GTM output on localhost, Docs or Legal.
+- Browser tests prove the interface only. Server-side authorisation is proven by `test_global_search.php`, `test_branch_scope.php` and the existing RBAC suites.
