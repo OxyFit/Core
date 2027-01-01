@@ -245,6 +245,7 @@ require_once __DIR__ . '/routes/platform_modules.php';
 require_once __DIR__ . '/routes/enterprise.php';
 require_once __DIR__ . '/routes/messaging.php';
 require_once __DIR__ . '/routes/inventory.php';
+require_once __DIR__ . '/routes/booking.php';
 require_once __DIR__ . '/routes/exports.php';
 
 try {
@@ -262,6 +263,7 @@ try {
     handleEnterpriseRoutes($path, $method);
     handleMessagingRoutes($path, $method);
     handleInventoryRoutes($path, $method);
+    handleBookingRoutes($path, $method);
     handleExportCentreRoutes($path, $method);
 } catch (Throwable $e) {
     error_log('[API Exception] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());

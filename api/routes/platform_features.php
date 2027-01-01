@@ -26,6 +26,14 @@ $oxyfitGatedRoutes = [
     '/enterprise/pt' => 'pt.sessions',
     '/belt-exams' => 'martial.belt_exams',
     '/admissions' => 'martial.admissions',
+    '/booking/sessions' => 'booking.sessions',
+    '/booking/bookings' => 'booking.sessions',
+    '/booking/waitlist' => 'booking.waitlist',
+    '/booking/packs' => 'booking.packs',
+    '/booking/member-packs' => 'booking.packs',
+    '/booking/resources' => 'booking.resources',
+    '/booking/resource-bookings' => 'booking.resources',
+    '/booking/batches' => 'batches.management',
 ];
 $oxyfitGateFeature = null;
 $oxyfitGateLen = 0;

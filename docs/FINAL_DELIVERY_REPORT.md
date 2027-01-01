@@ -8,6 +8,19 @@ This report closes the six-chunk programme. It states what was built, what was t
 
 ---
 
+## SaaS transformation status (updated 2027-01-01)
+
+This section supersedes the earlier readiness figures for the SaaS roadmap only; the Chunk 1–6 delivery record below is unchanged.
+
+- **Phase 0 — Discovery and baseline:** done; audit and baseline documents written.
+- **Phase 1 — Category and feature engine:** done; 8 canonical categories, registry-driven route gating, plan entitlements, branch limit, controlled category switching and feature switches. Verified in `tests/test_category_engine.php` (58 assertions).
+- **Phase 2 — Shared booking foundation:** done; additive booking schema, sessions with transactional capacity, ordered waitlist and promotion notification, class packs with credit ledger and refunds, bookable resources with overlap refusal, and category-restricted coaching batches over `training_batches` / `batch_members`. API-only; no booking screen was added in this phase. Verified by `tests/test_booking.php` (53 assertions) and six new parallel scenarios in `tests/test_concurrency.php` (14 assertions total).
+- **Full regression after Phase 2:** SQLite 2,115 passed, 0 failed; MySQL 8.0.46 1,785 passed, 0 failed; MariaDB 10.6.28 1,785 passed, 0 failed. Three MySQL/MariaDB snapshot races found during this work (D9–D11 in `OXYFIT_KNOWN_DEFECTS.md`) were fixed before the final runs.
+- **Not production-ready yet:** Phases 3–9 of `OXYFIT_IMPLEMENTATION_ROADMAP.md` remain planned/not started (subscriptions, category depth, guardian portal, reporting, security/performance review, release readiness). No production-readiness claim is made for the SaaS transformation.
+- **Official repositories:** the official repository targets were supplied on 2027-01-01. This Phase 2 state was pushed to `main` on `https://github.com/OxyFit/Core`; `OxyFit/WWW`, `OxyFit/Docs`, `OxyFit/Legal` and `OxyFit/Branding` were verified as already synchronized with this workspace (`public/`, `public/docs/` plus `_domains.php`, `legal/`, and `assets/brandkit/` plus the Branding README/.gitignore respectively). Nothing was pushed to the legacy `sumit-kumawat/oxyfit` origin. Remaining blockers: no production database copy or live payment/SMTP/WhatsApp/OIDC credentials were supplied; legal policies remain drafts pending qualified legal review; physical-device/Safari UAT was not possible here. The four project release archives and `Oxyfit_SaaS.zip` were rebuilt from this state; status details are in `SAAS_IMPLEMENTATION_PROGRESS.md` and `TEST_RESULTS.md`.
+
+---
+
 ## A. Executive summary
 
 The production readiness pass re-verified the Chunk 6 baseline independently, ran everything on three database engines, rehearsed an upgrade, measured the pagination work, and added monitoring. It found and fixed six real defects:

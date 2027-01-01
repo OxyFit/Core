@@ -27,8 +27,8 @@ function oxyfitCatalogueItem(string $id, string $name, string $description, arra
 function oxyfitCategorySpecificCatalogue(): array {
     $i = 'oxyfitCatalogueItem';
     $booking = fn(string $p, string $what) => [
-        $i("$p.class_booking", 'Class booking with capacity', "Members book $what against a published capacity; the server refuses bookings over capacity.", ['foundation' => 'schedules table and timetable (schedules.timetable)', 'dependsOn' => ['schedules.timetable', 'members.memberships']]),
-        $i("$p.waitlist", 'Waitlist and automatic promotion', 'A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them.', ['dependsOn' => ["$p.class_booking", 'comms.email']]),
+        $i("$p.class_booking", 'Class booking with capacity', "Members book $what against a published capacity; the server refuses bookings over capacity.", ['feature' => 'booking.sessions', 'foundation' => 'Shared booking foundation (/booking/sessions) enforces capacity on published sessions', 'dependsOn' => ['schedules.timetable']]),
+        $i("$p.waitlist", 'Waitlist and automatic promotion', 'A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them.', ['feature' => 'booking.waitlist', 'foundation' => 'Ordered waitlist with automatic promotion on cancellation', 'dependsOn' => ['booking.sessions']]),
     ];
     $guardian = fn(string $p) => $i("$p.guardian_portal", 'Guardian access for minors', 'A parent or guardian signs in to see attendance, fees and progress for their linked children only.', ['foundation' => 'member portal and member role', 'dependsOn' => ['members.directory']]);
 
@@ -49,7 +49,7 @@ function oxyfitCategorySpecificCatalogue(): array {
             $i('gym.goal_tracking', 'Goal tracking', 'Member goals (weight, attendance, strength) with progress against target dates.', ['dependsOn' => ['gym.body_measurements']]),
         ]),
         'yoga_meditation' => array_merge($booking('yoga', 'sessions'), [
-            $i('yoga.class_packs', 'Class packs and drop-in credits', 'Prepaid class credits consumed per attended session, with expiry.', ['dependsOn' => ['yoga.class_booking', 'finance.fees']]),
+            $i('yoga.class_packs', 'Class packs and drop-in credits', 'Prepaid class credits consumed per attended session, with expiry.', ['feature' => 'booking.packs', 'foundation' => 'Shared class packs with credit ledger and expiry (/booking/packs)', 'dependsOn' => ['booking.sessions']]),
             $i('yoga.styles_levels', 'Styles and levels', 'Tenant-defined styles (for example Hatha, Vinyasa) and levels used to classify sessions.', ['foundation' => 'category level options in business_categories.php']),
             $i('yoga.instructor_certifications', 'Instructor certifications', 'Certification records with expiry reminders; lapsed instructors are flagged on the timetable.', ['dependsOn' => ['staff.directory']]),
             $i('yoga.workshops', 'Workshops and retreats', 'One-off paid events with separate capacity, pricing and attendee lists.', ['dependsOn' => ['finance.fees']]),
@@ -63,7 +63,7 @@ function oxyfitCategorySpecificCatalogue(): array {
             $i('yoga.session_themes', 'Session themes and sequences', 'Instructors plan sequences per session and reuse them.', ['dependsOn' => ['schedules.timetable']]),
         ]),
         'zumba_dance' => array_merge($booking('dance', 'classes'), [
-            $i('dance.class_packs', 'Class packs', 'Prepaid class credits consumed on attendance.', ['dependsOn' => ['dance.class_booking', 'finance.fees']]),
+            $i('dance.class_packs', 'Class packs', 'Prepaid class credits consumed on attendance.', ['feature' => 'booking.packs', 'foundation' => 'Shared class packs with credit ledger and expiry (/booking/packs)', 'dependsOn' => ['booking.sessions']]),
             $i('dance.trial_classes', 'Trial classes', 'Free or discounted first class linked to the CRM lead.', ['foundation' => 'CRM leads (crm.leads)', 'dependsOn' => ['crm.leads']]),
             $i('dance.styles', 'Dance style catalogue', 'Tenant-defined styles used to classify classes and instructors.', []),
             $i('dance.levels', 'Level progression', 'Beginner to advanced levels with instructor-approved promotion.', ['foundation' => 'category level options in business_categories.php']),
@@ -91,8 +91,8 @@ function oxyfitCategorySpecificCatalogue(): array {
             $guardian('martial'),
         ],
         'cricket_sports' => [
-            $i('cricket.batches', 'Coaching batches', 'Age and skill batches with coach assignment, capacity and schedule.', ['foundation' => 'training_batches table exists but is not used (schema only)']),
-            $i('cricket.net_booking', 'Net and pitch booking', 'Time-slot booking for nets and pitches with conflict checks.', []),
+            $i('cricket.batches', 'Coaching batches', 'Age and skill batches with coach assignment, capacity and schedule.', ['feature' => 'batches.management', 'foundation' => 'Shared batch management (/booking/batches) over training_batches and batch_members', 'dependsOn' => ['members.directory']]),
+            $i('cricket.net_booking', 'Net and pitch booking', 'Time-slot booking for nets and pitches with conflict checks.', ['feature' => 'booking.resources', 'foundation' => 'Shared resource booking (/booking/resources) with overlap refusal and hourly pricing', 'dependsOn' => ['schedules.timetable']]),
             $i('cricket.skill_assessments', 'Skill assessments', 'Batting, bowling, fielding and fitness ratings by coaches over time.', ['dependsOn' => ['cricket.batches']]),
             $i('cricket.player_stats', 'Player statistics', 'Match statistics per player (runs, wickets, strike rate).', ['dependsOn' => ['cricket.matches']]),
             $i('cricket.matches', 'Match scheduling', 'Fixtures, venues, squads and results.', ['dependsOn' => ['cricket.batches']]),
@@ -106,8 +106,8 @@ function oxyfitCategorySpecificCatalogue(): array {
             $guardian('cricket'),
         ],
         'football_basketball' => [
-            $i('fb.batches', 'Training batches', 'Age-group batches with coach, capacity and schedule.', ['foundation' => 'training_batches table exists but is not used (schema only)']),
-            $i('fb.court_booking', 'Court and pitch booking', 'Time-slot booking with conflict checks and hourly pricing.', []),
+            $i('fb.batches', 'Training batches', 'Age-group batches with coach, capacity and schedule.', ['feature' => 'batches.management', 'foundation' => 'Shared batch management (/booking/batches) over training_batches and batch_members', 'dependsOn' => ['members.directory']]),
+            $i('fb.court_booking', 'Court and pitch booking', 'Time-slot booking with conflict checks and hourly pricing.', ['feature' => 'booking.resources', 'foundation' => 'Shared resource booking (/booking/resources) with overlap refusal and hourly pricing', 'dependsOn' => ['schedules.timetable']]),
             $i('fb.squads', 'Squad management', 'Squads, positions and jersey numbers.', ['dependsOn' => ['fb.batches']]),
             $i('fb.fixtures', 'Match fixtures and results', 'Fixtures, venues, line-ups and results.', ['dependsOn' => ['fb.squads']]),
             $i('fb.player_stats', 'Player statistics', 'Goals, assists, points and minutes per player.', ['dependsOn' => ['fb.fixtures']]),
@@ -135,8 +135,8 @@ function oxyfitCategorySpecificCatalogue(): array {
             $i('ptcat.transformation_reports', 'Transformation reports', 'Before and after summaries shared with client consent.', ['dependsOn' => ['ptcat.client_progress']]),
         ],
         'swimming' => [
-            $i('swim.batches', 'Swimming batches', 'Batches by level and age with instructor-to-swimmer ratios.', ['foundation' => 'training_batches table exists but is not used (schema only)']),
-            $i('swim.lane_booking', 'Lane booking', 'Lane and time-slot booking with capacity per lane.', []),
+            $i('swim.batches', 'Swimming batches', 'Batches by level and age with instructor-to-swimmer ratios.', ['feature' => 'batches.management', 'foundation' => 'Shared batch management (/booking/batches) over training_batches and batch_members', 'dependsOn' => ['members.directory']]),
+            $i('swim.lane_booking', 'Lane booking', 'Lane and time-slot booking with capacity per lane.', ['feature' => 'booking.resources', 'foundation' => 'Shared resource booking (/booking/resources) with overlap refusal per lane', 'dependsOn' => ['schedules.timetable']]),
             $i('swim.levels', 'Level progression', 'Stroke levels with instructor-approved promotion.', ['foundation' => 'swimming level labels in business_categories.php (labels only)']),
             $i('swim.skill_assessments', 'Skill assessments', 'Stroke and distance assessments per swimmer.', ['dependsOn' => ['swim.levels']]),
             $i('swim.ratio_enforcement', 'Instructor ratio enforcement', 'Bookings refused when the instructor-to-swimmer ratio would be exceeded.', ['dependsOn' => ['swim.batches']]),

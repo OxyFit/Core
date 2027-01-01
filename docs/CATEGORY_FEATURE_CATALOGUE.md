@@ -8,14 +8,14 @@ Statuses follow the feature lifecycle in `DYNAMIC_BEHAVIOUR_ENGINE.md`. Only reg
 
 | Category | ID | Catalogue entries | Live | Externally blocked | Planned |
 |---|---|---|---|---|---|
-| Gym & Fitness Centre | `gym_fitness` | 53 | 35 | 3 | 15 |
-| Yoga & Meditation Centre | `yoga_meditation` | 52 | 35 | 3 | 14 |
-| Zumba & Dance Academy | `zumba_dance` | 51 | 35 | 3 | 13 |
-| Karate & Martial Arts Academy | `martial_arts` | 51 | 39 | 3 | 9 |
-| Cricket Academy & Sports Club | `cricket_sports` | 51 | 35 | 3 | 13 |
-| Football, Basketball & Sports Academy | `football_basketball` | 51 | 35 | 3 | 13 |
-| Personal Training & Fitness Studio | `personal_training` | 50 | 35 | 3 | 12 |
-| Swimming & Training Centre | `swimming` | 51 | 35 | 3 | 13 |
+| Gym & Fitness Centre | `gym_fitness` | 55 | 39 | 3 | 13 |
+| Yoga & Meditation Centre | `yoga_meditation` | 53 | 39 | 3 | 11 |
+| Zumba & Dance Academy | `zumba_dance` | 52 | 39 | 3 | 10 |
+| Karate & Martial Arts Academy | `martial_arts` | 55 | 43 | 3 | 9 |
+| Cricket Academy & Sports Club | `cricket_sports` | 54 | 40 | 3 | 11 |
+| Football, Basketball & Sports Academy | `football_basketball` | 54 | 40 | 3 | 11 |
+| Personal Training & Fitness Studio | `personal_training` | 54 | 39 | 3 | 12 |
+| Swimming & Training Centre | `swimming` | 54 | 40 | 3 | 11 |
 
 No category yet has 50 working features. Shared features apply to every category; category-specific depth is mostly planned outside Martial Arts and the gym and personal-training foundations.
 
@@ -27,55 +27,57 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Class booking with capacity** (`gym.class_booking`) — Members book group classes against a published capacity; the server refuses bookings over capacity. | category | planned | — | Foundation: schedules table and timetable (schedules.timetable). Depends on: schedules.timetable, members.memberships |
-| 40 | **Waitlist and automatic promotion** (`gym.waitlist`) — A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | category | planned | — | Depends on: gym.class_booking, comms.email |
-| 41 | **Exercise library** (`gym.exercise_library`) — Tenant-managed exercises with muscle group, equipment and instructions, reused by workout plans. | category | planned | — | Foundation: PT workout plans store free-text exercises (pt.programmes) |
-| 42 | **Workout logging** (`gym.workout_logging`) — Members and trainers record sets, reps and loads against an assigned plan. | category | planned | — | Depends on: gym.exercise_library, pt.programmes |
-| 43 | **Body measurements history** (`gym.body_measurements`) — Girth and weight measurements over time alongside BMI; presented as fitness tracking, not medical assessment. | category | planned | — | Foundation: BMI records (fitness.bmi). Depends on: fitness.bmi |
-| 44 | **Progress photos** (`gym.progress_photos`) — Private member progress photos with consent, visible only to the member and assigned trainer. | category | planned | — | Depends on: members.directory |
-| 45 | **Fitness assessments** (`gym.fitness_assessments`) — Structured fitness tests (strength, endurance, flexibility) with scheduled re-tests. | category | planned | — | Foundation: BMI records and PT member profiles |
-| 46 | **Family memberships** (`gym.family_memberships`) — One paying account covers several members with shared validity and per-member attendance. | category | planned | — | Foundation: membership lifecycle (members.memberships). Depends on: members.memberships, finance.fees |
-| 47 | **Corporate memberships** (`gym.corporate_memberships`) — Employer-sponsored memberships with a billing contact, seat limit and consolidated invoice. | category | planned | — | Depends on: members.memberships, finance.invoices_gst |
-| 48 | **Guest and day passes** (`gym.guest_passes`) — Time-limited passes for non-members with check-in and payment. | category | planned | — | Depends on: attendance.checkin, finance.fees |
-| 49 | **Locker management** (`gym.lockers`) — Locker allocation, rental period, deposits and release. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 50 | **Equipment maintenance schedule** (`gym.equipment_maintenance`) — Preventive maintenance plans with due dates, service records and out-of-service status. | category | planned | — | Foundation: equipment register (inventory.equipment). Depends on: inventory.equipment |
-| 51 | **Turnstile and access-control integration** (`gym.access_control`) — Check-in through a door controller, refusing expired memberships. | category | planned | — | External: Requires a supported access-control provider and device credentials. Depends on: attendance.checkin |
-| 52 | **Challenges and leaderboards** (`gym.challenges`) — Time-boxed attendance or workout challenges with opt-in leaderboards. | category | planned | — | Depends on: attendance.checkin |
-| 53 | **Goal tracking** (`gym.goal_tracking`) — Member goals (weight, attendance, strength) with progress against target dates. | category | planned | — | Depends on: gym.body_measurements |
+| 5 | **Class packs and prepaid credits** (`booking.packs`) — Prepaid class packs sold to members, credits consumed on booking and returned with a ledger on cancellation or refund. | shared | functionally_verified | pro | Depends on: booking.sessions |
+| 6 | **Bookable resources with conflict checks** (`booking.resources`) — Courts, pitches, lanes, nets and rooms booked by time slot with hourly pricing and overlap refusal. | shared | functionally_verified | pro |  |
+| 7 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 8 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 9 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 10 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 11 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 12 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 13 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 14 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 15 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 16 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 17 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 18 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 19 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 20 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 21 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 22 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 23 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 24 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 25 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 26 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 27 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 28 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 29 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 30 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 31 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 32 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 33 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 34 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 35 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 36 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 37 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 38 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 39 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 40 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 41 | **Class booking with capacity** (`gym.class_booking`) — Members book group classes against a published capacity; the server refuses bookings over capacity. | category | functionally_verified | starter | Foundation: Shared booking foundation (/booking/sessions) enforces capacity on published sessions. Depends on: schedules.timetable |
+| 42 | **Waitlist and automatic promotion** (`gym.waitlist`) — A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | category | functionally_verified | starter | Foundation: Ordered waitlist with automatic promotion on cancellation. Depends on: booking.sessions |
+| 43 | **Exercise library** (`gym.exercise_library`) — Tenant-managed exercises with muscle group, equipment and instructions, reused by workout plans. | category | planned | — | Foundation: PT workout plans store free-text exercises (pt.programmes) |
+| 44 | **Workout logging** (`gym.workout_logging`) — Members and trainers record sets, reps and loads against an assigned plan. | category | planned | — | Depends on: gym.exercise_library, pt.programmes |
+| 45 | **Body measurements history** (`gym.body_measurements`) — Girth and weight measurements over time alongside BMI; presented as fitness tracking, not medical assessment. | category | planned | — | Foundation: BMI records (fitness.bmi). Depends on: fitness.bmi |
+| 46 | **Progress photos** (`gym.progress_photos`) — Private member progress photos with consent, visible only to the member and assigned trainer. | category | planned | — | Depends on: members.directory |
+| 47 | **Fitness assessments** (`gym.fitness_assessments`) — Structured fitness tests (strength, endurance, flexibility) with scheduled re-tests. | category | planned | — | Foundation: BMI records and PT member profiles |
+| 48 | **Family memberships** (`gym.family_memberships`) — One paying account covers several members with shared validity and per-member attendance. | category | planned | — | Foundation: membership lifecycle (members.memberships). Depends on: members.memberships, finance.fees |
+| 49 | **Corporate memberships** (`gym.corporate_memberships`) — Employer-sponsored memberships with a billing contact, seat limit and consolidated invoice. | category | planned | — | Depends on: members.memberships, finance.invoices_gst |
+| 50 | **Guest and day passes** (`gym.guest_passes`) — Time-limited passes for non-members with check-in and payment. | category | planned | — | Depends on: attendance.checkin, finance.fees |
+| 51 | **Locker management** (`gym.lockers`) — Locker allocation, rental period, deposits and release. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 52 | **Equipment maintenance schedule** (`gym.equipment_maintenance`) — Preventive maintenance plans with due dates, service records and out-of-service status. | category | planned | — | Foundation: equipment register (inventory.equipment). Depends on: inventory.equipment |
+| 53 | **Turnstile and access-control integration** (`gym.access_control`) — Check-in through a door controller, refusing expired memberships. | category | planned | — | External: Requires a supported access-control provider and device credentials. Depends on: attendance.checkin |
+| 54 | **Challenges and leaderboards** (`gym.challenges`) — Time-boxed attendance or workout challenges with opt-in leaderboards. | category | planned | — | Depends on: attendance.checkin |
+| 55 | **Goal tracking** (`gym.goal_tracking`) — Member goals (weight, attendance, strength) with progress against target dates. | category | planned | — | Depends on: gym.body_measurements |
 
 ## Yoga & Meditation Centre (`yoga_meditation`)
 
@@ -85,54 +87,55 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Class booking with capacity** (`yoga.class_booking`) — Members book sessions against a published capacity; the server refuses bookings over capacity. | category | planned | — | Foundation: schedules table and timetable (schedules.timetable). Depends on: schedules.timetable, members.memberships |
-| 40 | **Waitlist and automatic promotion** (`yoga.waitlist`) — A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | category | planned | — | Depends on: yoga.class_booking, comms.email |
-| 41 | **Class packs and drop-in credits** (`yoga.class_packs`) — Prepaid class credits consumed per attended session, with expiry. | category | planned | — | Depends on: yoga.class_booking, finance.fees |
-| 42 | **Styles and levels** (`yoga.styles_levels`) — Tenant-defined styles (for example Hatha, Vinyasa) and levels used to classify sessions. | category | planned | — | Foundation: category level options in business_categories.php |
-| 43 | **Instructor certifications** (`yoga.instructor_certifications`) — Certification records with expiry reminders; lapsed instructors are flagged on the timetable. | category | planned | — | Depends on: staff.directory |
-| 44 | **Workshops and retreats** (`yoga.workshops`) — One-off paid events with separate capacity, pricing and attendee lists. | category | planned | — | Depends on: finance.fees |
-| 45 | **Live online sessions** (`yoga.live_online`) — Online session links issued only to booked members. | category | planned | — | External: Requires a configured video-meeting provider. Depends on: yoga.class_booking |
-| 46 | **Practice and meditation log** (`yoga.practice_log`) — Members record practice minutes; streaks are motivational only. | category | planned | — | Depends on: members.directory |
-| 47 | **Practice streaks** (`yoga.practice_streaks`) — Attendance and practice streaks shown on the member portal. | category | planned | — | Depends on: yoga.practice_log, attendance.checkin |
-| 48 | **Mat and prop rentals** (`yoga.mat_rentals`) — Rental of mats and props per session with stock tracking. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 49 | **Teacher training programmes** (`yoga.teacher_training`) — Multi-week programmes with modules, attendance requirements and completion records. | category | planned | — | Depends on: attendance.checkin |
-| 50 | **Pre-participation declaration** (`yoga.wellbeing_declaration`) — A self-declaration form before first class; stored as a declaration, not a medical assessment. | category | planned | — | Foundation: dynamic forms (forms.builder). Depends on: forms.builder |
-| 51 | **Private sessions** (`yoga.private_sessions`) — One-to-one sessions booked against instructor availability. | category | planned | — | Foundation: PT availability and sessions (pt.sessions) |
-| 52 | **Session themes and sequences** (`yoga.session_themes`) — Instructors plan sequences per session and reuse them. | category | planned | — | Depends on: schedules.timetable |
+| 5 | **Bookable resources with conflict checks** (`booking.resources`) — Courts, pitches, lanes, nets and rooms booked by time slot with hourly pricing and overlap refusal. | shared | functionally_verified | pro |  |
+| 6 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 7 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 8 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 9 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 10 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 11 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 12 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 13 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 14 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 15 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 16 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 17 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 18 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 20 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 21 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 22 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 23 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 24 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 25 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 26 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 27 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 28 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 29 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 30 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 31 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 32 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 33 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 34 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 35 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 36 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 37 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 38 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 39 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 40 | **Class booking with capacity** (`yoga.class_booking`) — Members book sessions against a published capacity; the server refuses bookings over capacity. | category | functionally_verified | starter | Foundation: Shared booking foundation (/booking/sessions) enforces capacity on published sessions. Depends on: schedules.timetable |
+| 41 | **Waitlist and automatic promotion** (`yoga.waitlist`) — A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | category | functionally_verified | starter | Foundation: Ordered waitlist with automatic promotion on cancellation. Depends on: booking.sessions |
+| 42 | **Class packs and drop-in credits** (`yoga.class_packs`) — Prepaid class credits consumed per attended session, with expiry. | category | functionally_verified | pro | Foundation: Shared class packs with credit ledger and expiry (/booking/packs). Depends on: booking.sessions |
+| 43 | **Styles and levels** (`yoga.styles_levels`) — Tenant-defined styles (for example Hatha, Vinyasa) and levels used to classify sessions. | category | planned | — | Foundation: category level options in business_categories.php |
+| 44 | **Instructor certifications** (`yoga.instructor_certifications`) — Certification records with expiry reminders; lapsed instructors are flagged on the timetable. | category | planned | — | Depends on: staff.directory |
+| 45 | **Workshops and retreats** (`yoga.workshops`) — One-off paid events with separate capacity, pricing and attendee lists. | category | planned | — | Depends on: finance.fees |
+| 46 | **Live online sessions** (`yoga.live_online`) — Online session links issued only to booked members. | category | planned | — | External: Requires a configured video-meeting provider. Depends on: yoga.class_booking |
+| 47 | **Practice and meditation log** (`yoga.practice_log`) — Members record practice minutes; streaks are motivational only. | category | planned | — | Depends on: members.directory |
+| 48 | **Practice streaks** (`yoga.practice_streaks`) — Attendance and practice streaks shown on the member portal. | category | planned | — | Depends on: yoga.practice_log, attendance.checkin |
+| 49 | **Mat and prop rentals** (`yoga.mat_rentals`) — Rental of mats and props per session with stock tracking. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 50 | **Teacher training programmes** (`yoga.teacher_training`) — Multi-week programmes with modules, attendance requirements and completion records. | category | planned | — | Depends on: attendance.checkin |
+| 51 | **Pre-participation declaration** (`yoga.wellbeing_declaration`) — A self-declaration form before first class; stored as a declaration, not a medical assessment. | category | planned | — | Foundation: dynamic forms (forms.builder). Depends on: forms.builder |
+| 52 | **Private sessions** (`yoga.private_sessions`) — One-to-one sessions booked against instructor availability. | category | planned | — | Foundation: PT availability and sessions (pt.sessions) |
+| 53 | **Session themes and sequences** (`yoga.session_themes`) — Instructors plan sequences per session and reuse them. | category | planned | — | Depends on: schedules.timetable |
 
 ## Zumba & Dance Academy (`zumba_dance`)
 
@@ -142,53 +145,54 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Class booking with capacity** (`dance.class_booking`) — Members book classes against a published capacity; the server refuses bookings over capacity. | category | planned | — | Foundation: schedules table and timetable (schedules.timetable). Depends on: schedules.timetable, members.memberships |
-| 40 | **Waitlist and automatic promotion** (`dance.waitlist`) — A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | category | planned | — | Depends on: dance.class_booking, comms.email |
-| 41 | **Class packs** (`dance.class_packs`) — Prepaid class credits consumed on attendance. | category | planned | — | Depends on: dance.class_booking, finance.fees |
-| 42 | **Trial classes** (`dance.trial_classes`) — Free or discounted first class linked to the CRM lead. | category | planned | — | Foundation: CRM leads (crm.leads). Depends on: crm.leads |
-| 43 | **Dance style catalogue** (`dance.styles`) — Tenant-defined styles used to classify classes and instructors. | category | planned | — |  |
-| 44 | **Level progression** (`dance.levels`) — Beginner to advanced levels with instructor-approved promotion. | category | planned | — | Foundation: category level options in business_categories.php |
-| 45 | **Choreography library** (`dance.choreography_library`) — Routines with music reference and video notes for instructors. | category | planned | — |  |
-| 46 | **Performance groups** (`dance.performance_groups`) — Selected members grouped for shows with separate rehearsal schedules. | category | planned | — | Depends on: schedules.timetable |
-| 47 | **Recitals and events** (`dance.recitals`) — Event planning with participant lists, fees and ticketing. | category | planned | — | Depends on: finance.fees |
-| 48 | **Costume management** (`dance.costumes`) — Costume stock, sizing, issue and return per performer. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 49 | **Music licence register** (`dance.music_licences`) — Record of music licences and expiry dates; OxyFit does not verify licensing compliance. | category | planned | — |  |
-| 50 | **Instructor rotation** (`dance.instructor_rotation`) — Rotating instructors across classes with substitution tracking. | category | planned | — | Depends on: staff.directory, schedules.timetable |
-| 51 | **Guest instructor workshops** (`dance.guest_instructors`) — Paid workshops with external instructors and revenue split. | category | planned | — | Depends on: finance.fees |
+| 5 | **Bookable resources with conflict checks** (`booking.resources`) — Courts, pitches, lanes, nets and rooms booked by time slot with hourly pricing and overlap refusal. | shared | functionally_verified | pro |  |
+| 6 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 7 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 8 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 9 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 10 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 11 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 12 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 13 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 14 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 15 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 16 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 17 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 18 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 20 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 21 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 22 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 23 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 24 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 25 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 26 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 27 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 28 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 29 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 30 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 31 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 32 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 33 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 34 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 35 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 36 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 37 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 38 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 39 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 40 | **Class booking with capacity** (`dance.class_booking`) — Members book classes against a published capacity; the server refuses bookings over capacity. | category | functionally_verified | starter | Foundation: Shared booking foundation (/booking/sessions) enforces capacity on published sessions. Depends on: schedules.timetable |
+| 41 | **Waitlist and automatic promotion** (`dance.waitlist`) — A full class keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | category | functionally_verified | starter | Foundation: Ordered waitlist with automatic promotion on cancellation. Depends on: booking.sessions |
+| 42 | **Class packs** (`dance.class_packs`) — Prepaid class credits consumed on attendance. | category | functionally_verified | pro | Foundation: Shared class packs with credit ledger and expiry (/booking/packs). Depends on: booking.sessions |
+| 43 | **Trial classes** (`dance.trial_classes`) — Free or discounted first class linked to the CRM lead. | category | planned | — | Foundation: CRM leads (crm.leads). Depends on: crm.leads |
+| 44 | **Dance style catalogue** (`dance.styles`) — Tenant-defined styles used to classify classes and instructors. | category | planned | — |  |
+| 45 | **Level progression** (`dance.levels`) — Beginner to advanced levels with instructor-approved promotion. | category | planned | — | Foundation: category level options in business_categories.php |
+| 46 | **Choreography library** (`dance.choreography_library`) — Routines with music reference and video notes for instructors. | category | planned | — |  |
+| 47 | **Performance groups** (`dance.performance_groups`) — Selected members grouped for shows with separate rehearsal schedules. | category | planned | — | Depends on: schedules.timetable |
+| 48 | **Recitals and events** (`dance.recitals`) — Event planning with participant lists, fees and ticketing. | category | planned | — | Depends on: finance.fees |
+| 49 | **Costume management** (`dance.costumes`) — Costume stock, sizing, issue and return per performer. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 50 | **Music licence register** (`dance.music_licences`) — Record of music licences and expiry dates; OxyFit does not verify licensing compliance. | category | planned | — |  |
+| 51 | **Instructor rotation** (`dance.instructor_rotation`) — Rotating instructors across classes with substitution tracking. | category | planned | — | Depends on: staff.directory, schedules.timetable |
+| 52 | **Guest instructor workshops** (`dance.guest_instructors`) — Paid workshops with external instructors and revenue split. | category | planned | — | Depends on: finance.fees |
 
 ## Karate & Martial Arts Academy (`martial_arts`)
 
@@ -198,53 +202,57 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Belt, kyu and dan ranks** (`martial.belt_ranks_live`) — Rank progression for each student. | category | functionally_verified | starter |  |
-| 40 | **Belt grading examinations** (`martial.belt_exams_live`) — Exam applications, fees and results. | category | functionally_verified | starter |  |
-| 41 | **Admission intake** (`martial.admissions_live`) — Public admission portal and approval. | category | functionally_verified | starter |  |
-| 42 | **Mat hours** (`martial.mat_hours_live`) — Training hours required for grading eligibility. | category | implemented | starter |  |
-| 43 | **Syllabus tracking** (`martial.syllabus`) — Per-rank syllabus items with instructor sign-off before grading. | category | planned | — | Depends on: martial.belt_ranks |
-| 44 | **Sparring records** (`martial.sparring_records`) — Sparring sessions and outcomes for instructor review. | category | planned | — | Depends on: martial.belt_ranks |
-| 45 | **Tournament management** (`martial.tournaments`) — Entries, categories by weight and rank, fees and results. | category | planned | — | Depends on: finance.fees, martial.belt_ranks |
-| 46 | **Weapons curriculum** (`martial.weapons_curriculum`) — Weapons forms tracked per rank where the style requires them. | category | planned | — | Depends on: martial.syllabus |
-| 47 | **Federation registration** (`martial.federation_registration`) — Federation membership numbers and renewal dates per student. | category | planned | — | External: Federation integrations are not available; records are manual |
-| 48 | **Uniform and belt stock** (`martial.uniform_stock`) — Gi and belt stock issued on admission or promotion. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 49 | **Safety incident log** (`martial.safety_incidents`) — Operational record of training incidents with follow-up actions; not a medical record. | category | planned | — |  |
-| 50 | **Instructor lineage** (`martial.instructor_lineage`) — Instructor rank and lineage records shown on certificates. | category | planned | — | Depends on: staff.directory |
-| 51 | **Guardian access for minors** (`martial.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
+| 5 | **Bookable sessions and capacity** (`booking.sessions`) — Published sessions with server-enforced capacity, staff and member booking and cancellation. | shared | functionally_verified | starter |  |
+| 6 | **Ordered waitlist and promotion** (`booking.waitlist`) — A full session keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | shared | functionally_verified | starter | Depends on: booking.sessions |
+| 7 | **Class packs and prepaid credits** (`booking.packs`) — Prepaid class packs sold to members, credits consumed on booking and returned with a ledger on cancellation or refund. | shared | functionally_verified | pro | Depends on: booking.sessions |
+| 8 | **Bookable resources with conflict checks** (`booking.resources`) — Courts, pitches, lanes, nets and rooms booked by time slot with hourly pricing and overlap refusal. | shared | functionally_verified | pro |  |
+| 9 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 10 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 11 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 12 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 13 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 14 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 15 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 16 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 17 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 18 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 20 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 21 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 22 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 23 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 24 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 25 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 26 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 27 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 28 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 29 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 30 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 31 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 32 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 33 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 34 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 35 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 36 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 37 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 38 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 39 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 40 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 41 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 42 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 43 | **Belt, kyu and dan ranks** (`martial.belt_ranks_live`) — Rank progression for each student. | category | functionally_verified | starter |  |
+| 44 | **Belt grading examinations** (`martial.belt_exams_live`) — Exam applications, fees and results. | category | functionally_verified | starter |  |
+| 45 | **Admission intake** (`martial.admissions_live`) — Public admission portal and approval. | category | functionally_verified | starter |  |
+| 46 | **Mat hours** (`martial.mat_hours_live`) — Training hours required for grading eligibility. | category | implemented | starter |  |
+| 47 | **Syllabus tracking** (`martial.syllabus`) — Per-rank syllabus items with instructor sign-off before grading. | category | planned | — | Depends on: martial.belt_ranks |
+| 48 | **Sparring records** (`martial.sparring_records`) — Sparring sessions and outcomes for instructor review. | category | planned | — | Depends on: martial.belt_ranks |
+| 49 | **Tournament management** (`martial.tournaments`) — Entries, categories by weight and rank, fees and results. | category | planned | — | Depends on: finance.fees, martial.belt_ranks |
+| 50 | **Weapons curriculum** (`martial.weapons_curriculum`) — Weapons forms tracked per rank where the style requires them. | category | planned | — | Depends on: martial.syllabus |
+| 51 | **Federation registration** (`martial.federation_registration`) — Federation membership numbers and renewal dates per student. | category | planned | — | External: Federation integrations are not available; records are manual |
+| 52 | **Uniform and belt stock** (`martial.uniform_stock`) — Gi and belt stock issued on admission or promotion. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 53 | **Safety incident log** (`martial.safety_incidents`) — Operational record of training incidents with follow-up actions; not a medical record. | category | planned | — |  |
+| 54 | **Instructor lineage** (`martial.instructor_lineage`) — Instructor rank and lineage records shown on certificates. | category | planned | — | Depends on: staff.directory |
+| 55 | **Guardian access for minors** (`martial.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
 
 ## Cricket Academy & Sports Club (`cricket_sports`)
 
@@ -254,53 +262,56 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Coaching batches** (`cricket.batches`) — Age and skill batches with coach assignment, capacity and schedule. | category | planned | — | Foundation: training_batches table exists but is not used (schema only) |
-| 40 | **Net and pitch booking** (`cricket.net_booking`) — Time-slot booking for nets and pitches with conflict checks. | category | planned | — |  |
-| 41 | **Skill assessments** (`cricket.skill_assessments`) — Batting, bowling, fielding and fitness ratings by coaches over time. | category | planned | — | Depends on: cricket.batches |
-| 42 | **Player statistics** (`cricket.player_stats`) — Match statistics per player (runs, wickets, strike rate). | category | planned | — | Depends on: cricket.matches |
-| 43 | **Match scheduling** (`cricket.matches`) — Fixtures, venues, squads and results. | category | planned | — | Depends on: cricket.batches |
-| 44 | **Team selection** (`cricket.team_selection`) — Squad selection with availability and coach notes. | category | planned | — | Depends on: cricket.matches |
-| 45 | **Fitness testing** (`cricket.fitness_testing`) — Scheduled fitness tests (sprint, yo-yo) with history. | category | planned | — |  |
-| 46 | **Kit management** (`cricket.kit`) — Academy kit issue and return per player. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 47 | **Tournament management** (`cricket.tournaments`) — Tournament entries, fees and results. | category | planned | — | Depends on: cricket.matches, finance.fees |
-| 48 | **Video analysis notes** (`cricket.video_analysis`) — Coach notes against uploaded technique videos. | category | planned | — | External: Requires configured file storage sized for video |
-| 49 | **Coach certifications** (`cricket.coach_certifications`) — Coaching certificates and expiry reminders. | category | planned | — | Depends on: staff.directory |
-| 50 | **Seasons and terms** (`cricket.seasons`) — Season-based fee plans and batch rollover. | category | planned | — | Depends on: cricket.batches, members.memberships |
-| 51 | **Guardian access for minors** (`cricket.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
+| 5 | **Bookable sessions and capacity** (`booking.sessions`) — Published sessions with server-enforced capacity, staff and member booking and cancellation. | shared | functionally_verified | starter |  |
+| 6 | **Ordered waitlist and promotion** (`booking.waitlist`) — A full session keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | shared | functionally_verified | starter | Depends on: booking.sessions |
+| 7 | **Class packs and prepaid credits** (`booking.packs`) — Prepaid class packs sold to members, credits consumed on booking and returned with a ledger on cancellation or refund. | shared | functionally_verified | pro | Depends on: booking.sessions |
+| 8 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 9 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 10 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 11 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 12 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 13 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 14 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 15 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 16 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 17 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 18 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 20 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 21 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 22 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 23 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 24 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 25 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 26 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 27 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 28 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 29 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 30 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 31 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 32 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 33 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 34 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 35 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 36 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 37 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 38 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 39 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 40 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 41 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 42 | **Coaching batches** (`cricket.batches`) — Age and skill batches with coach assignment, capacity and schedule. | category | functionally_verified | starter | Foundation: Shared batch management (/booking/batches) over training_batches and batch_members. Depends on: members.directory |
+| 43 | **Net and pitch booking** (`cricket.net_booking`) — Time-slot booking for nets and pitches with conflict checks. | category | functionally_verified | pro | Foundation: Shared resource booking (/booking/resources) with overlap refusal and hourly pricing. Depends on: schedules.timetable |
+| 44 | **Skill assessments** (`cricket.skill_assessments`) — Batting, bowling, fielding and fitness ratings by coaches over time. | category | planned | — | Depends on: cricket.batches |
+| 45 | **Player statistics** (`cricket.player_stats`) — Match statistics per player (runs, wickets, strike rate). | category | planned | — | Depends on: cricket.matches |
+| 46 | **Match scheduling** (`cricket.matches`) — Fixtures, venues, squads and results. | category | planned | — | Depends on: cricket.batches |
+| 47 | **Team selection** (`cricket.team_selection`) — Squad selection with availability and coach notes. | category | planned | — | Depends on: cricket.matches |
+| 48 | **Fitness testing** (`cricket.fitness_testing`) — Scheduled fitness tests (sprint, yo-yo) with history. | category | planned | — |  |
+| 49 | **Kit management** (`cricket.kit`) — Academy kit issue and return per player. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 50 | **Tournament management** (`cricket.tournaments`) — Tournament entries, fees and results. | category | planned | — | Depends on: cricket.matches, finance.fees |
+| 51 | **Video analysis notes** (`cricket.video_analysis`) — Coach notes against uploaded technique videos. | category | planned | — | External: Requires configured file storage sized for video |
+| 52 | **Coach certifications** (`cricket.coach_certifications`) — Coaching certificates and expiry reminders. | category | planned | — | Depends on: staff.directory |
+| 53 | **Seasons and terms** (`cricket.seasons`) — Season-based fee plans and batch rollover. | category | planned | — | Depends on: cricket.batches, members.memberships |
+| 54 | **Guardian access for minors** (`cricket.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
 
 ## Football, Basketball & Sports Academy (`football_basketball`)
 
@@ -310,53 +321,56 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Training batches** (`fb.batches`) — Age-group batches with coach, capacity and schedule. | category | planned | — | Foundation: training_batches table exists but is not used (schema only) |
-| 40 | **Court and pitch booking** (`fb.court_booking`) — Time-slot booking with conflict checks and hourly pricing. | category | planned | — |  |
-| 41 | **Squad management** (`fb.squads`) — Squads, positions and jersey numbers. | category | planned | — | Depends on: fb.batches |
-| 42 | **Match fixtures and results** (`fb.fixtures`) — Fixtures, venues, line-ups and results. | category | planned | — | Depends on: fb.squads |
-| 43 | **Player statistics** (`fb.player_stats`) — Goals, assists, points and minutes per player. | category | planned | — | Depends on: fb.fixtures |
-| 44 | **Skill assessments** (`fb.skill_assessments`) — Coach ratings for technical and tactical skills over time. | category | planned | — | Depends on: fb.batches |
-| 45 | **Drills library** (`fb.drills_library`) — Training drills reused in session plans. | category | planned | — |  |
-| 46 | **Player availability log** (`fb.availability_log`) — Operational availability (injured, unavailable) for selection; not a medical record. | category | planned | — | Depends on: fb.squads |
-| 47 | **Kit management** (`fb.kit`) — Kit issue, sizes and returns. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 48 | **Tournament management** (`fb.tournaments`) — Tournament entries, brackets and results. | category | planned | — | Depends on: fb.fixtures, finance.fees |
-| 49 | **League registration** (`fb.league_registration`) — League registration records and player cards. | category | planned | — | External: League integrations are not available; records are manual |
-| 50 | **Seasons and terms** (`fb.seasons`) — Season-based fee plans and batch rollover. | category | planned | — | Depends on: fb.batches, members.memberships |
-| 51 | **Guardian access for minors** (`fb.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
+| 5 | **Bookable sessions and capacity** (`booking.sessions`) — Published sessions with server-enforced capacity, staff and member booking and cancellation. | shared | functionally_verified | starter |  |
+| 6 | **Ordered waitlist and promotion** (`booking.waitlist`) — A full session keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | shared | functionally_verified | starter | Depends on: booking.sessions |
+| 7 | **Class packs and prepaid credits** (`booking.packs`) — Prepaid class packs sold to members, credits consumed on booking and returned with a ledger on cancellation or refund. | shared | functionally_verified | pro | Depends on: booking.sessions |
+| 8 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 9 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 10 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 11 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 12 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 13 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 14 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 15 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 16 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 17 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 18 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 20 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 21 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 22 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 23 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 24 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 25 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 26 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 27 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 28 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 29 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 30 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 31 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 32 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 33 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 34 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 35 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 36 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 37 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 38 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 39 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 40 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 41 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 42 | **Training batches** (`fb.batches`) — Age-group batches with coach, capacity and schedule. | category | functionally_verified | starter | Foundation: Shared batch management (/booking/batches) over training_batches and batch_members. Depends on: members.directory |
+| 43 | **Court and pitch booking** (`fb.court_booking`) — Time-slot booking with conflict checks and hourly pricing. | category | functionally_verified | pro | Foundation: Shared resource booking (/booking/resources) with overlap refusal and hourly pricing. Depends on: schedules.timetable |
+| 44 | **Squad management** (`fb.squads`) — Squads, positions and jersey numbers. | category | planned | — | Depends on: fb.batches |
+| 45 | **Match fixtures and results** (`fb.fixtures`) — Fixtures, venues, line-ups and results. | category | planned | — | Depends on: fb.squads |
+| 46 | **Player statistics** (`fb.player_stats`) — Goals, assists, points and minutes per player. | category | planned | — | Depends on: fb.fixtures |
+| 47 | **Skill assessments** (`fb.skill_assessments`) — Coach ratings for technical and tactical skills over time. | category | planned | — | Depends on: fb.batches |
+| 48 | **Drills library** (`fb.drills_library`) — Training drills reused in session plans. | category | planned | — |  |
+| 49 | **Player availability log** (`fb.availability_log`) — Operational availability (injured, unavailable) for selection; not a medical record. | category | planned | — | Depends on: fb.squads |
+| 50 | **Kit management** (`fb.kit`) — Kit issue, sizes and returns. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 51 | **Tournament management** (`fb.tournaments`) — Tournament entries, brackets and results. | category | planned | — | Depends on: fb.fixtures, finance.fees |
+| 52 | **League registration** (`fb.league_registration`) — League registration records and player cards. | category | planned | — | External: League integrations are not available; records are manual |
+| 53 | **Seasons and terms** (`fb.seasons`) — Season-based fee plans and batch rollover. | category | planned | — | Depends on: fb.batches, members.memberships |
+| 54 | **Guardian access for minors** (`fb.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
 
 ## Personal Training & Fitness Studio (`personal_training`)
 
@@ -366,52 +380,56 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | starter |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | starter | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Client progress tracking** (`ptcat.client_progress`) — Measurements, goals and milestones per client over time. | category | planned | — | Foundation: PT member profiles and BMI records. Depends on: pt.sessions |
-| 40 | **Exercise library** (`ptcat.exercise_library`) — Trainer-managed exercises reused in programmes. | category | planned | — | Foundation: PT workout plans store free-text exercises (pt.programmes) |
-| 41 | **Workout logging** (`ptcat.workout_logging`) — Clients and trainers log completed workouts against the programme. | category | planned | — | Depends on: ptcat.exercise_library, pt.programmes |
-| 42 | **Weekly client check-ins** (`ptcat.client_check_ins`) — Structured check-in forms reviewed by the trainer. | category | planned | — | Foundation: dynamic forms (forms.builder) |
-| 43 | **Habit tracking** (`ptcat.habit_tracking`) — Daily habits (sleep, steps, water) self-reported by clients; not medical monitoring. | category | planned | — |  |
-| 44 | **Session notes** (`ptcat.session_notes`) — Private trainer notes per session. | category | planned | — | Depends on: pt.sessions |
-| 45 | **Online coaching** (`ptcat.online_coaching`) — Remote programmes with messaging and check-ins. | category | planned | — | Depends on: ptcat.client_check_ins |
-| 46 | **Client assessments** (`ptcat.assessments`) — Initial and periodic fitness assessments. | category | planned | — | Foundation: BMI records |
-| 47 | **Client self-booking** (`ptcat.self_booking`) — Clients book sessions against published trainer availability. | category | planned | — | Foundation: PT trainer availability (/pt/availability). Depends on: pt.sessions |
-| 48 | **Commission rule variants** (`ptcat.commission_rules`) — Tiered and per-package commission rules beyond flat trainer rates. | category | planned | — | Foundation: trainer rates and settlements (pt.settlements). Depends on: pt.settlements |
-| 49 | **Nutrition targets** (`ptcat.nutrition_targets`) — Calorie and macro targets attached to diet plans; guidance only, not dietetic advice. | category | planned | — | Foundation: PT diet plans (pt.programmes) |
-| 50 | **Transformation reports** (`ptcat.transformation_reports`) — Before and after summaries shared with client consent. | category | planned | — | Depends on: ptcat.client_progress |
+| 5 | **Bookable sessions and capacity** (`booking.sessions`) — Published sessions with server-enforced capacity, staff and member booking and cancellation. | shared | functionally_verified | starter |  |
+| 6 | **Ordered waitlist and promotion** (`booking.waitlist`) — A full session keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | shared | functionally_verified | starter | Depends on: booking.sessions |
+| 7 | **Class packs and prepaid credits** (`booking.packs`) — Prepaid class packs sold to members, credits consumed on booking and returned with a ledger on cancellation or refund. | shared | functionally_verified | pro | Depends on: booking.sessions |
+| 8 | **Bookable resources with conflict checks** (`booking.resources`) — Courts, pitches, lanes, nets and rooms booked by time slot with hourly pricing and overlap refusal. | shared | functionally_verified | pro |  |
+| 9 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 10 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 11 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 12 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 13 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 14 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 15 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 16 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 17 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 18 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 20 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 21 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 22 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 23 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 24 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 25 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 26 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 27 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 28 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 29 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 30 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 31 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 32 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 33 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 34 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 35 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 36 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 37 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 38 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 39 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | starter |  |
+| 40 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | starter | Depends on: pt.sessions |
+| 41 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 42 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 43 | **Client progress tracking** (`ptcat.client_progress`) — Measurements, goals and milestones per client over time. | category | planned | — | Foundation: PT member profiles and BMI records. Depends on: pt.sessions |
+| 44 | **Exercise library** (`ptcat.exercise_library`) — Trainer-managed exercises reused in programmes. | category | planned | — | Foundation: PT workout plans store free-text exercises (pt.programmes) |
+| 45 | **Workout logging** (`ptcat.workout_logging`) — Clients and trainers log completed workouts against the programme. | category | planned | — | Depends on: ptcat.exercise_library, pt.programmes |
+| 46 | **Weekly client check-ins** (`ptcat.client_check_ins`) — Structured check-in forms reviewed by the trainer. | category | planned | — | Foundation: dynamic forms (forms.builder) |
+| 47 | **Habit tracking** (`ptcat.habit_tracking`) — Daily habits (sleep, steps, water) self-reported by clients; not medical monitoring. | category | planned | — |  |
+| 48 | **Session notes** (`ptcat.session_notes`) — Private trainer notes per session. | category | planned | — | Depends on: pt.sessions |
+| 49 | **Online coaching** (`ptcat.online_coaching`) — Remote programmes with messaging and check-ins. | category | planned | — | Depends on: ptcat.client_check_ins |
+| 50 | **Client assessments** (`ptcat.assessments`) — Initial and periodic fitness assessments. | category | planned | — | Foundation: BMI records |
+| 51 | **Client self-booking** (`ptcat.self_booking`) — Clients book sessions against published trainer availability. | category | planned | — | Foundation: PT trainer availability (/pt/availability). Depends on: pt.sessions |
+| 52 | **Commission rule variants** (`ptcat.commission_rules`) — Tiered and per-package commission rules beyond flat trainer rates. | category | planned | — | Foundation: trainer rates and settlements (pt.settlements). Depends on: pt.settlements |
+| 53 | **Nutrition targets** (`ptcat.nutrition_targets`) — Calorie and macro targets attached to diet plans; guidance only, not dietetic advice. | category | planned | — | Foundation: PT diet plans (pt.programmes) |
+| 54 | **Transformation reports** (`ptcat.transformation_reports`) — Before and after summaries shared with client consent. | category | planned | — | Depends on: ptcat.client_progress |
 
 ## Swimming & Training Centre (`swimming`)
 
@@ -421,50 +439,53 @@ No category yet has 50 working features. Shared features apply to every category
 | 2 | **Membership renewal, freeze and reactivation** (`members.memberships`) —  | shared | functionally_verified | starter | Depends on: members.directory |
 | 3 | **Attendance and check-in** (`attendance.checkin`) —  | shared | functionally_verified | starter |  |
 | 4 | **Class and session timetable** (`schedules.timetable`) —  | shared | functionally_verified | starter |  |
-| 5 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
-| 6 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
-| 7 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
-| 8 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
-| 9 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
-| 10 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
-| 11 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
-| 12 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
-| 13 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
-| 14 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 15 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 16 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
-| 17 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
-| 18 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
-| 19 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
-| 20 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
-| 21 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
-| 22 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 23 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
-| 24 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
-| 25 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
-| 26 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
-| 27 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
-| 28 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
-| 29 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
-| 30 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
-| 31 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
-| 32 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
-| 33 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
-| 34 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
-| 35 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
-| 36 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
-| 37 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
-| 38 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
-| 39 | **Swimming batches** (`swim.batches`) — Batches by level and age with instructor-to-swimmer ratios. | category | planned | — | Foundation: training_batches table exists but is not used (schema only) |
-| 40 | **Lane booking** (`swim.lane_booking`) — Lane and time-slot booking with capacity per lane. | category | planned | — |  |
-| 41 | **Level progression** (`swim.levels`) — Stroke levels with instructor-approved promotion. | category | planned | — | Foundation: swimming level labels in business_categories.php (labels only) |
-| 42 | **Skill assessments** (`swim.skill_assessments`) — Stroke and distance assessments per swimmer. | category | planned | — | Depends on: swim.levels |
-| 43 | **Instructor ratio enforcement** (`swim.ratio_enforcement`) — Bookings refused when the instructor-to-swimmer ratio would be exceeded. | category | planned | — | Depends on: swim.batches |
-| 44 | **Lifeguard certifications** (`swim.lifeguard_certifications`) — Lifeguard and instructor certificates with expiry blocking rostering. | category | planned | — | Depends on: staff.directory |
-| 45 | **Pool safety checks** (`swim.pool_safety_checks`) — Opening checklists recorded by staff; a failed check is escalated to managers. | category | planned | — |  |
-| 46 | **Water quality log** (`swim.water_quality_log`) — Recorded chlorine and pH readings with out-of-range alerts; OxyFit does not certify regulatory compliance. | category | planned | — |  |
-| 47 | **Incident log** (`swim.incident_log`) — Operational incident records with follow-up actions; not a medical record. | category | planned | — |  |
-| 48 | **Competition entries** (`swim.competitions`) — Meet entries, events and times. | category | planned | — | Depends on: swim.levels |
-| 49 | **Swim kit stock** (`swim.kit`) — Caps, goggles and kit stock and sales. | category | planned | — | Foundation: inventory items (inventory.stock) |
-| 50 | **Terms and seasons** (`swim.seasons`) — Term-based fee plans and batch rollover. | category | planned | — | Depends on: swim.batches, members.memberships |
-| 51 | **Guardian access for minors** (`swim.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |
+| 5 | **Bookable sessions and capacity** (`booking.sessions`) — Published sessions with server-enforced capacity, staff and member booking and cancellation. | shared | functionally_verified | starter |  |
+| 6 | **Ordered waitlist and promotion** (`booking.waitlist`) — A full session keeps an ordered waitlist; a cancellation promotes the next member and notifies them. | shared | functionally_verified | starter | Depends on: booking.sessions |
+| 7 | **Class packs and prepaid credits** (`booking.packs`) — Prepaid class packs sold to members, credits consumed on booking and returned with a ledger on cancellation or refund. | shared | functionally_verified | pro | Depends on: booking.sessions |
+| 8 | **Staff accounts and roles** (`staff.directory`) —  | shared | functionally_verified | starter |  |
+| 9 | **Staff attendance** (`staff.attendance`) —  | shared | implemented | starter | Depends on: staff.directory |
+| 10 | **Branch management** (`branches.management`) —  | shared | functionally_verified | starter |  |
+| 11 | **Support tickets** (`support.tickets`) —  | shared | functionally_verified | starter |  |
+| 12 | **Form builder and public forms** (`forms.builder`) —  | shared | functionally_verified | starter |  |
+| 13 | **Member ID cards** (`members.id_cards`) —  | shared | implemented | starter | Depends on: members.directory |
+| 14 | **Body measurements and BMI tracking** (`fitness.bmi`) —  | shared | functionally_verified | starter |  |
+| 15 | **Payments and receipts** (`finance.fees`) —  | shared | functionally_verified | starter |  |
+| 16 | **Expenses and vendors** (`finance.expenses`) —  | shared | functionally_verified | starter |  |
+| 17 | **GST invoices and credit notes** (`finance.invoices_gst`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 18 | **Refunds and reconciliation** (`finance.refunds`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 19 | **Online payment gateways** (`finance.online_payments`) — Stripe, Razorpay, Cashfree, BillDesk and Paytm adapters; verified with stubbed provider responses only. | shared | externally_blocked | pro | Depends on: finance.fees |
+| 20 | **Coupons at checkout** (`finance.coupons`) —  | shared | functionally_verified | pro | Depends on: finance.fees |
+| 21 | **Referral programme** (`finance.referrals`) —  | shared | implemented | pro | Depends on: members.directory |
+| 22 | **Ledger** (`finance.ledger`) —  | shared | implemented | pro | Depends on: finance.fees |
+| 23 | **Payroll and payslips** (`payroll.payslips`) —  | shared | functionally_verified | enterprise | Depends on: staff.directory |
+| 24 | **Leads and enquiries** (`crm.leads`) —  | shared | functionally_verified | starter |  |
+| 25 | **Sales pipeline board** (`crm.pipeline`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 26 | **Sales teams, ownership and handover** (`crm.teams`) —  | shared | functionally_verified | pro | Depends on: crm.leads |
+| 27 | **CRM automation rules** (`crm.automation`) —  | shared | implemented | pro | Depends on: crm.leads |
+| 28 | **Email and SMTP** (`comms.email`) —  | shared | externally_blocked | starter |  |
+| 29 | **WhatsApp messaging** (`comms.whatsapp`) —  | shared | externally_blocked | pro |  |
+| 30 | **Automation workflows** (`workflows.automation`) —  | shared | implemented | pro |  |
+| 31 | **Inventory, stock and retail sales** (`inventory.stock`) —  | shared | functionally_verified | pro |  |
+| 32 | **Equipment assets and maintenance** (`inventory.equipment`) —  | shared | functionally_verified | pro |  |
+| 33 | **Business analytics dashboard** (`reports.analytics`) —  | shared | functionally_verified | starter |  |
+| 34 | **Data export centre** (`reports.export_centre`) —  | shared | functionally_verified | pro |  |
+| 35 | **Audit log** (`audit.logs`) —  | shared | functionally_verified | starter |  |
+| 36 | **Custom roles with permission ceilings** (`rbac.custom_roles`) —  | shared | security_verified | enterprise |  |
+| 37 | **Location-restricted sign-in for salespeople** (`geo.signin_restrictions`) —  | shared | implemented | enterprise |  |
+| 38 | **Personal training sessions** (`pt.sessions`) —  | shared | functionally_verified | pro |  |
+| 39 | **PT packages and client invoices** (`pt.packages`) —  | shared | functionally_verified | pro | Depends on: pt.sessions |
+| 40 | **Trainer settlements** (`pt.settlements`) —  | shared | functionally_verified | pro | Depends on: pt.packages |
+| 41 | **Workout and diet plans** (`pt.programmes`) —  | shared | implemented | pro | Depends on: pt.sessions |
+| 42 | **Swimming batches** (`swim.batches`) — Batches by level and age with instructor-to-swimmer ratios. | category | functionally_verified | starter | Foundation: Shared batch management (/booking/batches) over training_batches and batch_members. Depends on: members.directory |
+| 43 | **Lane booking** (`swim.lane_booking`) — Lane and time-slot booking with capacity per lane. | category | functionally_verified | pro | Foundation: Shared resource booking (/booking/resources) with overlap refusal per lane. Depends on: schedules.timetable |
+| 44 | **Level progression** (`swim.levels`) — Stroke levels with instructor-approved promotion. | category | planned | — | Foundation: swimming level labels in business_categories.php (labels only) |
+| 45 | **Skill assessments** (`swim.skill_assessments`) — Stroke and distance assessments per swimmer. | category | planned | — | Depends on: swim.levels |
+| 46 | **Instructor ratio enforcement** (`swim.ratio_enforcement`) — Bookings refused when the instructor-to-swimmer ratio would be exceeded. | category | planned | — | Depends on: swim.batches |
+| 47 | **Lifeguard certifications** (`swim.lifeguard_certifications`) — Lifeguard and instructor certificates with expiry blocking rostering. | category | planned | — | Depends on: staff.directory |
+| 48 | **Pool safety checks** (`swim.pool_safety_checks`) — Opening checklists recorded by staff; a failed check is escalated to managers. | category | planned | — |  |
+| 49 | **Water quality log** (`swim.water_quality_log`) — Recorded chlorine and pH readings with out-of-range alerts; OxyFit does not certify regulatory compliance. | category | planned | — |  |
+| 50 | **Incident log** (`swim.incident_log`) — Operational incident records with follow-up actions; not a medical record. | category | planned | — |  |
+| 51 | **Competition entries** (`swim.competitions`) — Meet entries, events and times. | category | planned | — | Depends on: swim.levels |
+| 52 | **Swim kit stock** (`swim.kit`) — Caps, goggles and kit stock and sales. | category | planned | — | Foundation: inventory items (inventory.stock) |
+| 53 | **Terms and seasons** (`swim.seasons`) — Term-based fee plans and batch rollover. | category | planned | — | Depends on: swim.batches, members.memberships |
+| 54 | **Guardian access for minors** (`swim.guardian_portal`) — A parent or guardian signs in to see attendance, fees and progress for their linked children only. | category | planned | — | Foundation: member portal and member role. Depends on: members.directory |

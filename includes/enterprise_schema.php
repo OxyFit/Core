@@ -121,6 +121,16 @@ function oxyfitEnterpriseTableDdl(string $driver): array {
     // ---- Business category engine ----
     $tables['tenant_category_history'] = "CREATE TABLE IF NOT EXISTS tenant_category_history (id {$pk}, institutionId {$v()} NOT NULL, fromCategory {$v(50)} NULL, toCategory {$v(50)} NOT NULL, reason {$v(40)} NOT NULL DEFAULT 'switch', previewJson {$txt} NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, createdAt {$v(40)} NOT NULL){$suffix}";
 
+    // ---- Shared booking foundation (sessions, capacity, waitlist, packs, resources, batches) ----
+    $tables['bookable_sessions'] = "CREATE TABLE IF NOT EXISTS bookable_sessions (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', title {$v(180)} NOT NULL, description {$txt} NULL, sessionType {$v(30)} NOT NULL DEFAULT 'class', resourceId {$v()} NULL, instructorName {$v(160)} NULL, startsAt {$v(40)} NOT NULL, endsAt {$v(40)} NOT NULL, capacity {$int} NOT NULL DEFAULT 10, bookedCount {$int} NOT NULL DEFAULT 0, price {$dec} NOT NULL DEFAULT 0, location {$v(190)} NULL, status {$v(30)} NOT NULL DEFAULT 'scheduled', notes {$txt} NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['session_bookings'] = "CREATE TABLE IF NOT EXISTS session_bookings (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', sessionId {$v()} NOT NULL, studentId {$v()} NOT NULL, studentRecordId {$v()} NULL, studentName {$v(180)} NULL, memberUserId {$v()} NULL, status {$v(30)} NOT NULL DEFAULT 'booked', activeMarker {$v(20)} NULL, source {$v(30)} NOT NULL DEFAULT 'staff', memberPackId {$v()} NULL, creditsUsed {$int} NOT NULL DEFAULT 0, notes {$txt} NULL, bookedBy {$v()} NULL, bookedByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL, cancelledAt {$v(40)} NULL, cancelledBy {$v()} NULL, cancelReason {$txt} NULL){$suffix}";
+    $tables['booking_waitlist'] = "CREATE TABLE IF NOT EXISTS booking_waitlist (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', sessionId {$v()} NOT NULL, studentId {$v()} NOT NULL, studentRecordId {$v()} NULL, studentName {$v(180)} NULL, memberUserId {$v()} NULL, position {$int} NOT NULL DEFAULT 1, status {$v(30)} NOT NULL DEFAULT 'waiting', activeMarker {$v(20)} NULL, memberPackId {$v()} NULL, promotedBookingId {$v()} NULL, notifiedAt {$v(40)} NULL, notes {$txt} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL, cancelledAt {$v(40)} NULL, cancelReason {$txt} NULL){$suffix}";
+    $tables['booking_resources'] = "CREATE TABLE IF NOT EXISTS booking_resources (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', name {$v(180)} NOT NULL, resourceType {$v(30)} NOT NULL DEFAULT 'other', description {$txt} NULL, hourlyRate {$dec} NOT NULL DEFAULT 0, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['resource_bookings'] = "CREATE TABLE IF NOT EXISTS resource_bookings (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', resourceId {$v()} NOT NULL, studentId {$v()} NULL, studentRecordId {$v()} NULL, studentName {$v(180)} NULL, memberUserId {$v()} NULL, startsAt {$v(40)} NOT NULL, endsAt {$v(40)} NOT NULL, status {$v(30)} NOT NULL DEFAULT 'booked', quotedAmount {$dec} NOT NULL DEFAULT 0, notes {$txt} NULL, createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL, cancelledAt {$v(40)} NULL, cancelledBy {$v()} NULL, cancelReason {$txt} NULL){$suffix}";
+    $tables['class_packs'] = "CREATE TABLE IF NOT EXISTS class_packs (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', name {$v(180)} NOT NULL, description {$txt} NULL, credits {$int} NOT NULL DEFAULT 1, price {$dec} NOT NULL DEFAULT 0, validityDays {$int} NOT NULL DEFAULT 90, status {$v(30)} NOT NULL DEFAULT 'active', createdBy {$v()} NULL, createdByName {$v(160)} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['member_class_packs'] = "CREATE TABLE IF NOT EXISTS member_class_packs (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', branchId {$v()} NOT NULL DEFAULT 'HQ', packId {$v()} NOT NULL, packName {$v(180)} NULL, studentId {$v()} NOT NULL, studentRecordId {$v()} NULL, studentName {$v(180)} NULL, creditsTotal {$int} NOT NULL DEFAULT 0, creditsRemaining {$int} NOT NULL DEFAULT 0, pricePaid {$dec} NOT NULL DEFAULT 0, purchasedAt {$v(40)} NULL, expiresAt {$v(40)} NULL, status {$v(30)} NOT NULL DEFAULT 'active', sourceRef {$v(120)} NULL, createdBy {$v()} NULL, createdAt {$v(40)} NULL, updatedAt {$v(40)} NULL){$suffix}";
+    $tables['class_pack_ledger'] = "CREATE TABLE IF NOT EXISTS class_pack_ledger (id {$pk}, institutionId {$v()} NOT NULL DEFAULT 'inst_default', memberPackId {$v()} NOT NULL, studentId {$v()} NULL, bookingId {$v()} NULL, entryType {$v(30)} NOT NULL DEFAULT 'consume', creditsDelta {$int} NOT NULL DEFAULT 0, balanceAfter {$int} NOT NULL DEFAULT 0, note {$txt} NULL, actorId {$v()} NULL, actorName {$v(160)} NULL, createdAt {$v(40)} NULL){$suffix}";
+
     return $tables;
 }
 
@@ -190,6 +200,23 @@ function oxyfitEnterpriseIndexes(string $driver): array {
     $idx['idx_equipment_maintenance_asset'] = ['equipment_maintenance', ['institutionId', 'assetId', 'status']];
     $idx['idx_equipment_allocations_asset'] = ['equipment_allocations', ['assetId', 'createdAt']];
     $idx['idx_data_export_jobs_user'] = ['data_export_jobs', ['institutionId', 'userId', 'createdAt']];
+    $idx['idx_bookable_sessions_branch'] = ['bookable_sessions', ['institutionId', 'branchId', 'startsAt']];
+    $idx['idx_bookable_sessions_resource'] = ['bookable_sessions', ['institutionId', 'resourceId', 'startsAt']];
+    $idx['idx_session_bookings_session'] = ['session_bookings', ['sessionId', 'status']];
+    $idx['idx_session_bookings_student'] = ['session_bookings', ['institutionId', 'studentId', 'status']];
+    $idx['idx_session_bookings_unique_active'] = ['session_bookings', ['sessionId', 'studentId', 'activeMarker'], true];
+    $idx['idx_booking_waitlist_queue'] = ['booking_waitlist', ['sessionId', 'status', 'position']];
+    $idx['idx_booking_waitlist_unique_active'] = ['booking_waitlist', ['sessionId', 'studentId', 'activeMarker'], true];
+    $idx['idx_booking_resources_branch'] = ['booking_resources', ['institutionId', 'branchId', 'status']];
+    $idx['idx_resource_bookings_resource'] = ['resource_bookings', ['institutionId', 'resourceId', 'startsAt', 'endsAt']];
+    $idx['idx_resource_bookings_student'] = ['resource_bookings', ['institutionId', 'studentId', 'status']];
+    $idx['idx_class_packs_branch'] = ['class_packs', ['institutionId', 'branchId', 'status']];
+    $idx['idx_member_class_packs_student'] = ['member_class_packs', ['institutionId', 'studentId', 'status']];
+    $idx['idx_member_class_packs_expiry'] = ['member_class_packs', ['institutionId', 'expiresAt']];
+    $idx['idx_class_pack_ledger_pack'] = ['class_pack_ledger', ['memberPackId', 'createdAt']];
+    $idx['idx_class_pack_ledger_booking'] = ['class_pack_ledger', ['bookingId']];
+    $idx['idx_training_batches_scope'] = ['training_batches', ['institutionId', 'branchId', 'status']];
+    $idx['idx_batch_members_batch'] = ['batch_members', ['batchId', 'status']];
     unset($mysql);
     return $idx;
 }
@@ -378,6 +405,12 @@ function oxyfitEnterpriseEnsureColumns(PDO $pdo, string $driver): void {
         ['staff_salaries', 'payslipId', 'VARCHAR(80) NULL'],
         ['institutions', 'disabledFeaturesJson', 'LONGTEXT NULL'],
         ['branches', 'disabledFeaturesJson', 'LONGTEXT NULL'],
+        ['training_batches', 'description', 'TEXT NULL'],
+        ['training_batches', 'updatedBy', 'VARCHAR(80) NULL'],
+        ['batch_members', 'removedAt', 'VARCHAR(40) NULL'],
+        ['batch_members', 'removedBy', 'VARCHAR(80) NULL'],
+        ['batch_members', 'removalReason', 'TEXT NULL'],
+        ['batch_members', 'updatedAt', 'VARCHAR(40) NULL'],
     ];
     $cache = [];
     foreach ($columns as [$table, $col, $def]) {

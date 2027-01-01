@@ -32,6 +32,38 @@ Evidence: `tests/test_category_engine.php` (58 assertions) and the full regressi
 
 Open: D8 in `OXYFIT_KNOWN_DEFECTS.md` (one intermittent `run_tests` assertion seen once under parallel load).
 
-## Phase 2 onward
+## Phase 2 — Shared booking foundation (done)
 
-Not started. Next: the shared booking foundation (Phase 2).
+Delivered:
+
+- Additive schema in `includes/enterprise_schema.php` (SQLite, MySQL and MariaDB): `bookable_sessions`, `session_bookings` with a unique active booking per session and member, ordered `booking_waitlist`, `class_packs`, `member_class_packs` and `class_pack_ledger`, `booking_resources` and `resource_bookings`, plus additive columns on `training_batches` and `batch_members`. Existing rows are untouched.
+- Booking service `includes/services/booking.php` and routes under `/booking` (`api/routes/booking.php`):
+  - Sessions: list, create, read, update, soft cancel, with capacity guarded inside the write and no deletion.
+  - Bookings: staff booking, member self-booking for the linked member only, cancellation, pack credit consumption and refund.
+  - Waitlist: join only when full, ordered positions, duplicate refusal, cancellation, automatic promotion of the next waiting member on cancellation with a notification (`booking_waitlist_promoted`).
+  - Class packs: create, sell, expiry, credit consumption with ledger, cancellation credit return, partial or full refund with proportionate amount and ledger entry.
+  - Resources: court, turf, lane, net and room inventory with hourly quote, overlap refusal (`409 resource_conflict`) under a row lock, cancellation and soft retirement.
+  - Coaching batches: create, read, update, soft deactivate and member assignment over `training_batches` / `batch_members` with capacity enforcement, soft member removal with reason, and restore reactivating the same member row.
+  - Every workflow writes an audit entry. Requests are scoped to the caller's organisation and permitted branches.
+- Five new registry features, all gated in `api/routes/platform_features.php` before the handler runs:
+  - `booking.sessions` — all categories, Starter.
+  - `booking.waitlist` — all categories, Starter, depends on `booking.sessions`.
+  - `booking.packs` — all categories, Pro, depends on `booking.sessions`.
+  - `booking.resources` — all categories, Pro.
+  - `batches.management` — cricket, football/basketball and swimming, Starter, gate module `batches` (so other categories, including martial arts and personal training, refuse direct API calls at the category layer).
+- Category catalogue: booking, pack, resource and batch entries now link to their registry features. The stale "schema only" batch notes are replaced with the implemented foundation. `CATEGORY_FEATURE_CATALOGUE.md` and `CATEGORY_FEATURE_IMPLEMENTATION_MATRIX.md` were regenerated and the freshness check passes. The registry now holds 47 live features.
+- Concurrency hardening proved on MySQL 8 and MariaDB as well as SQLite: over-capacity booking, duplicate booking, pack credit consumption, resource overlap, waitlist promotion and batch capacity all refuse excess parallel requests without 500 errors or over-allocation. Three engine-specific snapshot races found during this work (D9–D11 in `OXYFIT_KNOWN_DEFECTS.md`) were fixed in the service layer.
+
+Behaviour notes:
+
+- The booking foundation is API-only in this phase. No booking management screen was added, so no visible action depends on an unbuilt screen.
+- Members can read and book only their own linked member profile (`users.linkedStudentId`); attempts on another member return `403 member_ownership`.
+- `batches.management` is category-restricted even though the `training_batches` table predates this phase; only cricket, football/basketball and swimming tenants can call `/booking/batches`.
+
+Evidence: `tests/test_booking.php` (53 assertions), `tests/test_concurrency.php` (14 assertions, including 6 new parallel booking scenarios), `tests/test_category_engine.php` (58 assertions). Full suite: SQLite 2,115 passed; MySQL 8 1,785 passed; MariaDB 1,785 passed; 0 failed. Details in `TEST_RESULTS.md` §0.
+
+Open: D8 in `OXYFIT_KNOWN_DEFECTS.md` did not reproduce in the Phase 2 matrix runs and remains open.
+
+## Phase 3 onward
+
+Not started. Next: SaaS subscriptions (Phase 3): subscription records, trials, renewals, grace periods, user and member limit enforcement, plan change history and ROOT tenant lifecycle.

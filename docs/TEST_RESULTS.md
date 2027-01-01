@@ -3,7 +3,44 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 0. Latest verification — SaaS Phase 1, category and feature engine (2027-01-01)
+## 0. Latest verification — SaaS Phase 2, shared booking foundation (2027-01-01)
+
+Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers, each suite creates and drops its own database). Each engine was run separately on this pass; the new booking and concurrency suites were also re-run on MySQL and MariaDB after each concurrency fix. `php -l` is clean for every changed PHP file; `php scripts/generate_category_catalogue.php --check` passes through `test_category_engine.php`. No production data or workspace runtime database was modified.
+
+| Suite | SQLite | MySQL 8.0.46 | MariaDB 10.6.28 |
+|---|---|---|---|
+| `run_tests.php` | 378/378 | 378/378 | 378/378 |
+| `test_backup_restore_db.php` | 16/16 | 16/16 | 16/16 |
+| `test_booking.php` (new) | 53/53 | 53/53 | 53/53 |
+| `test_category_engine.php` | 58/58 | 58/58 | 58/58 |
+| `test_concurrency.php` | 14/14 | 14/14 | 14/14 |
+| `test_core_platform.php` | 142/142 | 142/142 | 142/142 |
+| `test_deployment_api.php` | 37/37 | 37/37 | 37/37 |
+| `test_deployment_engine.php` | 243/243 | SQLite only | SQLite only |
+| `test_enterprise.php` | 369/369 | 369/369 | 369/369 |
+| `test_enterprise_vapt.php` | 107/107 | 107/107 | 107/107 |
+| `test_fitness_platform.php` | 53/53 | 53/53 | 53/53 |
+| `test_gst.php` | 38/38 | 38/38 | 38/38 |
+| `test_hardening_regressions.php` | 129/129 | 129/129 | 129/129 |
+| `test_memberships.php` | 32/32 | 32/32 | 32/32 |
+| `test_migration_rbac.php` | 26/26 | 26/26 | 26/26 |
+| `test_monitoring.php` | 20/20 | 20/20 | 20/20 |
+| `test_operations.php` | 110/110 | 110/110 | 110/110 |
+| `test_refunds.php` | 103/103 | 103/103 | 103/103 |
+| `test_release_gates.php` | 52/52 | 52/52 | 52/52 |
+| `test_role_matrix.php` | 48/48 | 48/48 | 48/48 |
+| `test_security_policy.php` | 28/28 | SQLite only | SQLite only |
+| `test_setup_recovery.php` | 59/59 | SQLite only | SQLite only |
+| **Total** | **2,115 passed, 0 failed** | **1,785 passed, 0 failed** | **1,785 passed, 0 failed** |
+
+Notes:
+- `tests/test_booking.php` covers feature resolution and direct-API gates (category layer for batches, Starter plan refusal for packs and resources), session validation, tenant and branch isolation, session booking and duplicate protection, `409 session_full`, ordered waitlist and first-member promotion with notification, member self-service ownership, class pack sale/consumption/depletion/refund with ledger entries, resource quote and overlap/adjacency plus branch and member checks, batch capacity, soft member removal and restore on the same row, soft batch deactivation, role permission refusals and the audit trail.
+- `tests/test_concurrency.php` adds six parallel scenarios on an 8-worker server: 10 members racing for 3 places (exactly 3 book, 7 get `409 session_full`), one member booking 10 times (one active booking), 10 pack bookings consuming exactly 3 credits, 10 resource bookings for one slot (one success, 9 `409 resource_conflict`), two simultaneous cancellations promoting the first two waitlisted members in order, and 10 batch assignments filling exactly 3 places.
+- The MySQL/MariaDB runs caught two real booking races (D9 waitlist promotion/positions and D10 batch overfill) that SQLite could not show because SQLite serializes writers. Both were fixed with locking current reads in `includes/services/booking.php` and re-verified. A related pack ledger locking gap (D11) was fixed in the same pass. The final full runs above are after those fixes.
+- D8 (intermittent `run_tests` member-approval rejection history assertion on MySQL 8) did not reproduce in any Phase 2 run and remains open in `OXYFIT_KNOWN_DEFECTS.md`.
+- No frontend, CSS or public-site files changed in Phase 2, so the browser smoke and UI audit results below were not re-run for this pass.
+
+## 0b. Verification — SaaS Phase 1, category and feature engine (2027-01-01)
 
 Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers, each suite creates and drops its own database), run in parallel. `php -l` clean for every tracked PHP file; `node --check app.js` clean; `node tests/browser_smoke.mjs` 44 passed, 0 failed, no uncaught JavaScript errors.
 
@@ -70,7 +107,7 @@ Coverage added in this pass:
 - `tests/run_tests.php`: public `/admission` and `/belt-exam` non-martial handling, custom legacy form submission path, legacy import category levels, CRM convert UI gating, category-gated markup/options/CSS, and sidebar collapse/rail/group polish assertions.
 - `php -l` passed for all modified PHP files and `node --check` passed for `app.js` and `assets/enterprise.js`.
 
-The MySQL/MariaDB matrix in §0 below was recorded before this pass and should be re-run in staging after deploying these changes. No live production database was modified.
+The MySQL/MariaDB matrix was re-run on all three engines in the Phase 1 and Phase 2 sections above after these changes; no live production database was modified.
 
 ## 0. Production readiness verification (2026-12-31)
 
@@ -194,7 +231,7 @@ Full manual/runtime evidence: `audit/enterprise/16-manual-testing-results.md`.
 
 ## 5. Not covered automatically
 
-- Live MySQL/MariaDB execution (staging rehearsal required).
+- MySQL/MariaDB execution against a copy of the production database or the production server version (local disposable MySQL 8.0.46 and MariaDB 10.6.28 containers are covered in §0; a staging upgrade rehearsal is still required).
 - Real SMTP/WhatsApp/payment-provider delivery (no credentials supplied).
 - Physical iOS/Android/desktop browser UAT for responsive UI and geolocation permission prompts.
 - Load/performance benchmarking on production-size tenant datasets.
