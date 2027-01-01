@@ -869,7 +869,7 @@ function revokeUserSessions(PDO $db, string $userId, ?string $keepToken = null) 
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             $u = json_decode((string)($row['userJson'] ?? ''), true);
             if (is_array($u) && (string)($u['id'] ?? '') === $userId) {
-                if ($keepToken !== null && (string)$row['token'] === $keepToken) continue;
+                if ($keepToken !== null && (string)$row['token'] === oxyfitSessionKey($keepToken)) continue;
                 $tokens[] = (string)$row['token'];
             }
         }
@@ -885,7 +885,7 @@ function revokeUserSessions(PDO $db, string $userId, ?string $keepToken = null) 
         try {
             $like = '%"id":"' . $userId . '"%';
             if ($keepToken !== null) {
-                $db->prepare("DELETE FROM sessions WHERE userJson LIKE ? AND token != ?")->execute([$like, $keepToken]);
+                $db->prepare("DELETE FROM sessions WHERE userJson LIKE ? AND token != ?")->execute([$like, oxyfitSessionKey($keepToken)]);
             } else {
                 $db->prepare("DELETE FROM sessions WHERE userJson LIKE ?")->execute([$like]);
             }
@@ -903,10 +903,11 @@ function getCurrentUser() {
     if (!$db) {
         return null;
     }
+    $tokenKey = oxyfitSessionKey($token);
 
     try {
         $stmt = $db->prepare("SELECT * FROM sessions WHERE token = ?");
-        $stmt->execute([$token]);
+        $stmt->execute([$tokenKey]);
         $sessionRow = $stmt->fetch();
         if (!$sessionRow || empty($sessionRow['userJson'])) {
             // Token presented but no matching session: revoked by admin/logout on another tab.
@@ -918,12 +919,12 @@ function getCurrentUser() {
         $sessionMaxExpiresAt = $sessionCreatedAt > 0 ? ($sessionCreatedAt + OXYFIT_SESSION_MAX_SECONDS) : 0;
         $sessionExpiresAt = !empty($sessionRow['expiresAt']) ? strtotime((string)$sessionRow['expiresAt']) : 0;
         if ($sessionExpiresAt > 0 && $sessionExpiresAt < $now) {
-            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$tokenKey]);
             oxyfitSetAuthNotice('inactivity');
             return null;
         }
         if ($sessionMaxExpiresAt > 0 && $sessionMaxExpiresAt <= $now) {
-            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$tokenKey]);
             oxyfitSetAuthNotice('expired');
             return null;
         }
@@ -939,18 +940,18 @@ function getCurrentUser() {
         $uStmt->execute([$sessionUser['id']]);
         $liveUser = $uStmt->fetch();
         if (!$liveUser) {
-            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$tokenKey]);
             oxyfitSetAuthNotice('invalid');
             return null;
         }
         if (in_array(strtolower((string)($liveUser['status'] ?? 'active')), ['disabled', 'retired'], true)) {
-            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$tokenKey]);
             oxyfitSetAuthNotice('forced_signout');
             return null;
         }
         // Tenant-bound hosts must never accept a session for another organization.
         if (!oxyfitUserAllowedOnHostTenant($db, $liveUser)) {
-            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$tokenKey]);
             oxyfitSetAuthNotice('tenant_mismatch');
             return null;
         }
@@ -959,7 +960,7 @@ function getCurrentUser() {
         $newExpTs = min($now + OXYFIT_SESSION_IDLE_SECONDS, $sessionMaxExpiresAt > 0 ? $sessionMaxExpiresAt : PHP_INT_MAX);
         $newExp = date('c', $newExpTs);
         try {
-            $db->prepare("UPDATE sessions SET expiresAt = ? WHERE token = ?")->execute([$newExp, $token]);
+            $db->prepare("UPDATE sessions SET expiresAt = ? WHERE token = ?")->execute([$newExp, $tokenKey]);
         } catch (Throwable $e) {}
 
         $headerBranch = isset($_SERVER['HTTP_X_BRANCH_ID']) ? trim((string)$_SERVER['HTTP_X_BRANCH_ID']) : null;
@@ -1037,7 +1038,7 @@ function getCurrentUser() {
         // Persist any revalidated branch/institution context back to the session row
         if ((string)($sessionRow['activeBranchId'] ?? '') !== $activeBranch || (string)($sessionRow['institutionId'] ?? '') !== $activeInst) {
             try {
-                $db->prepare("UPDATE sessions SET activeBranchId = ?, institutionId = ? WHERE token = ?")->execute([$activeBranch, $activeInst, $token]);
+                $db->prepare("UPDATE sessions SET activeBranchId = ?, institutionId = ? WHERE token = ?")->execute([$activeBranch, $activeInst, $tokenKey]);
             } catch (Throwable $e) {}
         }
 
@@ -1059,6 +1060,11 @@ function getCurrentUser() {
     }
 }
 
+/** Sessions are stored by a SHA-256 key so a database read never yields a usable bearer token. */
+function oxyfitSessionKey(string $rawToken): string {
+    return 'sha256:' . hash('sha256', $rawToken);
+}
+
 function saveTokenInDb($token, array $userDto, $institutionId = 'inst_default', $activeBranchId = 'HQ') {
     $db = getDB();
     if (!$db) return;
@@ -1070,8 +1076,11 @@ function saveTokenInDb($token, array $userDto, $institutionId = 'inst_default', 
         ? "REPLACE INTO sessions (token, institutionId, activeBranchId, userJson, ipAddress, userAgent, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         : "INSERT OR REPLACE INTO sessions (token, institutionId, activeBranchId, userJson, ipAddress, userAgent, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
+    if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
+        @session_regenerate_id(true);
+    }
     $db->prepare($sql)->execute([
-        $token,
+        oxyfitSessionKey((string)$token),
         $institutionId,
         $activeBranchId,
         $userJson,
@@ -1095,7 +1104,7 @@ function saveTokenInDb($token, array $userDto, $institutionId = 'inst_default', 
                 $meta['deviceClass'] ?? null,
                 !empty($geo['restricted']) && empty($geo['override']) ? 1 : 0,
                 $geo['ipLocation'] ?? null,
-                $token,
+                oxyfitSessionKey((string)$token),
             ]);
     } catch (Throwable $e) {}
 }
@@ -1140,20 +1149,21 @@ function removeTokenInDb($token) {
     $db = getDB();
     if (!$db || !$token) return;
     $now = date('c');
+    $tokenKey = oxyfitSessionKey((string)$token);
     try {
         // Record revocation metadata in the auth audit trail before deleting the session row.
         $rowStmt = $db->prepare("SELECT userJson FROM sessions WHERE token = ? LIMIT 1");
-        $rowStmt->execute([$token]);
+        $rowStmt->execute([$tokenKey]);
         $userJson = (string)$rowStmt->fetchColumn();
         $deleted = json_decode($userJson, true);
         $db->prepare("UPDATE sessions SET logoutAt = ?, revokedAt = ?, revokedReason = 'logout' WHERE token = ? AND logoutAt IS NULL")
-            ->execute([$now, $now, $token]);
+            ->execute([$now, $now, $tokenKey]);
         if (is_array($deleted) && !empty($deleted['id'])) {
             logAudit('auth', 'session_revoked', 'session', substr(hash('sha256', (string)$token), 0, 16), "Session revoked for {$deleted['username']}.", ['outcome' => 'success', 'sessionHash' => hash('sha256', (string)$token)], $deleted);
         }
     } catch (Throwable $e) {}
     try {
-        $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+        $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$tokenKey]);
     } catch (Throwable $e) {}
 }
 
@@ -1172,29 +1182,25 @@ function authenticateUser($username, $password, $mfaCode = '') {
     $stmt->execute([$usernameClean, $usernameClean]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
     $limits = oxyfitLoginRateLimitsForUser($user);
+    $throttled = 'Too many failed login attempts. Please wait and try again.';
     if (isRateLimitExceeded($rlKey, $limits['max'], $limits['window'])) {
-        return ['success' => false, 'error' => 'Too many failed login attempts. Please wait and try again.', 'locked' => true];
+        return ['success' => false, 'error' => $throttled, 'locked' => true, 'retryAfter' => rateLimitRetryAfter($rlKey, $limits['window'])];
     }
 
     if (!$user) {
+        oxyfitEqualizePasswordTiming((string)$password);
         checkRateLimit($rlKey, $limits['max'], $limits['window']);
         logAudit('auth', 'login_failed', 'user', $usernameClean, "Failed login attempt for unknown account '{$usernameClean}'.");
         return ['success' => false, 'error' => 'Invalid username or password credentials.'];
     }
 
+    // Lock state is checked without revealing whether the guess was right, and uses the same
+    // wording as the per-IP/username throttle so it does not confirm that the account exists.
     if (oxyfitIsAccountLocked($user)) {
+        oxyfitVerifyStoredPassword((string)$password, (string)($user['password'] ?? ''));
         logAudit('auth', 'login_locked', 'user', $user['id'], "Blocked login for locked account '{$user['username']}'.", ['lockedUntil' => $user['lockedUntil'] ?? ''], $user);
-        return [
-            'success' => false,
-            'error' => 'This account is temporarily locked after too many failed attempts. Try again later or contact an administrator.',
-            'locked' => true,
-            'lockedUntil' => $user['lockedUntil'] ?? null,
-        ];
-    }
-
-    if (in_array(strtolower((string)($user['status'] ?? 'active')), ['disabled', 'retired'], true)) {
-        logAudit('auth', 'login_blocked', 'user', $user['id'], "Blocked login for {$user['status']} account '{$user['username']}'.", [], $user);
-        return ['success' => false, 'error' => 'Your account is currently disabled or retired. Please contact the administrator.'];
+        $retry = max(1, (int)strtotime((string)($user['lockedUntil'] ?? '')) - time());
+        return ['success' => false, 'error' => $throttled, 'locked' => true, 'retryAfter' => $retry];
     }
 
     // Block well-known localhost default password outside confirmed local environments.
@@ -1215,14 +1221,14 @@ function authenticateUser($username, $password, $mfaCode = '') {
         $lock = oxyfitRegisterLoginFailure($db, $user);
         logAudit('auth', 'login_failed', 'user', $user['id'], "Invalid password for user '{$user['username']}'.", ['locked' => !empty($lock['locked'])], $user);
         if (!empty($lock['locked'])) {
-            return [
-                'success' => false,
-                'error' => 'Too many failed attempts. This account is temporarily locked.',
-                'locked' => true,
-                'lockedUntil' => $lock['lockedUntil'],
-            ];
+            return ['success' => false, 'error' => $throttled, 'locked' => true, 'retryAfter' => max(1, (int)strtotime((string)$lock['lockedUntil']) - time())];
         }
         return ['success' => false, 'error' => 'Invalid username or password credentials.'];
+    }
+
+    if (in_array(strtolower((string)($user['status'] ?? 'active')), ['disabled', 'retired'], true)) {
+        logAudit('auth', 'login_blocked', 'user', $user['id'], "Blocked login for {$user['status']} account '{$user['username']}'.", [], $user);
+        return ['success' => false, 'error' => 'Your account is currently disabled or retired. Please contact the administrator.'];
     }
 
     if (!oxyfitUserAllowedOnHostTenant($db, $user)) {
@@ -1254,11 +1260,11 @@ function authenticateUser($username, $password, $mfaCode = '') {
     clearRateLimit($rlKey);
     oxyfitClearLoginFailures($db, (string)$user['id']);
 
-    // Upgrade legacy plaintext password to bcrypt
+    // Upgrade legacy plaintext or older-algorithm hashes to the current algorithm
     if (!oxyfitIsPasswordHash($storedPass)) {
         $newHash = oxyfitHashPassword((string)$password);
         $db->prepare("UPDATE users SET password = ?, updatedAt = ? WHERE id = ?")->execute([$newHash, date('c'), $user['id']]);
-    } elseif (password_needs_rehash($storedPass, PASSWORD_BCRYPT, ['cost' => 12])) {
+    } elseif (oxyfitPasswordNeedsRehash($storedPass)) {
         $newHash = oxyfitHashPassword((string)$password);
         $db->prepare("UPDATE users SET password = ?, updatedAt = ? WHERE id = ?")->execute([$newHash, date('c'), $user['id']]);
     }

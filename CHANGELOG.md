@@ -5,6 +5,19 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
 
 ## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
 
+### Security hardening and production security audit
+- **Platform pricing escalation (High):** customer-tenant administrators could read and change the platform-wide pricing at `/api/root/pricing`. Only ROOT and platform (`inst_default`) accounts can now manage it; the client no longer trusts admin/manager roles for the screen. Platform payment-gateway settings are likewise hidden from tenant administrators.
+- **Google sign-in policy (High):** the OAuth callback no longer creates a session. It stores a 60-second single-use hashed marker, and the exchange and sign-up enforce account status, the tenant host, TOTP MFA (with the standard MFA step in the SPA) and the geo sign-in policy before a session is issued. OIDC exchange also checks status and tenant host.
+- **Sessions:** the database stores only SHA-256 session keys; existing sessions are re-keyed in place without signing anyone out. Password reset now revokes refresh tokens as well as sessions. PHP session ids regenerate at login.
+- **Passwords:** Argon2id (64 MiB, t=4) with bcrypt fallback via `includes/password_hashing.php`; legacy hashes upgrade on the next successful login.
+- **Login:** no account enumeration — unknown, wrong-password, disabled and locked accounts get the same response until the password is proven, with equalised hashing work. 429 responses carry `Retry-After`. Password-reset requests are capped at 5 per account per hour.
+- **Client IP:** `getClientIp()` uses the rightmost `X-Forwarded-For` hop that is not a trusted proxy, so clients can no longer evade per-IP rate limits or falsify audit IPs through a proxy.
+- **Configuration:** HSTS `includeSubDomains` is opt-in (`OXYFIT_HSTS_INCLUDE_SUBDOMAINS`) until every subdomain is verified; production refuses the SQLite fallback when MySQL is down; the development router mirrors the `.htaccess` denials for data, archive, log, dot and executable upload files.
+- **Tooling and CI:** `tools/security/secret_scan.py` (working tree and history, fingerprints only), `tools/security/static_checks.py`, `tools/security/api_inventory.php` and `.github/workflows/security.yml` (secret scan, PHP 8.1/8.4 lint, static checks, npm audit).
+- **Tests:** new `tests/test_security_audit.php` (50 live-HTTP checks: 3,750+ request role/route matrix, escalation, cross-tenant IDOR, tenant spoofing, authentication, sessions, Google MFA, CSRF, CORS, headers, sensitive paths, client IP).
+- **Documents:** `docs/SECURITY_AUDIT_REPORT.md`, `docs/SECURITY_REMEDIATION_CHECKLIST.md`, `docs/SECURITY_API_INVENTORY.md`.
+- **Open (owner action):** rotate the historical default ROOT/administrator passwords exposed in Core history, make MFA mandatory for privileged accounts, and remove CSP `'unsafe-inline'` (see the checklist).
+
 ### Ecosystem UI/UX rebuild: shell, branch context, setup, GTM and branding
 - **Expanded permanent sidebar:** desktop and tablet (`>=768px`) always show the full grouped sidebar (264px desktop, 240px tablet) with every authorised item, independent scrolling, no rail, flyout, collapse toggle or accordion. Phones keep the fixed header, bottom navigation and grouped More sheet.
 - **No-title header:** the page-title/breadcrumb element was removed from the DOM, CSS and JS; the header now has a fixed-width search on the left and the branch selector, notification centre, help and profile on the right, all fixed-size and non-clipping. Inner content headings remain.

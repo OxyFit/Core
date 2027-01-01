@@ -3,7 +3,32 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 0-eco. Latest verification — ecosystem UI/UX rebuild, branch context, setup and GTM isolation (2027-01-01)
+## 0-sec. Latest verification — security hardening and production security audit (2027-01-01)
+
+Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases, disposable MySQL 8.0 and MariaDB 10.6.28 Docker containers (started for the run, stopped afterwards), headless Chrome. Synthetic accounts and data only; no production system or workspace runtime database was touched. Engines ran one after another because `config/maintenance.json` is shared.
+
+| Run | Result |
+|---|---|
+| `tests/run_all.sh` SQLite | **28 suites, 2,558 passed, 0 failed** |
+| `tests/run_all.sh` MySQL 8.0 | **24 suites, 2,170 passed, 0 failed** (4 SQLite-fixture suites skipped by design) |
+| `tests/run_all.sh` MariaDB 10.6.28 | **24 suites, 2,170 passed, 0 failed** (same 4 skipped) |
+| `tests/test_navigation_ui.mjs` | 407/407 |
+| `tests/browser_smoke.mjs` | 44/44 |
+| `tests/test_branch_ui.mjs` | 27/27 |
+| `tests/alerts_browser_smoke.mjs` | 12/12 |
+| `tools/security/secret_scan.py` (working tree) | 0 real secrets; 113 synthetic fixture matches in `tests/` allowlisted |
+| `tools/security/secret_scan.py --history` (Core, WWW, Docs, Legal, Branding) | 2 findings, both in Core commit `6b5492edc7` (historical defaults, SEC-20) |
+| `tools/security/static_checks.py` | 0 open findings, 4 allowlisted with reasons |
+| `npm audit` (`tools/frontend`, `whatsapp-bridge`) | 0 vulnerabilities |
+| PHP lint | Every tracked PHP file on PHP 8.1 (Docker) and 8.6 |
+
+**New suite:** `tests/test_security_audit.php` — 50 checks on every engine: 3,750+ request role/route matrix (no 5xx, no stack traces/SQL/paths/hashes/session keys, anonymous access only on allow-listed routes), ROOT-only and admin-only refusal, platform pricing/gateway/plan/role escalation, cross-tenant IDOR on enquiries, financials, receipts and CRM leads, spoofed tenant/branch headers and body `institutionId`, member data scoping, Argon2id storage and legacy upgrade, hashed session storage and in-place migration, cookie flags, no enumeration, lockout with `Retry-After`, logout and disabled-account sessions, single-use reset revoking sessions and refresh tokens, per-account reset cap, Google exchange replay/MFA/disabled, CSRF refusal and acceptance, CORS origin matrix, CSP/frame/nosniff headers, `no-store`, HSTS scope, 25 sensitive paths and client-IP derivation. A deliberately reintroduced pricing escalation made two checks fail, confirming the suite detects it.
+
+During the first SQLite pass `run_tests.php` caught one regression from this work (the development router returned 403 instead of 404 for `/docs/manifest.php`); the redundant rule was removed and all runs above are after that fix.
+
+**Not verified in this pass:** production hosts, TLS, DNS, LiteSpeed itself (Apache 2.4 used for `.htaccess`), live MySQL grants, live SMTP/payment/OIDC providers, the SPA Google-MFA prompt in a browser, Safari and physical devices.
+
+## 0-eco. Earlier verification — ecosystem UI/UX rebuild, branch context, setup and GTM isolation (2027-01-01)
 
 Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases and headless Chrome. No workspace runtime database was modified. MySQL/MariaDB containers were not available for this pass; the new setup/GTM/branch suites and the full SQLite suite ran locally.
 

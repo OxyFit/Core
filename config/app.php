@@ -175,7 +175,10 @@ if (php_sapi_name() !== 'cli' && !headers_sent()) {
     // Geolocation is needed for geofenced sign-in, the camera for the attendance kiosk scanner.
     header('Permissions-Policy: geolocation=(self), microphone=(), camera=(self)');
     if (oxyfit_is_https()) {
-        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+        // includeSubDomains is opt-in: it pins HTTPS on every subdomain of the serving host,
+        // so enable it only after verifying TLS on all of them.
+        $hstsSub = in_array(strtolower(trim((string)getenv('OXYFIT_HSTS_INCLUDE_SUBDOMAINS'))), ['1', 'true', 'yes', 'on'], true);
+        header('Strict-Transport-Security: max-age=31536000' . ($hstsSub ? '; includeSubDomains' : ''));
     }
     // Content-Security-Policy: browser libraries are vendored under assets/vendor, so only payment-provider
     // and Google font/sign-in origins are allowed. Keep identical to the policy in .htaccess, which

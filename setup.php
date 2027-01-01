@@ -180,7 +180,7 @@ function setup_root_session_user() {
         if ($token === '') $token = (string)($_SESSION['token'] ?? '');
         if ($token === '' || !preg_match('/^[a-f0-9]{48}$/i', $token)) return null;
         $st = $db->prepare("SELECT s.expiresAt, s.userJson FROM sessions s WHERE s.token = ? AND s.expiresAt > ? LIMIT 1");
-        $st->execute([$token, date('c')]);
+        $st->execute(['sha256:' . hash('sha256', $token), date('c')]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         if (!$row) return null;
         $u = json_decode((string)$row['userJson'], true);

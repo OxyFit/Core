@@ -122,6 +122,13 @@ function getDB($forceReconnect = false) {
             if ($driver === 'mysql') {
                 return null;
             }
+            // A transient MySQL outage must not silently switch a real install to an empty,
+            // freshly seeded SQLite file (split-brain data, default accounts).
+            $envName = strtolower(trim((string)(getenv('OXYFIT_ENV') ?: '')));
+            if ($envName === 'production' || (defined('DB_PASS') && (string)DB_PASS !== '')) {
+                error_log('[DB] MySQL unavailable; SQLite fallback refused for a configured MySQL install.');
+                return null;
+            }
         }
     }
 

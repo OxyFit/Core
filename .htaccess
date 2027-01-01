@@ -155,7 +155,8 @@ DirectoryIndex index.php
     # (On proxy-terminated shared hosting the internal hop may report plain
     #  variables; the CDN/proxy can add HSTS. Uncomment the env variant if
     #  your host sets %{HTTPS}.)
-    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+    #  includeSubDomains is deliberately omitted until TLS is verified on every subdomain.
+    Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
     # Content Security Policy. Must stay identical to config/app.php: this header replaces the
     #  PHP one on Apache. Browser libraries are vendored in assets/vendor (no CDN origins);
     #  'unsafe-inline' remains for inline event handlers.

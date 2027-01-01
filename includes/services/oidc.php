@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/../functions.php';
+require_once __DIR__ . '/../password_hashing.php';
 
 function oidcGetProviderConfig(?PDO $db = null): array {
     // Never call getSiteBrandingConfig() here — branding reads OIDC flags and that
@@ -397,7 +398,7 @@ function oidcResolveOrProvisionUser(PDO $db, array $claims, string $issuer = '')
         $username .= '_' . substr(bin2hex(random_bytes(2)), 0, 4);
     }
     $now = date('c');
-    $pass = password_hash(bin2hex(random_bytes(24)), PASSWORD_BCRYPT, ['cost' => 12]);
+    $pass = oxyfitHashPassword(bin2hex(random_bytes(24)));
     $db->prepare("INSERT INTO users (id, institutionId, username, password, name, email, role, branchId, branchIdsJson, status, createdAt, updatedAt, isSystemReserved, mustChangePassword, approvalStatus, signupSource, oauthIssuer, oauthSubject) VALUES (?, 'inst_default', ?, ?, ?, ?, 'member', 'HQ', ?, 'active', ?, ?, 0, 0, 'pending', 'oidc', ?, ?)")
         ->execute([$id, $username, $pass, $name, $email, json_encode(['HQ']), $now, $now, $issuer, $sub]);
     $stmt->execute([$email]);

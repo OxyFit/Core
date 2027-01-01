@@ -1142,14 +1142,7 @@ function handlePublicRoutes($path, $method) {
             $db->prepare("UPDATE password_resets SET usedAt = ? WHERE userId = ? AND usedAt IS NULL")->execute([$now, $target['id']]);
         } catch (Throwable $pe) {}
         try {
-            $sessRows = $db->query("SELECT token, userJson FROM sessions")->fetchAll();
-            $delSess = $db->prepare("DELETE FROM sessions WHERE token = ?");
-            foreach ($sessRows as $sessRow) {
-                $uJson = json_decode((string)($sessRow['userJson'] ?? ''), true);
-                if (is_array($uJson) && isset($uJson['id']) && (string)$uJson['id'] === (string)$target['id']) {
-                    $delSess->execute([$sessRow['token']]);
-                }
-            }
+            revokeUserSessions($db, (string)$target['id']);
         } catch (Throwable $se) {
             error_log('[PasswordReset] session revocation failed: ' . $se->getMessage());
         }
@@ -1197,6 +1190,11 @@ function handlePublicRoutes($path, $method) {
         }
         $target = $matches[0];
         if (!$target || isPlaceholderEmail($target['email'] ?? '')) {
+            jsonResponse($generic);
+        }
+        // Per-account cap stops reset-mail flooding from rotating IPs; the response stays generic.
+        if (!checkRateLimit('pwd_req_user:' . $target['id'], 5, 3600)) {
+            logAudit('auth', 'password_reset_throttled', 'user', $target['id'], "Password reset requests for @{$target['username']} throttled.", [], null, $target['institutionId'] ?? 'inst_default');
             jsonResponse($generic);
         }
 

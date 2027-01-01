@@ -5,7 +5,10 @@ $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $routerHost = strtolower(preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')));
 
 // Block direct HTTP access to sensitive config, SQLite/JSON data, scripts & dotfiles
-if (preg_match('#^/(config/|includes/|scripts/|tests/|tools/|backups/|audit/|whatsapp-bridge/|uploads/forms/|uploads/payment_proofs/|public/_[^/]*\.php$|schema\.sql$|db\.json$|seed\.php$|router\.php$|oxyfit_manager\.sqlite|version\.txt$|[^/]+\.(md|markdown)$|\.)#i', $uri)) {
+if (preg_match('#^/(config/|includes/|scripts/|tests/|tools/|backups/|audit/|whatsapp-bridge/|agent-transcripts/|uploads/forms/|uploads/payment_proofs/|public/_[^/]*\.php$|schema\.sql$|db\.json$|seed\.php$|router\.php$|oxyfit_manager\.sqlite|version\.txt$|[^/]+\.(md|markdown)$|\.)#i', $uri)
+    // Mirrors the .htaccess extension and upload-execution denials (docs/legal sources 404 in their handlers below).
+    || preg_match('#(^|/)\.|\.(sqlite(-wal|-shm)?|sql|lock|log|bak|env|ini|sh|zip|tar|gz|tgz|rar|7z|phar)$#i', $uri)
+    || preg_match('#^/uploads/.*\.(php[0-9]*|phtml|phar|pl|py|cgi|asp)$#i', $uri)) {
     http_response_code(403);
     exit('403 Forbidden');
 }

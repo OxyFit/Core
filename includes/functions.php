@@ -64,6 +64,11 @@ function jsonError($message, $statusCode = 400, $extra = []) {
     if ((int)$statusCode === 403 && stripos((string)$message, 'cross-tenant') !== false && function_exists('oxyfitAlertAuditSignal')) {
         oxyfitAlertAuditSignal('security', 'cross_tenant_denied', '', '', (string)getClientIp(), []);
     }
+    if ((int)$statusCode === 429 && PHP_SAPI !== 'cli' && !headers_sent()) {
+        $retry = max(1, (int)($extra['retryAfter'] ?? 60));
+        $extra['retryAfter'] = $retry;
+        header('Retry-After: ' . $retry);
+    }
     jsonResponse(array_merge(['success' => false, 'error' => $message], $extra), $statusCode);
 }
 
@@ -75,24 +80,27 @@ function getJsonBody() {
 }
 
 function getClientIp() {
-    // Only trust X-Forwarded-For when the direct peer is a loopback/private proxy and the
-    // operator explicitly opted in via OXYFIT_TRUSTED_PROXIES (prevents rate-limit bypass).
+    // Only trust X-Forwarded-For when the direct peer is a proxy the operator listed in
+    // OXYFIT_TRUSTED_PROXIES or a reverse proxy on the same host (loopback). Arbitrary private
+    // LAN peers are not trusted, which would let any local client spoof the rate-limit IP.
     $remote = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
     $trusted = array_filter(array_map('trim', explode(',', (string)(getenv('OXYFIT_TRUSTED_PROXIES') ?: ''))));
+    $isTrusted = static function (string $ip) use ($trusted): bool {
+        return in_array($ip, $trusted, true) || $ip === '::1' || $ip === '0:0:0:0:0:0:0:1' || strpos($ip, '127.') === 0;
+    };
     $xff = (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
-    if ($xff !== '' && in_array($remote, $trusted, true)) {
-        $first = trim(explode(',', $xff)[0]);
-        if (filter_var($first, FILTER_VALIDATE_IP)) {
-            return $first;
-        }
+    if ($xff === '' || !$isTrusted($remote)) {
+        return $remote;
     }
-    // Local reverse proxy on the same host (loopback only). Do not trust arbitrary
-    // private LAN peers, which would let any local client spoof the rate-limit IP.
-    $isLoopback = ($remote === '::1' || $remote === '0:0:0:0:0:0:0:1' || strpos($remote, '127.') === 0);
-    if ($xff !== '' && $isLoopback) {
-        $first = trim(explode(',', $xff)[0]);
-        if (filter_var($first, FILTER_VALIDATE_IP)) {
-            return $first;
+    // Proxies append the peer they saw, so everything left of the last trusted hop is client-supplied.
+    // The client address is the rightmost entry that is not itself a trusted proxy.
+    $hops = array_reverse(array_map('trim', explode(',', $xff)));
+    foreach ($hops as $hop) {
+        if (!filter_var($hop, FILTER_VALIDATE_IP)) {
+            return $remote;
+        }
+        if (!$isTrusted($hop)) {
+            return $hop;
         }
     }
     return $remote;
@@ -227,6 +235,19 @@ function isRateLimitExceeded($key, $maxHits = 20, $windowSeconds = 60) {
         return ((int)$row['hits'] >= $maxHits);
     } catch (Throwable $e) {
         return false;
+    }
+}
+
+function rateLimitRetryAfter($key, $windowSeconds = 60) {
+    $db = getDB();
+    if (!$db) return (int)$windowSeconds;
+    try {
+        $stmt = $db->prepare("SELECT windowStart FROM rate_limits WHERE rateKey = ?");
+        $stmt->execute([$key]);
+        $start = $stmt->fetchColumn();
+        return $start === false ? 1 : max(1, (int)$start + (int)$windowSeconds - time());
+    } catch (Throwable $e) {
+        return (int)$windowSeconds;
     }
 }
 
@@ -3697,6 +3718,9 @@ function oxyfitComputePricingQuote(array $cfg, $branches, $cycleKey = '', array 
  */
 function oxyfitCanManagePlatformPricing(array $user, ?array $cfg = null): bool {
     if (isRootUser($user)) return true;
+    // Pricing is one platform-wide record (public site, checkout for every tenant), so only
+    // accounts of the platform's own institution may manage it, never a customer tenant's admin.
+    if ((string)($user['institutionId'] ?? '') !== 'inst_default') return false;
     $role = normalizeRoleKey($user['role'] ?? '');
     if ($role === 'admin') return true;
     $cfg = $cfg ?? oxyfitGetPricingConfig();

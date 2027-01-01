@@ -703,8 +703,27 @@ function runDatabaseMigrations(PDO $pdo) {
     }
 
     oxyfitMigrateAddPerformanceIndexes($pdo, $driver);
+    oxyfitMigrateHashSessionTokens($pdo);
 
     seedDefaultSystemData($pdo);
+}
+
+/**
+ * Re-key sessions (and OAuth one-time markers) stored under the raw bearer token to the
+ * 'sha256:' key used by oxyfitSessionKey(). Signed-in users stay signed in because the
+ * key is derived from the token their browser already holds. Idempotent; no rows removed.
+ */
+function oxyfitMigrateHashSessionTokens(PDO $pdo): void {
+    try {
+        $rows = $pdo->query("SELECT token FROM sessions WHERE token NOT LIKE 'sha256:%'")->fetchAll(PDO::FETCH_COLUMN);
+        if (!$rows) return;
+        $up = $pdo->prepare("UPDATE sessions SET token = ? WHERE token = ?");
+        foreach ($rows as $raw) {
+            $up->execute(['sha256:' . hash('sha256', (string)$raw), (string)$raw]);
+        }
+    } catch (Throwable $e) {
+        error_log('[Migration Session Keys] ' . $e->getMessage());
+    }
 }
 
 /**
@@ -1764,7 +1783,7 @@ function importLegacyJsonIntoSql(PDO $pdo, array $raw) {
         foreach ($raw['users'] as $u) {
             $pass = $u['password'] ?? '';
             if ($pass === '' || (strpos($pass, '$2y$') !== 0 && strpos($pass, '$argon2') !== 0)) {
-                $pass = password_hash(generateStrongInitialSecret(16), PASSWORD_BCRYPT, ['cost' => 12]);
+                $pass = oxyfitHashPassword(generateStrongInitialSecret(16));
             }
             $branchId = $u['branchId'] ?? 'HQ';
             $stmt->execute([

@@ -863,7 +863,9 @@ function handleSupportAndMemberRoutes($path, $method) {
     if ($path === '/admin/payment-gateway') {
         if ($method === 'GET') {
             $user = requireAuth();
-            if (!isRootUser($user) && !isTenantAdmin($user['role'])) {
+            // Platform gateway configuration belongs to the platform institution, not customer tenants.
+            $isPlatformAdmin = isTenantAdmin($user['role']) && (string)($user['institutionId'] ?? '') === 'inst_default';
+            if (!isRootUser($user) && !$isPlatformAdmin) {
                 jsonError('403 Forbidden. You do not have permission to view platform payment gateway settings.', 403);
             }
             $s = getPaymentGatewaySettings($db);

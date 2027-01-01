@@ -1,0 +1,4 @@
+# path:rule  # reason (every entry must say why the sink is not attacker-reachable)
+api/router.php:shell-exec  # /cron/update: CLI, cron secret or ROOT only; fixed git commands, escaped project path
+includes/deployment.php:shell-exec  # ROOT deployment console: php -l on staged package files, all arguments escapeshellarg()
+scripts/verify_backup_restore.php:shell-exec  # CLI-only operator script; arguments escapeshellarg()

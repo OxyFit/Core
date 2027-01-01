@@ -841,12 +841,9 @@ function isTenantAdminRole(role) {
 }
 
 function canManagePlatformPricing() {
+  // The server decides (platform-institution accounts only); this only hides the screen.
   const u = appState.currentUser || {};
-  if (u.canManagePricing === true) return true;
-  if (isSuperAdminRole(appState.userRole) || isTenantAdminRole(appState.userRole)) return true;
-  const un = String(u.username || '').toLowerCase();
-  const managers = Array.isArray(appState.pricingManagers) ? appState.pricingManagers.map(x => String(x).toLowerCase()) : [];
-  return un !== '' && managers.includes(un);
+  return u.canManagePricing === true || isSuperAdminRole(appState.userRole);
 }
 
 function syncLoginBeltExamLinkVisibility() {
@@ -2187,11 +2184,11 @@ async function performLogin(username, password, mfaCode) {
   loginErr?.classList.add('hidden');
   if (formTokenErr) formTokenErr.textContent = '';
 
-  if (!userVal || !passVal) {
+  const usingMfaCompletion = !!(mfaToken && mfaVal);
+  if (!usingMfaCompletion && (!userVal || !passVal)) {
     if (loginErr) { loginErr.textContent = 'Please enter username and password.'; loginErr.classList.remove('hidden'); }
     return false;
   }
-  const usingMfaCompletion = !!(mfaToken && mfaVal);
   if (!usingMfaCompletion && !formTokenValue) {
     await refreshLoginFormToken();
     if (loginErr) { loginErr.textContent = 'Your session expired. Please try signing in again.'; loginErr.classList.remove('hidden'); }
@@ -2533,6 +2530,17 @@ function setupPasswordResetHandlers() {
 function setupGoogleAuthHandlers() {
   const loginErrEl = () => document.getElementById('login-error');
   const showLoginError = (msg) => { const el = loginErrEl(); if (el && msg) { el.textContent = msg; el.classList.remove('hidden'); } };
+  // Google accounts with MFA finish through the standard TOTP step (POST /api/login/mfa),
+  // which needs only the challenge token and code, not the password fields.
+  const promptGoogleMfa = (data) => {
+    showLoginScreen();
+    ['login-username', 'login-password'].forEach((id) => { const el = document.getElementById(id); if (el) el.required = false; });
+    document.getElementById('login-mfa-wrap')?.classList.remove('hidden');
+    const tok = document.getElementById('login-mfa-token');
+    if (tok) tok.value = data.mfaToken || '';
+    document.getElementById('login-mfa-code')?.focus();
+    showLoginError('Enter the code from your authenticator app to finish signing in with Google.');
+  };
 
   document.getElementById('btn-google-login')?.addEventListener('click', async () => {
     loginErrEl()?.classList.add('hidden');
@@ -2613,6 +2621,11 @@ function setupGoogleAuthHandlers() {
               body: JSON.stringify({ code: googleSignup })
             });
             suData = await res.json().catch(() => null);
+            if (suData && suData.mfaRequired && suData.mfaToken) {
+              stripGoogleParams();
+              promptGoogleMfa(suData);
+              return;
+            }
             if (res.ok && suData && suData.success && suData.token && suData.user) {
               ok = true;
             } else {
@@ -2679,6 +2692,11 @@ function setupGoogleAuthHandlers() {
             body: JSON.stringify({ code })
           });
           exData = await res.json().catch(() => null);
+          if (exData && exData.mfaRequired && exData.mfaToken) {
+            window.history.replaceState(null, '', cleanUrl);
+            promptGoogleMfa(exData);
+            return;
+          }
           if (res.ok && exData && exData.success && exData.token && exData.user) {
             ok = true;
           } else {
@@ -14103,7 +14121,7 @@ window.renderUpiQrCode = function () {
   const amount = Math.max(0, parseFloat(document.getElementById('mp-pay-amount')?.value || '0'));
   const brandName = escHtml(bank.upiBrandName || bank.bankName || appState.config?.appTitle || 'OxyFit');
   const branchLabel = escHtml(bank.upiBranchLabel || bank.bankName || '');
-  const payeeName = escHtml(bank.upiPayeeName || bank.bankAccountName || bank.bankName || brandName);
+  const payeeName = String(bank.upiPayeeName || bank.bankAccountName || bank.bankName || brandName || '');
 
   renderMemberUpiPlatformBranding(appState.memberUpiOrder);
 
@@ -14169,7 +14187,7 @@ window.renderUpiQrCode = function () {
         updateMemberAvatarUpiThumb(url, upiUrl);
       })
       .catch(() => {
-        canvas.innerHTML = `<div class="text-[11px] font-mono text-slate-600 p-2">Scan with any UPI app to pay ${amount ? formatMoney(amount) : '—'} to <strong>${payeeName}</strong></div>`;
+        canvas.innerHTML = `<div class="text-[11px] font-mono text-slate-600 p-2">Scan with any UPI app to pay ${amount ? formatMoney(amount) : '—'} to <strong>${escHtml(payeeName)}</strong></div>`;
         updateMemberAvatarUpiThumb('', upiUrl);
       });
   } else {

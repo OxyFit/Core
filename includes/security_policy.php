@@ -9,6 +9,7 @@
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/functions.php';
+require_once __DIR__ . '/password_hashing.php';
 
 function oxyfitDefaultPasswordPolicy(): array {
     return [
@@ -171,10 +172,6 @@ function oxyfitSecurityPolicyRunMigrations(PDO $db, ?array $migrations = null): 
         }
     }
     return $applied;
-}
-
-function oxyfitHashPassword(string $password): string {
-    return password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
 }
 
 function oxyfitIsPasswordHash(string $stored): bool {

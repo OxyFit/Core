@@ -177,8 +177,7 @@ foreach ($accountDefs as $def) {
     $envPass = getenv($def['env']);
     $envPass = ($envPass !== false && trim((string)$envPass) !== '') ? trim((string)$envPass) : '';
     $userId = $existing ? (string)$existing['id'] : 'demo_' . preg_replace('/[^a-z0-9]/', '', $def['username']);
-    $hash = password_hash($envPass !== '' ? $envPass : bin2hex(random_bytes(18)), PASSWORD_BCRYPT, ['cost' => 12]);
-    if ($envPass !== '') $hash = password_hash($envPass, PASSWORD_BCRYPT, ['cost' => 12]);
+    $hash = oxyfitHashPassword($envPass !== '' ? $envPass : bin2hex(random_bytes(18)));
     $branchIds = $def['branchIds'] ?? ($def['role'] === 'member' ? ['demo_hq'] : ['demo_hq', 'demo_kora']);
     $permissions = '[]';
 
@@ -189,7 +188,7 @@ foreach ($accountDefs as $def) {
             $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
             $plain = '';
             for ($i = 0; $i < 16; $i++) $plain .= $alphabet[random_int(0, strlen($alphabet) - 1)];
-            $hash = password_hash($plain, PASSWORD_BCRYPT, ['cost' => 12]);
+            $hash = oxyfitHashPassword($plain);
         }
         $db->prepare("INSERT INTO users (id, institutionId, username, password, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, status, createdAt, updatedAt, permissions, isSystemReserved, mustChangePassword, linkedStudentId, approvalStatus, staffId) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'Demo', ?, 'active', ?, ?, ?, 0, 0, ?, 'approved', NULL)")
             ->execute([
@@ -215,7 +214,7 @@ foreach ($accountDefs as $def) {
                 for ($i = 0; $i < 16; $i++) $plain .= $alphabet[random_int(0, strlen($alphabet) - 1)];
             }
             $updates .= ", password = ?, passwordChangedAt = ?";
-            $params[] = password_hash($plain, PASSWORD_BCRYPT, ['cost' => 12]);
+            $params[] = oxyfitHashPassword($plain);
             $params[] = $now;
             $createdCredentials[$def['username']] = ['role' => $def['role'], 'password' => $plain, 'status' => 'password reset'];
         } else {

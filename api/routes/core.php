@@ -41,7 +41,7 @@ function handleCoreRoutes($path, $method) {
             jsonError('Username and password are required.', 400, ['fieldErrors' => ['username' => 'Username and password are required.']]);
         }
         if (!checkRateLimit('login_ip:' . getClientIp(), 300, 300)) {
-            jsonError('Too many sign-in attempts. Please wait a moment and try again.', 429);
+            jsonError('Too many sign-in attempts. Please wait a moment and try again.', 429, ['retryAfter' => rateLimitRetryAfter('login_ip:' . getClientIp(), 300)]);
         }
         $protectErrors = [];
         if (!oxyfitValidateFormProtection($body, 'login', $protectErrors)) {
@@ -61,7 +61,7 @@ function handleCoreRoutes($path, $method) {
                     'mfaToken' => $res['mfaToken'] ?? null,
                 ], $code);
             }
-            $extra = [];
+            $extra = isset($res['retryAfter']) ? ['retryAfter' => (int)$res['retryAfter']] : [];
             if (!empty($res['geoRestricted'])) {
                 $extra = [
                     'code' => $res['code'] ?? 'geo_denied',
@@ -267,7 +267,7 @@ function handleCoreRoutes($path, $method) {
         }
         $bearer = getRequestBearerToken();
         if ($bearer) {
-            try { $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$bearer]); } catch (Throwable $e) {}
+            try { $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([oxyfitSessionKey($bearer)]); } catch (Throwable $e) {}
         }
         jsonResponse(['success' => true, 'message' => 'Token revoked.']);
     }
@@ -475,7 +475,7 @@ function handleCoreRoutes($path, $method) {
         $token = $user['sessionToken'] ?? getRequestBearerToken();
         if ($token) {
             $db->prepare("UPDATE sessions SET institutionId = ?, activeBranchId = ? WHERE token = ?")
-               ->execute([$targetInst, $targetBranch, $token]);
+               ->execute([$targetInst, $targetBranch, oxyfitSessionKey((string)$token)]);
         }
         logAudit('auth', 'branch_switched', 'branch', $targetBranch, "User {$user['username']} switched context to {$targetInst} / {$targetBranch}.", [], $user, $targetInst, $targetBranch);
         jsonResponse([
@@ -2020,7 +2020,7 @@ function handleCoreRoutes($path, $method) {
             $tx->prepare("INSERT INTO users (id, institutionId, username, password, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, avatar, status, createdAt, updatedAt, permissions, userPermissionsJson, monthlySalary, staffId, linkedStudentId, approvalStatus, approvedBy, approvedAt, mustChangePassword) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)")
                ->execute([
                    $newId, $instId, $username,
-                   password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]),
+                   oxyfitHashPassword($password),
                    $name,
                    $emailVal,
                    trim($body['phone'] ?? ''),

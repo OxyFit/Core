@@ -67,6 +67,32 @@ function googleBase64UrlDecode(string $seg): string|false {
 }
 
 /**
+ * Post-identity checks shared by every Google path that can issue a session. Google proves
+ * mailbox ownership only; account status, tenant domain binding, TOTP MFA and the geofence
+ * policy still apply. Ends the request with an error or MFA challenge when they do not pass.
+ */
+function googleEnforceLoginPolicy(PDO $db, array $liveUser, array $body): void {
+    if (in_array(strtolower((string)($liveUser['status'] ?? 'active')), ['disabled', 'retired'], true)) {
+        jsonError('This account is not active. Please contact your administrator.', 403);
+    }
+    if (!oxyfitUserAllowedOnHostTenant($db, $liveUser)) {
+        logAudit('auth', 'login_domain_blocked', 'user', (string)$liveUser['id'], "Blocked Google sign-in for '{$liveUser['username']}' on a domain bound to another organization.", [], $liveUser);
+        jsonError("This account is not authorized for this domain. Please use your organization's sign-in address.", 403);
+    }
+    if (oxyfitUserRequiresMfa($liveUser, $db)) {
+        $challenge = oxyfitCreateMfaChallenge($db, $liveUser);
+        logAudit('auth', 'mfa_challenge', 'user', (string)$liveUser['id'], "MFA challenge issued after Google sign-in for '{$liveUser['username']}'.", ['method' => 'google'], $liveUser);
+        jsonResponse(['success' => false, 'mfaRequired' => true, 'mfaToken' => $challenge, 'error' => 'Multi-factor authentication code required.'], 401);
+    }
+    $GLOBALS['OXYFIT_LOGIN_GEO'] = is_array($body['geo'] ?? null) ? $body['geo'] : [];
+    $geoCheck = oxyfitRunLoginGeoCheck($db, $liveUser);
+    if (empty($geoCheck['allowed'])) {
+        jsonError('This account requires location-verified sign-in. Please sign in with your username and password.', 403, ['code' => $geoCheck['code'] ?? 'geo_denied', 'geoRestricted' => true]);
+    }
+    $GLOBALS['OXYFIT_LOGIN_GEO_RESULT'] = $geoCheck;
+}
+
+/**
  * Encode an ASN.1 DER length field (short or long form).
  */
 function googleDerLength(int $len): string {
@@ -328,7 +354,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
                     ? "REPLACE INTO sessions (token, institutionId, activeBranchId, userJson, ipAddress, userAgent, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                     : "INSERT OR REPLACE INTO sessions (token, institutionId, activeBranchId, userJson, ipAddress, userAgent, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
                 $db->prepare($sql)->execute([
-                    'gsu_' . $signupCode,
+                    oxyfitSessionKey('gsu_' . $signupCode),
                     'inst_default',
                     'HQ',
                     json_encode(['gx_signup' => $signupClaims]),
@@ -348,15 +374,11 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
             $fail('Your account is not active. Please contact your administrator.');
         }
 
-        $dto = sanitizeUserDto($userRow, $db);
-        $token = 'gx_' . bin2hex(random_bytes(24));
-        saveTokenInDb($token, $dto, (string)($userRow['institutionId'] ?? 'inst_default'), (string)($userRow['branchId'] ?? oxyfitResolveDefaultBranchId($db, $userRow['institutionId'] ?? null)));
-
-        // Short-lived one-time exchange code (random, independent of the session
-        // bearer token). The redirect URL never carries the usable session token;
-        // the code maps server-side to the token and is deleted on first use.
+        // Short-lived one-time exchange code. No session exists yet: the exchange
+        // re-checks the live account (status, MFA, geofence, tenant domain) and only
+        // then issues a session, so the redirect URL never maps to a usable token.
         $exchangeCode = bin2hex(random_bytes(24));
-        $marker = 'gxc_' . $exchangeCode;
+        $marker = oxyfitSessionKey('gxc_' . $exchangeCode);
         try {
             $sql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
                 ? "REPLACE INTO sessions (token, institutionId, activeBranchId, userJson, ipAddress, userAgent, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -365,7 +387,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
                 $marker,
                 (string)($userRow['institutionId'] ?? 'inst_default'),
                 (string)($userRow['branchId'] ?? oxyfitResolveDefaultBranchId($db, $userRow['institutionId'] ?? null)),
-                json_encode(['gx_session' => $token]),
+                json_encode(['gx_user' => (string)$userRow['id']]),
                 $ip,
                 'google-oauth',
                 date('c', time() + 60),
@@ -404,11 +426,11 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
         $markerRow = null;
         try {
             $stmt = $db->prepare("SELECT userJson FROM sessions WHERE token = ? AND expiresAt > ?");
-            $stmt->execute(['gxc_' . $exchangeCode, date('c', time() - 5)]);
+            $stmt->execute([oxyfitSessionKey('gxc_' . $exchangeCode), date('c', time() - 5)]);
             $markerRow = $stmt->fetch();
             if ($markerRow) {
                 $delMarker = $db->prepare("DELETE FROM sessions WHERE token = ? AND expiresAt > ?");
-                $delMarker->execute(['gxc_' . $exchangeCode, date('c', time() - 5)]);
+                $delMarker->execute([oxyfitSessionKey('gxc_' . $exchangeCode), date('c', time() - 5)]);
                 if ($delMarker->rowCount() === 0) $markerRow = null;
             }
         } catch (Throwable $e) {
@@ -418,50 +440,31 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
             jsonError('Invalid or expired Google sign-in code. Please sign in again.', 400);
         }
         $markerData = json_decode((string)$markerRow['userJson'], true);
-        $token = is_array($markerData) ? (string)($markerData['gx_session'] ?? '') : '';
-        if (!preg_match('/^gx_[a-f0-9]{48}$/', $token)) {
+        $googleUserId = is_array($markerData) ? (string)($markerData['gx_user'] ?? '') : '';
+        if ($googleUserId === '') {
             jsonError('Invalid or expired Google sign-in code. Please sign in again.', 400);
         }
 
-        $stmt = $db->prepare("SELECT userJson, institutionId, activeBranchId FROM sessions WHERE token = ?");
-        $stmt->execute([$token]);
-        $row = $stmt->fetch();
-        if (!$row) jsonError('Invalid or expired Google sign-in code. Please sign in again.', 400);
-
-        $dto = json_decode((string)$row['userJson'], true);
-        if (!is_array($dto) || empty($dto['id'])) jsonError('Invalid session data.', 400);
-
-        // Re-fetch live user so role/status changes take effect immediately
         $live = $db->prepare("SELECT * FROM users WHERE id = ?");
-        $live->execute([(string)$dto['id']]);
+        $live->execute([$googleUserId]);
         $liveUser = $live->fetch();
-        if (!$liveUser || in_array(strtolower((string)($liveUser['status'] ?? 'active')), ['disabled', 'retired'], true)) {
-            $db->prepare("DELETE FROM sessions WHERE token = ?")->execute([$token]);
+        if (!$liveUser) {
             jsonError('This account is not active. Please contact your administrator.', 403);
         }
+        googleEnforceLoginPolicy($db, $liveUser, $body);
 
-        $initialBranch = 'all';
-        $finalDto = sanitizeUserDto($liveUser, $db, $initialBranch, (string)($row['institutionId'] ?? 'inst_default'));
+        $finalDto = sanitizeUserDto($liveUser, $db, 'all', (string)($liveUser['institutionId'] ?? 'inst_default'));
         $finalDto['linkedStudentId'] = $liveUser['linkedStudentId'] ?? null;
-
-        // Sliding expiry refresh
+        $token = 'gx_' . bin2hex(random_bytes(24));
+        saveTokenInDb($token, $finalDto, (string)($finalDto['institutionId'] ?? 'inst_default'), (string)($finalDto['activeBranchId'] ?? 'all'));
         try {
-            $db->prepare("UPDATE sessions SET expiresAt = ?, userJson = ? WHERE token = ?")->execute([
-                date('c', time() + (15 * 60)),
-                json_encode($finalDto),
-                $token,
-            ]);
+            $db->prepare("UPDATE sessions SET authMethod = 'google' WHERE token = ?")->execute([oxyfitSessionKey($token)]);
+            $db->prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")->execute([date('c'), (string)$liveUser['id']]);
         } catch (Throwable $e) {}
 
         $_SESSION['user'] = $finalDto;
         $_SESSION['token'] = $token;
-        @setcookie('oxyfit_session', $token, [
-            'expires' => time() + (15 * 60),
-            'path' => '/',
-            'secure' => function_exists('oxyfit_is_https') ? oxyfit_is_https() : false,
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
+        @setcookie('oxyfit_session', $token, oxyfit_session_cookie_options(min(time() + OXYFIT_SESSION_IDLE_SECONDS, time() + OXYFIT_SESSION_MAX_SECONDS)));
 
         logAudit('auth', 'google_exchange_success', 'user', (string)$finalDto['id'], "User {$finalDto['username']} signed in via Google.", ['role' => $finalDto['role']], $finalDto);
 
@@ -492,7 +495,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
         // One-time marker: consume it atomically inside the same transaction as the
         // account creation so a code can never be replayed or race two accounts.
         // Errors are thrown (not jsonError'd) so the transaction rolls back cleanly.
-        $markerKey = 'gsu_' . $signupCode;
+        $markerKey = oxyfitSessionKey('gsu_' . $signupCode);
         $created = null;
         $signupFail = static function (string $msg, int $status) {
             throw new RuntimeException('GSU_FAIL:' . $status . ':' . $msg);
@@ -557,7 +560,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
                 $now = date('c');
                 $avatar = sanitizeConfigUrl((string)($signup['picture'] ?? ''), false) ?: 'assets/user.jpg';
                 $legacyPermsJson = json_encode(['membership', 'idcards', 'payments', 'support']);
-                $randomPass = password_hash(bin2hex(random_bytes(32)), PASSWORD_BCRYPT, ['cost' => 12]);
+                $randomPass = oxyfitHashPassword(bin2hex(random_bytes(32)));
 
                 // Self-registered members start as Pending Approval until a
                 // Manager or Receptionist reviews the account.
@@ -599,6 +602,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
         }
         $userRow = $created['userRow'];
         $autoSignedUp = !empty($created['autoSignedUp']);
+        googleEnforceLoginPolicy($db, $userRow, $body);
         $instId = (string)($userRow['institutionId'] ?? 'inst_default');
         $branchId = (string)($userRow['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId));
 
@@ -610,13 +614,7 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
 
         $_SESSION['user'] = $dto;
         $_SESSION['token'] = $token;
-        @setcookie('oxyfit_session', $token, [
-            'expires' => time() + (15 * 60),
-            'path' => '/',
-            'secure' => function_exists('oxyfit_is_https') ? oxyfit_is_https() : false,
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
+        @setcookie('oxyfit_session', $token, oxyfit_session_cookie_options(min(time() + OXYFIT_SESSION_IDLE_SECONDS, time() + OXYFIT_SESSION_MAX_SECONDS)));
 
         if ($autoSignedUp) {
             logActivity('Google Sign-Up', "New member account {$dto['username']} created via Google.", 'auth', $dto['username'], 'google_auto_signup', $instId, $dto['activeBranchId'] ?? $branchId, $dto['id'], null);
@@ -731,6 +729,12 @@ function handleGoogleAuthRoutes(string $path, string $method): void {
         $userRow = $uStmt->fetch(PDO::FETCH_ASSOC);
         if (!$userRow) {
             jsonError('User account not found.', 404);
+        }
+        if (in_array(strtolower((string)($userRow['status'] ?? 'active')), ['disabled', 'retired'], true)) {
+            jsonError('This account is not active. Please contact your administrator.', 403);
+        }
+        if (!oxyfitUserAllowedOnHostTenant($db, $userRow)) {
+            jsonError("This account is not authorized for this domain. Please use your organization's sign-in address.", 403);
         }
         $dto = sanitizeUserDto($userRow, $db, 'all', $userRow['institutionId'] ?? 'inst_default');
         $token = 'ox_' . bin2hex(random_bytes(24));

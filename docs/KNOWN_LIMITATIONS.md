@@ -142,6 +142,17 @@
 85. **Production hostnames/DNS/TLS remain unverified.** GTM host classification was tested with simulated hosts and request metadata; production DNS, TLS and actual `www.oxyfit.org` / `*.oxyfit.app` delivery are operator responsibilities.
 86. **MySQL/MariaDB were not rerun in the final ecosystem pass.** Containers were unavailable locally, so the final verification ran on SQLite only. The schema/API changes in this pass are additive (branch-session normalization, reporting branch assertions and search scoping) and the prior three-engine baseline remains the latest MySQL/MariaDB run.
 
+## 3k. Security audit residuals (2027-01-01)
+
+Full detail and status in `docs/SECURITY_REMEDIATION_CHECKLIST.md`.
+
+87. **Historical default passwords in Core history (High, owner action).** Commit `6b5492edc7` contains the former default ROOT and administrator passwords. Rotate both on every environment ever installed from that history; a history rewrite needs explicit authorisation and does not remove existing clones.
+88. **MFA is optional (High).** ROOT and administrators without TOTP enrolment sign in with a password only, and `rootMfaRequired` has no effect until enrolment. Enrol ROOT before go-live; compulsory enrolment is a planned code change.
+89. **CSP allows `'unsafe-inline'` scripts and the SPA keeps its bearer token in Web Storage (Medium).** About 610 inline handlers must move to `addEventListener` before the directive can be dropped; cookie-only SPA authentication would remove token exposure to scripts.
+90. **Rate limiter fails open if the database errors (Low)** and small timing differences remain for password-reset requests and for accounts still on bcrypt hashes (Low).
+91. **OIDC sign-in relies on the identity provider for MFA (Informational).**
+92. **Production database grants, SMTP password rotation and live-host checks are outstanding** and need operator access and approval (report sections 16 and 21).
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.
