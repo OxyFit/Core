@@ -1602,6 +1602,7 @@ function handlePublicRoutes($path, $method) {
         }
         if ($parsed === null) {
             error_log('[PaymentWebhook] ' . $provider . ' signature or payload verification failed.');
+            oxyfitAlertPaymentSignal($provider, 'webhook_signature');
             jsonError('Invalid webhook payload or signature.', 400);
         }
 
@@ -1629,6 +1630,8 @@ function handlePublicRoutes($path, $method) {
                 $res = oxyfitPublicRecordGatewayTxn($db, $order, (array)$parsed['verified'], 'webhook', (string)$parsed['event']);
             } catch (Throwable $e) {
                 error_log('[PaymentWebhook] completion failed: ' . $e->getMessage());
+                $GLOBALS['OXYFIT_ALERT_CAPTURED'] = true;
+                oxyfitAlertPaymentSignal($provider, 'webhook_processing', get_class($e));
                 oxyfitGatewayWebhookFinish($db, $claim['id'], 'error', (string)$order['id'], 'Recording failed; provider retry allowed.');
                 jsonError('Unable to record verified payment.', 500);
             }

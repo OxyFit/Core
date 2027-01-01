@@ -563,6 +563,11 @@ if ($isDemoHost) {
               <span class="truncate">Bug Tracker</span>
               <span id="nav-admin-bug-tracker-badge" class="hidden ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">0</span>
             </a>
+            <div class="sidebar-section-label root-only-nav text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">System Operations</div>
+            <a href="#" data-tab="admin-settings" data-admin-sec="alerts" id="nav-admin-alerts-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
+              <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">notifications_active</span>
+              <span class="truncate">Notifications &amp; Alerts</span>
+            </a>
             <div class="sidebar-section-label text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 py-1 mt-2">System Administration</div>
             <a href="#" data-tab="admin-settings" data-admin-sec="deployment" id="nav-admin-deployment-link" class="sidebar-nav-item root-only-nav flex items-center gap-2.5 px-3 py-2 rounded-xl font-medium text-[13px]">
               <span class="material-symbols-outlined sidebar-nav-icon text-[18px] w-5 h-5 inline-flex items-center justify-center shrink-0 text-slate-500">rocket_launch</span>
@@ -1776,6 +1781,7 @@ if ($isDemoHost) {
               <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" onclick="previewCurrentForm()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Preview</button>
                 <button type="button" data-perm="forms:export" onclick="openCurrentFormSubmissions()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Submissions</button>
+                <button type="button" data-perm="forms:edit" onclick="openFormNotificationSettings()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Notifications</button>
                 <button type="button" data-perm="forms:export" onclick="openCurrentFormAnalytics()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Analytics</button>
                 <button type="button" data-perm="forms:view" onclick="openCurrentFormVersions()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Versions</button>
                 <button type="button" data-perm="forms:delete" onclick="archiveCurrentForm()" class="action-btn-write px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-red-700 text-xs font-semibold" id="forms-archive-btn">Archive</button>
@@ -3745,6 +3751,13 @@ if ($isDemoHost) {
           </div>
 
           <!-- Root-only Bug Tracker (central store of user-submitted bug reports) -->
+          <div id="admin-sec-alerts" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
+            <div class="border-b border-slate-100 pb-3">
+              <h3 class="font-semibold text-base text-slate-900 flex items-center gap-2"><span class="material-symbols-outlined text-red-600">notifications_active</span><span>Notifications &amp; Alerts</span></h3>
+              <p class="text-xs text-slate-500">Platform health, incidents, alert email (SMTP), recipients and delivery. Visible to authorised ROOT accounts only.</p>
+            </div>
+            <div id="alerts-centre-root"></div>
+          </div>
           <div id="admin-sec-bug-tracker" class="admin-tab-area hidden p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -6007,5 +6020,6 @@ if ($isDemoHost) {
   <script src="assets/enterprise.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/enterprise-modules.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
   <script src="assets/enterprise-operations.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
+  <script src="assets/notifications-centre.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
 </body>
 </html>

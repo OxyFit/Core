@@ -119,6 +119,15 @@
 71. **Plan restrictions apply to tenants explicitly on Starter or Pro.** Tenants on the default Enterprise plan are unaffected. Before assigning Starter or Pro to an existing tenant, check the features it would lose in `docs/CATEGORY_FEATURE_IMPLEMENTATION_MATRIX.md`.
 72. **The route gate covers mapped prefixes only.** Features are enforced on direct API calls for the routes listed in `api/routes/platform_features.php`. Shared core routes (members, attendance, fees) are not gated because every plan and category includes them; new feature routes must be added to the gate map.
 
+## 3h. Alerting and notifications residuals (2027-01-01)
+
+73. **The SMTP password must be rotated.** The password for `enquiry@oxyfit.org` was shared in a chat conversation during development. Change it on the mail server and enter only the new password in **Notifications & Alerts → SMTP** before production use. It is not stored anywhere in the repository.
+74. **Real mailbox delivery is not verified.** All email tests ran against a local loopback SMTP sandbox (`tests/lib/smtp_sandbox.php`). No message was sent through `mail.oxyfit.org`, and nobody confirmed arrival in `sumit.kumawat@oxyfit.org` or `kumawatsumit45@gmail.com`. Run **Test connection**, **Validate sender** and **Send test email** after installation and check both inboxes.
+75. **Sender authorisation is unknown.** Whether `mail.oxyfit.org` lets `enquiry@oxyfit.org` send as `noreply@oxyfit.org` can only be established against the real server. If it refuses, authorise the alias or change the From address.
+76. **Product reporters are not deployed.** WWW, Docs and Legal contain the signed reporter and heartbeat script, but they report nothing until a signing secret is issued and configured on each host and the heartbeat cron is scheduled. Their cards stay `unknown` until then.
+77. **Immediate sending depends on PHP-FPM.** Critical alerts and form emails are sent right after the response only where `fastcgi_finish_request` exists; elsewhere they wait for the next cron run (one minute if cron is scheduled every minute).
+78. **"Accepted" is not "delivered".** The queue records SMTP acceptance (250 after DATA). Bounces that arrive later by email are not processed.
+
 ## 4. Earlier platform residuals
 
 Previously documented residual items remain applicable and are recorded in `audit/vapt-report.md`, `audit/payment-audit.md`, `audit/schema-review.md` and `audit/delivery-2.1.0.md`, including payment-gateway live verification/refund automation, push/email infrastructure, legacy inline handler interpolation considerations and production deployment hardening.

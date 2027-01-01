@@ -3,7 +3,28 @@
 **Execution date:** 2026-12-31 (UTC)  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 0. Latest verification — SaaS Phase 2, shared booking foundation (2027-01-01)
+## 0. Latest verification — centralized alerting and notifications (2027-01-01)
+
+Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers). `test_alerting.php` was re-run on MySQL and MariaDB after the schema fix described below. Totals: **SQLite 2,208 passed, 0 failed; MySQL 1,878 passed, 0 failed; MariaDB 1,878 passed, 0 failed.** Every suite other than `test_alerting.php` has the same count as in the Phase 2 table below; the four suites marked "SQLite only" there are skipped on MySQL and MariaDB.
+
+| Check | SQLite | MySQL 8.0.46 | MariaDB 10.6.28 |
+|---|---|---|---|
+| `test_alerting.php` (new) | 93/93 | 93/93 | 93/93 |
+| All other suites | 2,115/2,115 | 1,785/1,785 | 1,785/1,785 |
+| `tests/alerts_browser_smoke.mjs` (new, headless Chrome) | 12/12 | — | — |
+| `tests/ui_audit.mjs` (ROOT and admin, desktop) | 133 pages, 0 issues | — | — |
+
+**Verification level for email:** all delivery tests used `tests/lib/smtp_sandbox.php`, a loopback-only SMTP server that records each accepted message. This is sandbox verification. **No message was sent through `mail.oxyfit.org` and no real inbox was checked**, so real mailbox delivery and production behaviour are *not verified*.
+
+**Defects found and fixed in this pass:**
+- On MySQL and MariaDB, the extra alerting columns (`ruleKey`, `windowCount`, queue `priority` and others) and all alerting indexes were silently skipped. `SHOW COLUMNS … LIKE ?` and `SHOW INDEX … WHERE Key_name = ?` cannot be prepared natively (`ATTR_EMULATE_PREPARES` is off), and the error was caught. The checks now read the unfiltered `SHOW` output and filter in PHP.
+- The queue worker's `expired` count included every expired message ever, not only those expired in the current run.
+- The form response builder dropped the first field on each new page.
+- A successful sender validation did not clear an earlier SMTP failure.
+- The WWW, Docs and Legal reporter printed a PHP 8.5 `curl_close` deprecation warning into its output.
+- A test assumed that of two messages queued in the same second, the first would always be attempted first. That order is not guaranteed on MySQL, so the test now checks that exactly one of the two was attempted.
+
+## 0a. SaaS Phase 2, shared booking foundation (2027-01-01)
 
 Command: `tests/run_all.sh` on SQLite, MySQL 8.0.46 and MariaDB 10.6.28 (disposable local Docker containers, each suite creates and drops its own database). Each engine was run separately on this pass; the new booking and concurrency suites were also re-run on MySQL and MariaDB after each concurrency fix. `php -l` is clean for every changed PHP file; `php scripts/generate_category_catalogue.php --check` passes through `test_category_engine.php`. No production data or workspace runtime database was modified.
 

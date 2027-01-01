@@ -45,3 +45,6 @@ kai_manager.sqlite*
 
 # Front-end build tooling (output is committed under assets/vendor)
 tools/frontend/node_modules/
+
+# Product alert reporter credentials (never commit)
+**/alert_config.php

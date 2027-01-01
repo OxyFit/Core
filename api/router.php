@@ -66,6 +66,7 @@ $GLOBALS['OXYFIT_API_VERSION'] = $apiVersion;
 header('X-OxyFit-Api-Version: ' . $apiVersion);
 header('X-OxyFit-Request-Id: ' . bin2hex(random_bytes(8)));
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+oxyfitAlertInstallCoreHandlers($path);
 
 // Manual or external-cron trigger for hourly demo dataset restoration.
 if ($path === '/cron/demo-restore' && ($method === 'GET' || $method === 'POST')) {
@@ -167,6 +168,9 @@ getOrCreateCsrfToken();
 $isPaymentCallbackPath = (bool)preg_match('#^/public/payment-(webhook|return)/#', $path);
 // Unsubscribe links (signed token) and WhatsApp opt-out callbacks (HMAC / bridge bearer) never rely on cookies.
 $isSignedMessagingCallback = $path === '/public/unsubscribe' || (bool)preg_match('#^/public/whatsapp-(webhook|optout)/[A-Za-z0-9_-]+$#', $path);
+// Product alert ingestion is server-to-server and authenticated by an HMAC signature per product.
+$isSignedAlertIngest = $path === '/alerts/ingest' && $method === 'POST';
+$isSignedMessagingCallback = $isSignedMessagingCallback || $isSignedAlertIngest;
 if (!$isPaymentCallbackPath && !$isSignedMessagingCallback && !verifyCsrfRequest()) {
     jsonError('CSRF validation failed. Refresh the page and try again.', 403);
 }
@@ -187,7 +191,7 @@ $publicExactPaths = [
     '/public/applications/submit',
     '/auth/reset-password', '/auth/request-reset', '/auth/refresh', '/auth/revoke',
     '/public/contact', '/public/enquiry', '/public/bug-report', '/public/geo/exception-request',
-    '/public/pricing', '/public/pricing/quote', '/public/forms', '/public/forms/submit',
+    '/public/pricing', '/public/pricing/quote', '/public/forms', '/public/forms/submit', '/forms/attachment',
     '/login', '/login/mfa', '/logout', '/verify-session',
     '/auth/google/start', '/auth/google/callback', '/auth/google/exchange', '/auth/google/signup',
     '/auth/oidc/start', '/auth/oidc/callback', '/auth/oidc/exchange',
@@ -211,6 +215,7 @@ if (!oxyfitMaintenanceAllowedPath($path) && !empty(oxyfitMaintenanceStatus()['ac
     $maintUser = getCurrentUser();
     if (!$maintUser || !isRootUser($maintUser)) {
         header('Retry-After: 120');
+        $GLOBALS['OXYFIT_ALERT_EXPECTED_5XX'] = true;
         jsonResponse(['success' => false, 'error' => 'OxyFit is being upgraded. Please try again in a few minutes.', 'code' => 'maintenance'], 503);
     }
 }
@@ -247,6 +252,7 @@ require_once __DIR__ . '/routes/messaging.php';
 require_once __DIR__ . '/routes/inventory.php';
 require_once __DIR__ . '/routes/booking.php';
 require_once __DIR__ . '/routes/exports.php';
+require_once __DIR__ . '/routes/alerts.php';
 
 try {
     handlePublicRoutes($path, $method);
@@ -265,8 +271,10 @@ try {
     handleInventoryRoutes($path, $method);
     handleBookingRoutes($path, $method);
     handleExportCentreRoutes($path, $method);
+    handleAlertRoutes($path, $method);
 } catch (Throwable $e) {
     error_log('[API Exception] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    oxyfitAlertCaptureException($e, $path);
     jsonError('A server error occurred. Please try again later.', 500);
 }
 

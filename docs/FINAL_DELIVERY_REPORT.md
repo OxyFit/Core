@@ -21,6 +21,28 @@ This section supersedes the earlier readiness figures for the SaaS roadmap only;
 
 ---
 
+## Centralized alerting and notifications (2027-01-01)
+
+Guide: `docs/ALERTING_AND_NOTIFICATIONS.md`. Evidence: `docs/TEST_RESULTS.md` section 0.
+
+| Area | Status |
+|---|---|
+| ROOT Notifications & Alerts screen (9 tabs, ROOT only) | Completed and tested (API tests and headless-Chrome smoke test) |
+| SMTP configuration, encrypted password, test connection, sender validation, test email | Completed and tested against the local SMTP sandbox |
+| Recipients (TO, CC, BCC, scopes) and defaults | Completed and tested |
+| Incident engine: deduplication, severity routing, escalation, recovery, quiet hours, maintenance windows | Completed and tested |
+| Queue: retries, backoff, permanent failures, expiry, interrupted-send recovery, locking, SMTP self-monitoring | Completed and tested against the local SMTP sandbox |
+| Signed cross-product ingestion and heartbeats | Completed and tested; reporters in WWW, Docs and Legal are inactive until a secret is issued and configured on each host |
+| Form response emails | Completed and tested against the local SMTP sandbox |
+| 28 branded templates with sandboxed preview | Completed and tested |
+| Real delivery through `mail.oxyfit.org` to real inboxes | **Not verified** (no send was made to the real server) |
+| Sender authorisation of `noreply@oxyfit.org` for `enquiry@oxyfit.org` | **Not verified** (needs the real server) |
+| Production deployment | **Not verified** |
+
+No simulated message is reported as delivered anywhere: the system records "accepted by SMTP", and the tests only ever reached the sandbox. **The SMTP password shared during development must be rotated before production** (Known Limitations 73).
+
+---
+
 ## A. Executive summary
 
 The production readiness pass re-verified the Chunk 6 baseline independently, ran everything on three database engines, rehearsed an upgrade, measured the pagination work, and added monitoring. It found and fixed six real defects:

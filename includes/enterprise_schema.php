@@ -488,6 +488,8 @@ function oxyfitEnterpriseMigrate(PDO $pdo): void {
     if ($driver === 'mysql') oxyfitWidenGeoCoordinateColumns($pdo);
     oxyfitSeedLifecycleAutomations($pdo);
     oxyfitSeedRoleTemplates($pdo);
+    require_once __DIR__ . '/alerting_schema.php';
+    oxyfitAlertingMigrate($pdo);
     try {
         require_once __DIR__ . '/security_policy.php';
         oxyfitSecurityPolicyRunMigrations($pdo);

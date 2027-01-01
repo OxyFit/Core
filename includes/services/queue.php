@@ -101,6 +101,7 @@ function processPendingJobs(PDO $db, $limit = 20) {
                 $failed++;
                 $db->prepare("UPDATE job_queue SET status = 'failed', lastError = ? WHERE id = ?")
                    ->execute([$err, $job['id']]);
+                if (function_exists('oxyfitAlertJobFailed')) oxyfitAlertJobFailed((string)$job['jobType'], (string)$err);
             }
         }
     }

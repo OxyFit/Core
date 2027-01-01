@@ -137,6 +137,19 @@ if ($db) {
     } catch (Throwable $t) {
         error_log('[Cron Heartbeat Error] ' . $t->getMessage());
     }
+    try {
+        require_once __DIR__ . '/../includes/services/alerting.php';
+        $alertStats = oxyfitAlertRunScheduled($db);
+        $q = $alertStats['queue'] ?? null;
+        if (is_array($q) && (($q['sent'] ?? 0) + ($q['failed'] ?? 0)) > 0) {
+            logActivity('Alert Notifications', "Alert queue: " . (int)($q['sent'] ?? 0) . " accepted by SMTP, " . (int)($q['failed'] ?? 0) . " failed, " . (int)($q['retrying'] ?? 0) . " retrying.", 'system', 'cPanel Cron');
+        }
+    } catch (Throwable $t) {
+        error_log('[Cron Alerting Error] ' . $t->getMessage());
+    }
+} elseif (is_file(__DIR__ . '/../config/installed.lock')) {
+    oxyfitAlertSpoolWrite(['product' => 'core', 'category' => 'database', 'module' => 'database', 'component' => 'database', 'severity' => 'critical',
+        'title' => 'Database unavailable', 'source' => 'cron', 'fingerprintKey' => 'db.unavailable', 'description' => 'Scheduled tasks could not connect to the database.']);
 }
 
 echo "[{$timestamp}] OxyFit Cron Sync Completed (Processed: {$jobStats['processed']}, Succeeded: {$jobStats['succeeded']}, Failed: {$jobStats['failed']}, Workflows: {$wfStats['scheduledExecuted']}, DemoRestore: " . (!empty($demoStats['ran']) ? (string)$demoStats['status'] : 'skipped') . ", AutoUpgrade: {$autoUpgradeStats['status']}).\n";

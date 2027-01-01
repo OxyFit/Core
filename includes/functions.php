@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/services/alert_detection.php';
 // OxyFit - Application Helper Functions, Audit Logging & Utilities
 
 require_once __DIR__ . '/db.php';
@@ -60,6 +61,9 @@ function oxyfitPublicErrorMessage(Throwable $e): string {
 }
 
 function jsonError($message, $statusCode = 400, $extra = []) {
+    if ((int)$statusCode === 403 && stripos((string)$message, 'cross-tenant') !== false && function_exists('oxyfitAlertAuditSignal')) {
+        oxyfitAlertAuditSignal('security', 'cross_tenant_denied', '', '', (string)getClientIp(), []);
+    }
     jsonResponse(array_merge(['success' => false, 'error' => $message], $extra), $statusCode);
 }
 
@@ -802,6 +806,9 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
         $authMethod = str_contains(strtolower((string)$action), 'mfa') ? 'mfa' : ($module === 'auth' && str_contains(strtolower((string)$action), 'login') ? 'password' : '');
     }
     $gpsVerified = !empty($detailsArr['gpsVerified']) || !empty($GLOBALS['OXYFIT_LOGIN_GEO_RESULT']['restricted']) ? 1 : 0;
+    if ($module !== 'alerts' && function_exists('oxyfitAlertAuditSignal')) {
+        oxyfitAlertAuditSignal((string)$module, (string)$action, (string)$actorUsername, (string)$instId, (string)($meta['ip'] ?? ''), $detailsArr);
+    }
 
     try {
         $cols = 'id, institutionId, branchId, actorUserId, actorUsername, actorRole, module, action, entityType, entityId, summary, detailsJson, ipAddress, userAgent, isPrivateRoot, createdAt';

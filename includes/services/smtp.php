@@ -60,9 +60,19 @@ function smtpSendCommand($sock, $cmd, $expectedCodePrefix, $label = null) {
     if (substr(trim($resp), 0, strlen((string)$expectedCodePrefix)) !== (string)$expectedCodePrefix) {
         // Never echo raw AUTH payloads (base64 credentials) in exception messages.
         $safeLabel = $label !== null ? $label : strtok($cmd, ' ');
-        throw new Exception("SMTP error after '{$safeLabel}': " . trim($resp));
+        $code = (int)substr(trim($resp), 0, 3);
+        $ex = new Exception("SMTP error after '{$safeLabel}': " . trim($resp));
+        if ($code >= 400 && $code < 600) { $ex = new Exception("SMTP error after '{$safeLabel}': " . trim($resp), $code); }
+        throw $ex;
     }
     return $resp;
+}
+
+/** True when a controlled local SMTP sandbox is explicitly enabled for automated tests only. */
+function smtpSandboxLoopbackAllowed(string $host): bool {
+    if ((string)getenv('OXYFIT_SMTP_ALLOW_LOOPBACK') !== '1') return false;
+    $h = strtolower(trim($host, '[]'));
+    return in_array($h, ['127.0.0.1', '::1', 'localhost'], true);
 }
 
 function smtpValidateTargetHost($host, $port, $enc) {
@@ -99,26 +109,32 @@ function smtpValidateTargetHost($host, $port, $enc) {
     }
     foreach ($ips as $ip) {
         if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            if (smtpSandboxLoopbackAllowed($host) && in_array($ip, ['127.0.0.1', '::1'], true)) {
+                continue;
+            }
             throw new Exception('SMTP host must resolve to a public internet address.');
         }
     }
 }
 
-function sendViaSmtpSocket(array $profile, $toEmail, $toName, $subject, $htmlBody) {
+/**
+ * Open an SMTP connection, perform EHLO/STARTTLS/auth and validate sender/recipient syntax.
+ * Returns the connected socket; caller must close. Used by probe and message send.
+ */
+function smtpOpenAuthenticatedConnection(array $profile) {
     $host = trim((string)($profile['host'] ?? ''));
     $port = (int)($profile['port'] ?? 587);
     $enc = strtolower(trim((string)($profile['encryption'] ?? 'tls')));
+    if ($enc === 'implicit_tls') $enc = 'ssl';
+    $authEnabled = !array_key_exists('authEnabled', $profile) || (bool)$profile['authEnabled'];
     $username = trim((string)($profile['username'] ?? ''));
     $rawPassword = (string)($profile['passwordEnc'] ?? $profile['password'] ?? '');
-    $password = oxyfitDecryptSecret($rawPassword);
-    $fromEmail = trim((string)($profile['fromEmail'] ?? $username));
-    $fromName = trim((string)($profile['fromName'] ?? 'OxyFit'));
+    $password = $rawPassword !== '' ? oxyfitDecryptSecret($rawPassword) : '';
+    $timeout = max(3, min(60, (int)($profile['timeoutSeconds'] ?? 12)));
 
-    if ($host === '' || $fromEmail === '') {
-        throw new Exception('SMTP host and sender email are required.');
-    }
-    if (preg_match('/[\r\n<>]/', $fromEmail) || preg_match('/[\r\n<>]/', (string)$toEmail) || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL) || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
-        throw new Exception('Invalid sender or recipient email address.');
+    if ($host === '') throw new Exception('SMTP host is required.');
+    if ($authEnabled && $username !== '' && $rawPassword !== '' && $password === '') {
+        throw new Exception('Stored SMTP password could not be decrypted. Re-enter it in ROOT settings.');
     }
     smtpValidateTargetHost($host, $port, $enc);
 
@@ -128,26 +144,28 @@ function sendViaSmtpSocket(array $profile, $toEmail, $toName, $subject, $htmlBod
         'ssl' => [
             'verify_peer' => !$allowSelfSigned,
             'verify_peer_name' => !$allowSelfSigned,
-            'allow_self_signed' => $allowSelfSigned
+            'allow_self_signed' => $allowSelfSigned,
+            'SNI_enabled' => true,
+            'peer_name' => $host
         ]
     ]);
-
-    $sock = @stream_socket_client($remote, $errno, $errstr, 12, STREAM_CLIENT_CONNECT, $ctx);
+    $errno = 0; $errstr = '';
+    $sock = @stream_socket_client($remote, $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $ctx);
     if (!$sock) {
+        if ($enc === 'ssl' && $errno === 0) {
+            throw new Exception("SSL/TLS handshake with SMTP server {$host}:{$port} failed. Check the port and encryption setting.");
+        }
         throw new Exception("Unable to connect to SMTP server {$host}:{$port} ({$errstr})");
     }
-    stream_set_timeout($sock, 12);
-
+    stream_set_timeout($sock, $timeout);
     try {
         $greeting = smtpReadResponse($sock);
         if (substr(trim($greeting), 0, 3) !== '220') {
-            throw new Exception('Invalid SMTP greeting: ' . trim($greeting));
+            throw new Exception('Invalid SMTP greeting: ' . substr(trim($greeting), 0, 120));
         }
-
         $ehloHost = preg_replace('/[^A-Za-z0-9.\-]/', '', (string)($_SERVER['SERVER_NAME'] ?? 'localhost'));
-        if ($ehloHost === '') { $ehloHost = 'localhost'; }
+        if ($ehloHost === '') $ehloHost = 'localhost';
         smtpSendCommand($sock, "EHLO {$ehloHost}", '250');
-
         if ($enc === 'tls' || $enc === 'starttls') {
             smtpSendCommand($sock, 'STARTTLS', '220');
             $cryptoOk = @stream_socket_enable_crypto($sock, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
@@ -156,41 +174,131 @@ function sendViaSmtpSocket(array $profile, $toEmail, $toName, $subject, $htmlBod
             }
             smtpSendCommand($sock, "EHLO {$ehloHost}", '250');
         }
-
-        if ($username !== '' && $password !== '') {
+        if ($authEnabled && $username !== '') {
+            if ($password === '') throw new Exception('SMTP authentication is enabled but the password is not configured.', 535);
             smtpSendCommand($sock, 'AUTH LOGIN', '334', 'AUTH LOGIN');
             smtpSendCommand($sock, base64_encode($username), '334', 'AUTH username');
             smtpSendCommand($sock, base64_encode($password), '235', 'AUTH password');
         }
+        $profile['__ehloHost'] = $ehloHost;
+        $GLOBALS['OXYFIT_SMTP_LAST_EHLO'] = $ehloHost;
+    } catch (Throwable $e) {
+        try { @fwrite($sock, "QUIT\r\n"); } catch (Throwable $ignored) {}
+        fclose($sock);
+        throw $e;
+    }
+    return $sock;
+}
 
+/** Probe connectivity, TLS and authentication without sending any message. */
+function oxyfitSmtpProbe(array $profile): array {
+    $start = microtime(true);
+    $sock = smtpOpenAuthenticatedConnection($profile);
+    try {
+        smtpSendCommand($sock, 'NOOP', '250');
+        @fwrite($sock, "QUIT\r\n");
+    } finally {
+        @fclose($sock);
+    }
+    return ['ok' => true, 'latencyMs' => (int)round((microtime(true) - $start) * 1000)];
+}
+
+/**
+ * Send a multipart/alternative (plain text + HTML) message to one or more recipients.
+ * All addresses are validated and stripped of CR/LF to prevent header injection.
+ */
+function sendViaSmtpSocketMessage(array $profile, array $recipients, string $subject, string $htmlBody, string $textBody = '', array $opts = []) {
+    $fromEmail = trim((string)($profile['fromEmail'] ?? ($profile['username'] ?? '')));
+    $fromName = str_replace(["\r", "\n"], '', trim((string)($profile['fromName'] ?? 'OxyFit Alerts')));
+    $replyTo = trim((string)($opts['replyTo'] ?? ($profile['replyTo'] ?? $fromEmail)));
+    $subject = str_replace(["\r", "\n"], ' ', trim($subject));
+    if ($subject === '') $subject = 'OxyFit Notification';
+    if ($fromEmail === '' || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+        throw new Exception('Invalid sender email address.');
+    }
+    if ($replyTo === '' || !filter_var($replyTo, FILTER_VALIDATE_EMAIL)) $replyTo = $fromEmail;
+    $cleanRecipients = [];
+    foreach ($recipients as $rcpt) {
+        if (is_string($rcpt)) { $rcpt = ['email' => $rcpt, 'name' => '']; }
+        $email = trim((string)($rcpt['email'] ?? ''));
+        $name = str_replace(["\r", "\n"], '', trim((string)($rcpt['name'] ?? '')));
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new Exception('Invalid recipient email address.', 550);
+        }
+        $cleanRecipients[] = ['email' => $email, 'name' => $name];
+    }
+    if (empty($cleanRecipients)) throw new Exception('At least one recipient is required.');
+    $cleanCopies = ['cc' => [], 'bcc' => []];
+    foreach (['cc', 'bcc'] as $kind) {
+        foreach ((array)($opts[$kind] ?? []) as $addr) {
+            $addr = trim((string)(is_array($addr) ? ($addr['email'] ?? '') : $addr));
+            if ($addr === '') continue;
+            if (preg_match('/[\r\n<>,;]/', $addr) || !filter_var($addr, FILTER_VALIDATE_EMAIL)) {
+                throw new Exception('Invalid recipient email address.', 550);
+            }
+            $cleanCopies[$kind][] = $addr;
+        }
+    }
+
+    $sock = smtpOpenAuthenticatedConnection($profile);
+    $ehloHost = (string)($GLOBALS['OXYFIT_SMTP_LAST_EHLO'] ?? 'localhost');
+    try {
         smtpSendCommand($sock, "MAIL FROM:<{$fromEmail}>", '250');
-        smtpSendCommand($sock, "RCPT TO:<{$toEmail}>", '250');
+        foreach ($cleanRecipients as $rcpt) {
+            smtpSendCommand($sock, "RCPT TO:<{$rcpt['email']}>", '250');
+        }
+        foreach (array_merge($cleanCopies['cc'], $cleanCopies['bcc']) as $copy) {
+            smtpSendCommand($sock, "RCPT TO:<{$copy}>", '250');
+        }
         smtpSendCommand($sock, 'DATA', '354');
 
         $encodedSubject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
-        $safeFromName = str_replace(["\r", "\n"], '', $fromName);
-        $safeToName = str_replace(["\r", "\n"], '', $toName ?: $toEmail);
-        $msgId = '<' . bin2hex(random_bytes(8)) . '@' . ($ehloHost ?: 'oxyfit-erp.local') . '>';
-
+        $msgId = '<' . bin2hex(random_bytes(10)) . '@' . ($ehloHost ?: 'oxyfit-erp.local') . '>';
+        if ($textBody === '') {
+            $textBody = trim(strip_tags(preg_replace('/<br\s*\/?>/i', "\n", preg_replace('/<\/(p|div|tr|h[1-6])>/i', "\n", $htmlBody))));
+        }
+        $boundary = 'oxy_' . bin2hex(random_bytes(12));
+        $toHeader = [];
+        foreach ($cleanRecipients as $rcpt) {
+            $toHeader[] = $rcpt['name'] !== '' ? $rcpt['name'] . " <{$rcpt['email']}>" : $rcpt['email'];
+        }
         $headers = [
-            "Date: " . date('r'),
-            "From: {$safeFromName} <{$fromEmail}>",
-            "To: {$safeToName} <{$toEmail}>",
-            "Reply-To: {$fromEmail}",
+            'Date: ' . date('r'),
+            "From: {$fromName} <{$fromEmail}>",
+            'To: ' . implode(', ', $toHeader),
+            "Reply-To: {$replyTo}",
+        ];
+        if ($cleanCopies['cc']) $headers[] = 'Cc: ' . implode(', ', $cleanCopies['cc']);
+        $headers = array_merge($headers, [
             "Subject: {$encodedSubject}",
             "Message-ID: {$msgId}",
-            "MIME-Version: 1.0",
-            "Content-Type: text/html; charset=UTF-8",
-            "Content-Transfer-Encoding: base64"
-        ];
-
-        $payload = implode("\r\n", $headers) . "\r\n\r\n" . chunk_split(base64_encode($htmlBody)) . "\r\n.";
+            'MIME-Version: 1.0',
+            "Content-Type: multipart/alternative; boundary=\"{$boundary}\""
+        ]);
+        if (!empty($opts['headers']) && is_array($opts['headers'])) {
+            foreach ($opts['headers'] as $k => $v) {
+                if (preg_match('/^[A-Za-z0-9-]+$/', (string)$k) && !preg_match('/[\r\n]/', (string)$v)) {
+                    $headers[] = $k . ': ' . $v;
+                }
+            }
+        }
+        $bodyParts = [];
+        $bodyParts[] = "--{$boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($textBody));
+        $bodyParts[] = "--{$boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($htmlBody));
+        $bodyParts[] = "--{$boundary}--";
+        $payload = implode("\r\n", $headers) . "\r\n\r\n" . implode("\r\n", $bodyParts) . "\r\n.";
         smtpSendCommand($sock, $payload, '250');
         @fwrite($sock, "QUIT\r\n");
     } finally {
-        fclose($sock);
+        @fclose($sock);
     }
     return true;
+}
+
+function sendViaSmtpSocket(array $profile, $toEmail, $toName, $subject, $htmlBody) {
+    return sendViaSmtpSocketMessage($profile, [['email' => $toEmail, 'name' => $toName]], $subject, $htmlBody, '', [
+        'replyTo' => $profile['replyTo'] ?? ($profile['fromEmail'] ?? ''),
+    ]);
 }
 
 function renderBrandedEmailHtml($subject, $subtitle, $recipientName, $contentHtml) {

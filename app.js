@@ -1354,7 +1354,7 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi' || tabId === 'enterprise') return true;
     if (tabId === 'admin-settings') {
       // Core Branding & Config is ROOT-only. Authorised Administrator/pricing managers can manage Platform Pricing.
-      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'deployment', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data'];
+      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'deployment', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data', 'alerts'];
       if (adminSec === 'pricing' && canManagePlatformPricing()) return true;
       return !adminSec || !rootOnlySecs.includes(adminSec);
     }
@@ -4163,6 +4163,7 @@ function switchAdminSection(secName, pushHistory = true) {
   if (secName === 'orders') loadAdminPaymentOrders();
   if (secName === 'support') loadSupportTickets('admin');
   if (secName === 'bug-tracker') loadBugTrackerSection();
+  if (secName === 'alerts' && typeof window.loadAlertsCentre === 'function') window.loadAlertsCentre();
   if (secName === 'smtp') loadSmtpConfigForm();
   if (secName === 'whatsapp') loadWhatsAppConfig();
   if (secName === 'templates') renderMessageTemplates();

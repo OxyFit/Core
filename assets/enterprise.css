@@ -461,3 +461,33 @@
   #app-main-scroll { overflow: visible !important; padding: 0 !important; }
   .oxy-card, .oxy-table-wrap { border-color: #cbd5e1; break-inside: avoid; }
 }
+
+/* ---------- ROOT > Notifications & Alerts ---------- */
+.oxy-alert-tabs { display: flex; gap: 0.35rem; overflow-x: auto; padding-bottom: 0.25rem; border-bottom: 1px solid var(--oxy-line); }
+.oxy-alert-tab { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; padding: 0.45rem 0.7rem; border-radius: 8px; font-size: 0.72rem; font-weight: 600; color: #475569; background: transparent; border: 1px solid transparent; }
+.oxy-alert-tab .material-symbols-outlined { font-size: 16px; }
+.oxy-alert-tab:hover { background: #F8FAFC; color: #0F172B; }
+.oxy-alert-tab:focus-visible { outline: 2px solid #DA092D; outline-offset: 1px; }
+.oxy-alert-tab.is-active { background: #FEF2F2; color: #DA092D; border-color: #FECACA; }
+.oxy-alert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.65rem; margin-top: 0.5rem; }
+.oxy-alert-card { background: #fff; border: 1px solid var(--oxy-line); border-left: 4px solid #94A3B8; border-radius: 10px; padding: 0.75rem; min-width: 0; }
+.oxy-alert-healthy { border-left-color: #10B981; }
+.oxy-alert-degraded, .oxy-alert-warning { border-left-color: #F59E0B; }
+.oxy-alert-critical, .oxy-alert-offline { border-left-color: #DA092D; }
+.oxy-alert-unknown { border-left-color: #8B5CF6; }
+.oxy-alert-dl { display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.6rem; margin-top: 0.6rem; font-size: 0.68rem; }
+.oxy-alert-dl dt { color: var(--oxy-muted); font-weight: 600; }
+.oxy-alert-dl dd { margin: 0; color: #0F172B; overflow-wrap: anywhere; }
+.oxy-alert-dl-wide { grid-template-columns: minmax(120px, 180px) 1fr; font-size: 0.72rem; }
+.oxy-alert-two { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+.oxy-alert-banner { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; padding: 0.65rem 0.8rem; border-radius: 10px; background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; font-size: 0.72rem; }
+.oxy-alert-banner-red { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
+.oxy-alert-list-item { width: 100%; text-align: left; padding: 0.45rem 0.55rem; border-radius: 8px; font-size: 0.72rem; font-weight: 600; color: #0F172B; border: 1px solid transparent; }
+.oxy-alert-list-item:hover { background: #F8FAFC; }
+.oxy-alert-list-item.is-active { background: #FEF2F2; border-color: #FECACA; }
+.oxy-alert-preview { width: 100%; height: 520px; border: 1px solid var(--oxy-line); border-radius: 10px; background: #F1F5F9; }
+@media (max-width: 900px) {
+  .oxy-alert-two { grid-template-columns: 1fr; }
+  .oxy-alert-dl-wide { grid-template-columns: 1fr; }
+  .oxy-alert-dl-wide dt { margin-top: 0.3rem; }
+}

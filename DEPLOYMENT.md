@@ -79,6 +79,19 @@ php api/cron.php
 - Configure one or more SMTP profiles under **System & Admin → Settings → SMTP Profiles** (supports SSL, STARTTLS, plain SMTP, and AUTH LOGIN).
 - Use the **Test SMTP Connection** action before enabling notifications in production.
 
+### Platform alert email (Notifications & Alerts)
+Platform incidents, SMTP and queue failures, product heartbeats and form response emails use a separate ROOT-only configuration under **System Operations → Notifications & Alerts**. Full guide: `docs/ALERTING_AND_NOTIFICATIONS.md`.
+
+- Installation never asks for SMTP. Defaults are seeded (`mail.oxyfit.org:465` SSL/TLS, username `enquiry@oxyfit.org`, From "OxyFit Alerts" `<noreply@oxyfit.org>`) in the `pending_configuration` state without a password. Incidents are recorded and notifications queue (and expire) until SMTP is ready.
+- After installation: enter the password in the SMTP tab (stored encrypted with `OXYFIT_APP_KEY`; a ROOT password confirmation is required), then run **Test connection**, **Validate sender** and **Send test email**. If the server refuses `noreply@oxyfit.org`, authorise that alias for `enquiry@oxyfit.org` on the mail server or change the From address; OxyFit never rewrites the sender.
+- **Rotate the SMTP password before production.** The password for `enquiry@oxyfit.org` was shared in a chat conversation during development; change it on the mail server first and enter only the new one.
+- Set `OXYFIT_APP_KEY` (base64 of 32 random bytes) and keep it with your secrets backup; without it the stored SMTP password and product signing secrets cannot be decrypted.
+- Set `OXYFIT_ALERT_ENVIRONMENT` (`production`, `staging`, `qa`, `demo` or `development`; falls back to `OXYFIT_ENV`). Only production sends email by default.
+- Schedule `api/cron.php` **every minute** for the alert scheduler (the Section 4 five-minute schedule still works but delays detection and retries):
+  `* * * * * php /path/to/oxyfit/api/cron.php >> /var/log/oxyfit-cron.log 2>&1`
+- WWW, Docs and Legal: issue a signing secret per product and environment in the Products tab, set `OXYFIT_ALERT_ENDPOINT`, `OXYFIT_ALERT_PRODUCT`, `OXYFIT_ALERT_ENVIRONMENT` and `OXYFIT_ALERT_SECRET` on that host (or an untracked `alert_config.php`, which is gitignored), and schedule the heartbeat:
+  `*/5 * * * * php /path/to/site/heartbeat.php www >> /var/log/oxyfit-heartbeat.log 2>&1`
+
 ### WhatsApp Integration
 Only two integration options are supported:
 - Configure under **Admin → Settings → WhatsApp**:

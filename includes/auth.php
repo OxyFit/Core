@@ -1404,6 +1404,7 @@ function requireRoot() {
         jsonError('Unauthorized. Session expired or invalid token.', 401, ['reason' => oxyfitPublicAuthReason()]);
     }
     if (!isRootUser($user)) {
+        logAudit('auth', 'root_access_denied', 'user', (string)($user['id'] ?? ''), 'Non-ROOT account attempted a ROOT-only action.', ['path' => substr((string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), 0, 160)], $user);
         jsonError('403 Forbidden. You do not have permission to perform this action.', 403);
     }
     return $user;

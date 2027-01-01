@@ -1147,25 +1147,11 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
         } catch (Throwable $e) {
             error_log('[FormSubmitLink] ' . $e->getMessage());
         }
+        require_once __DIR__ . '/../../includes/services/form_notifications.php';
+        $notifyResult = oxyfitFormQueueResponseNotification($db, $form, $clean, $subId, $instId, $branchId, $responderName, $responderEmail, $user);
         try {
-            $notifyTo = trim((string)($form['notifyEmail'] ?? ''));
-            if ($notifyTo === '' || !filter_var($notifyTo, FILTER_VALIDATE_EMAIL)) {
-                $domain = oxyfitDomainConfig();
-                $notifyTo = $domain['notifyEmail'] ?? $domain['contactEmail'];
-            }
-            $esc = static fn($v) => htmlspecialchars(is_scalar($v) ? (string)$v : json_encode($v), ENT_QUOTES, 'UTF-8');
-            $rowsHtml = '';
-            foreach ($form['fields'] as $f) {
-                if (in_array($f['type'], oxyfitFormDisplayTypes(), true)) continue;
-                $v = $clean[$f['id']] ?? '';
-                if (is_array($v) && isset($v['storedName'])) $v = '[Upload] ' . ($v['name'] ?? 'file');
-                elseif (is_array($v)) $v = json_encode($v);
-                $rowsHtml .= '<tr><td style="padding:6px 8px;color:#64748b;">' . $esc($f['label']) . '</td><td style="padding:6px 8px;">' . nl2br($esc($v)) . '</td></tr>';
-            }
-            $html = "<p>A new response was submitted for <strong>" . $esc($form['title']) . "</strong> (v{$form['version']}).</p>"
-                . "<table style=\"width:100%;border-collapse:collapse;font-size:14px;\">{$rowsHtml}</table>";
-            oxyfitPlatformNotify($db, $instId, $branchId, $notifyTo, 'OxyFit Team', "New form response: {$form['title']}", $html, 'form_submission', ['formId' => $form['id'], 'submissionId' => $subId]);
-            if ($responderEmail !== '' && filter_var($responderEmail, FILTER_VALIDATE_EMAIL)) {
+            $notifySettings = $notifyResult['settings'] ?? oxyfitFormNotifySettings($db, $form);
+            if (!empty($notifySettings['notifyRespondent']) && $responderEmail !== '' && filter_var($responderEmail, FILTER_VALIDATE_EMAIL)) {
                 $msg = trim((string)($form['submitMessage'] ?? '')) ?: 'Thank you. Your response has been received.';
                 oxyfitPlatformNotify($db, $instId, $branchId, $responderEmail, $responderName ?: 'Respondent', "Response received: {$form['title']}", '<p>' . htmlspecialchars($msg, ENT_QUOTES, 'UTF-8') . '</p>', 'form_receipt', ['formId' => $form['id'], 'submissionId' => $subId]);
             }
@@ -1703,6 +1689,49 @@ function oxyfitHandleFormsRoutes(PDO $db, string $path, string $method): void {
             logAudit('forms', 'submission_updated', 'dynamic_form_submission', $sub['id'], "Submission marked {$status} for form {$sub['formTitle']}.", ['status' => $status], $user, $sub['institutionId'], $sub['branchId'] ?: null);
             jsonResponse(['success' => true, 'status' => $status, 'message' => 'Submission updated.']);
         }
+    }
+
+    if ($path === '/forms/notification-settings' && in_array($method, ['GET', 'PUT'], true)) {
+        require_once __DIR__ . '/../../includes/services/form_notifications.php';
+        $user = oxyfitFormRequireAction($method === 'GET' ? 'view' : 'edit');
+        $body = $method === 'PUT' ? getJsonBody() : [];
+        $formId = trim((string)($_GET['formId'] ?? ($body['formId'] ?? '')));
+        if ($formId === '') jsonError('Form ID is required.', 400);
+        $fStmt = $db->prepare("SELECT * FROM dynamic_forms WHERE id = ? LIMIT 1");
+        $fStmt->execute([$formId]);
+        $formRow = $fStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$formRow) jsonError('Form not found.', 404);
+        if (!isRootUser($user) && (string)$formRow['institutionId'] !== (string)($user['institutionId'] ?? 'inst_default')) {
+            jsonError('403 Forbidden. Cross-tenant form access denied.', 403);
+        }
+        if (!oxyfitPlatformCanAccessBranch($user, $formRow['institutionId'], $formRow['branchId'])) {
+            jsonError('403 Forbidden. Branch access denied.', 403);
+        }
+        $formDto = oxyfitFormRowToDto($formRow, false);
+        if ($method === 'GET') jsonResponse(['success' => true, 'settings' => oxyfitFormNotifySettings($db, $formDto)]);
+        try {
+            jsonResponse(['success' => true, 'settings' => oxyfitFormNotifySaveSettings($db, $formDto, $body, $user)]);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 422);
+        }
+    }
+
+    // Signed, expiring attachment links from response emails. The link alone never grants access:
+    // the file is served by /forms/download, which re-checks the session, permission, tenant and branch.
+    if ($path === '/forms/attachment' && $method === 'GET') {
+        require_once __DIR__ . '/../../includes/services/form_notifications.php';
+        $tok = oxyfitFormAttachmentVerify((string)($_GET['t'] ?? ''));
+        if (!$tok) jsonError('This attachment link is invalid or has expired. Open the submission in OxyFit instead.', 410);
+        if (!getCurrentUser()) {
+            $fStmt = $db->prepare("SELECT formId FROM dynamic_form_submissions WHERE id = ? LIMIT 1");
+            $fStmt->execute([$tok['s']]);
+            $fid = (string)($fStmt->fetchColumn() ?: '');
+            $appBase = rtrim(oxyfitAppBaseUrlForLinks($db), '/');
+            header('Location: ' . ($appBase !== '' ? $appBase . '/' : '../../') . ($fid !== '' ? '#forms/submission/' . rawurlencode($fid) . '/' . rawurlencode($tok['s']) : ''), true, 302);
+            exit;
+        }
+        header('Location: download?' . http_build_query(['submissionId' => $tok['s'], 'fieldId' => $tok['f'], 'index' => $tok['i']]), true, 302);
+        exit;
     }
 
     if ($path === '/forms/download' && $method === 'GET') {
