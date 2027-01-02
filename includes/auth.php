@@ -6,6 +6,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/services/identifiers.php';
 require_once __DIR__ . '/security_policy.php';
+require_once __DIR__ . '/timezone.php';
 require_once __DIR__ . '/localhost_dev.php';
 require_once __DIR__ . '/services/geo.php';
 
@@ -726,6 +727,7 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
     $approvalStatus = strtolower(trim((string)($userRow['approvalStatus'] ?? 'approved')));
     if ($approvalStatus === '') $approvalStatus = 'approved';
     $isMemberRole = $role === 'member';
+    $tz = oxyfitResolveTimezone($db, $userRow, $resolvedBranch, $instId);
 
     return [
         'id' => (string)$userRow['id'],
@@ -748,6 +750,9 @@ function sanitizeUserDto(array $userRow, ?PDO $db = null, $activeBranchId = null
         'branchId' => $db ? oxyfitCanonicalBranchCode($db, (string)($userRow['institutionId'] ?? 'inst_default'), $userRow['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId)) : ($userRow['branchId'] ?? oxyfitResolveDefaultBranchId($db, $instId)),
         'branchIds' => $branchIds,
         'activeBranchId' => $resolvedBranch,
+        'timezone' => $tz['timezone'],
+        'timezoneSource' => $tz['source'],
+        'timezonePreference' => oxyfitIsValidTimezone((string)($userRow['timezone'] ?? '')) ? (string)$userRow['timezone'] : null,
         'designation' => $userRow['designation'] ?? '',
         'department' => $userRow['department'] ?? '',
         'joiningDate' => $userRow['joiningDate'] ?? '',
@@ -1045,6 +1050,10 @@ function getCurrentUser() {
         $dto = sanitizeUserDto($liveUser, $db, $activeBranch, $activeInst);
         $dto['sessionToken'] = $token;
         $dto['linkedStudentId'] = $liveUser['linkedStudentId'] ?? null;
+        if (function_exists('oxyfitMfaEnrolmentRequired') && oxyfitMfaEnrolmentRequired($liveUser, $db)) {
+            $dto['mfaEnrolmentRequired'] = true;
+            oxyfitEnforceMfaEnrolmentGate();
+        }
         $_SESSION['user'] = $dto;
 
         // Keep the HttpOnly session cookie's expiry in step with the sliding server-side
@@ -1203,18 +1212,26 @@ function authenticateUser($username, $password, $mfaCode = '') {
         return ['success' => false, 'error' => $throttled, 'locked' => true, 'retryAfter' => $retry];
     }
 
-    // Block well-known localhost default password outside confirmed local environments.
-    if (!oxyfitIsLocalDevelopmentEnvironment()
-        && function_exists('oxyfitIsKnownDevDefaultPassword')
-        && oxyfitIsKnownDevDefaultPassword((string)$password)
-        && in_array(strtolower((string)$user['username']), ['root', 'admin'], true)
-    ) {
-        logAudit('auth', 'login_blocked', 'user', $user['id'], "Rejected localhost-default credential for '{$user['username']}' on non-local host.", ['status' => 'failure'], $user);
-        return ['success' => false, 'error' => 'Default development credentials are disabled on this server. Use your provisioned administrator password.'];
-    }
-
     $storedPass = (string)($user['password'] ?? '');
     $match = oxyfitVerifyStoredPassword((string)$password, $storedPass);
+
+    // A correct but well-known development password is refused outside a confirmed local
+    // environment (the legacy values are public in Git history). Only a caller who already
+    // knows the password sees this message, and it explains how the owner recovers access.
+    if ($match
+        && in_array(strtolower((string)$user['username']), ['root', 'admin'], true)
+        && function_exists('oxyfitIsKnownDevDefaultPassword')
+        && oxyfitIsKnownDevDefaultPassword((string)$password)
+        && !oxyfitIsLocalDevelopmentEnvironment()
+    ) {
+        checkRateLimit($rlKey, $limits['max'], $limits['window']);
+        logAudit('auth', 'login_blocked', 'user', $user['id'], "Refused development password for '{$user['username']}' outside a local environment.", ['status' => 'failure'], $user);
+        return [
+            'success' => false,
+            'code' => 'dev_password_refused',
+            'error' => 'This account still uses a development password, which is refused on this server. Set a new password with the server recovery command (scripts/provision_accounts.php) or sign in from the local machine and change it.',
+        ];
+    }
 
     if (!$match) {
         checkRateLimit($rlKey, $limits['max'], $limits['window']);
@@ -1298,10 +1315,12 @@ function authenticateUser($username, $password, $mfaCode = '') {
     saveTokenInDb($token, $dto, $dto['institutionId'], $dto['activeBranchId']);
     $deviceId = trim((string)($_SERVER['HTTP_X_DEVICE_ID'] ?? ($_SERVER['HTTP_X_OXYFIT_DEVICE_ID'] ?? '')));
     $authResult = oxyfitBuildTokenResponse(['success' => true, 'token' => $token, 'user' => $dto], $db, (string)$dto['id'], (string)($dto['institutionId'] ?? 'inst_default'), $deviceId !== '' ? $deviceId : null);
+    $enrolmentRequired = oxyfitMfaEnrolmentRequired($user, $db);
+    if ($enrolmentRequired) $authResult['mfaEnrolmentRequired'] = true;
 
     $_SESSION['user'] = $dto;
     $_SESSION['token'] = $token;
-    if (isRootUser($dto)) {
+    if (isRootUser($dto) && !$enrolmentRequired) {
         oxyfitMarkRootStepUp();
     }
     if (PHP_SAPI !== 'cli' && !headers_sent()) {
@@ -1309,7 +1328,7 @@ function authenticateUser($username, $password, $mfaCode = '') {
     }
     @setcookie('oxyfit_session', $token, oxyfit_session_cookie_options(min(time() + OXYFIT_SESSION_IDLE_SECONDS, time() + OXYFIT_SESSION_MAX_SECONDS)));
 
-    logAudit('auth', 'login_success', 'user', $dto['id'], "User {$dto['username']} logged in.", ['role' => $dto['role'], 'mfa' => !empty($user['mfaEnabled'])], $dto);
+    logAudit('auth', 'login_success', 'user', $dto['id'], "User {$dto['username']} logged in.", ['role' => $dto['role'], 'mfa' => !empty($user['mfaEnabled']), 'mfaEnrolmentRequired' => $enrolmentRequired], $dto);
 
     return $authResult;
 }

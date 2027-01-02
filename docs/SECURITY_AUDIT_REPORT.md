@@ -29,7 +29,7 @@ The platform already had a solid baseline: prepared statements throughout, serve
 Open items that need an owner decision or operator action (details in sections 4, 6, 12 and the checklist):
 
 - **SEC-20 (High):** two historical default passwords (ROOT and platform administrator) are in the public Core Git history (commit `6b5492edc7`, value fingerprints `912ba7aeefeb`, `7060c4640fd2`). Removing them from the latest commit does not make them safe. Any deployment that ever used them must rotate; a history rewrite needs your authorisation.
-- **SEC-21 (High):** MFA is optional. ROOT and administrators sign in with a password only unless they enrolled TOTP; the `rootMfaRequired` policy has no effect for an unenrolled account.
+- **SEC-21 (High) — FIXED AND VERIFIED on 2027-01-02:** MFA was optional for ROOT and administrators. Enrolment is now mandatory for privileged accounts outside local development (section 6a).
 - **SEC-22 (Medium):** the application CSP still allows `'unsafe-inline'` scripts (about 610 inline handlers), and the bearer token is kept in Web Storage, so any future XSS would be able to read the session.
 
 Verification: a new live-HTTP security suite (`tests/test_security_audit.php`, 50 checks over 3,750+ requests) and the full regression, all passing: SQLite 2,558, MySQL 8 2,170 and MariaDB 10.6 2,170 checks with 0 failures, plus 490 browser checks (section 20).
@@ -97,7 +97,7 @@ Values are identified by the first 12 hex characters of their SHA-256 only; they
 - **SEC-01 fixed:** `oxyfitCanManagePlatformPricing()` now allows only ROOT and accounts of `inst_default`; the client helper no longer falls back to admin/manager roles.
 - **SEC-07 fixed:** `GET /admin/payment-gateway` restricted to ROOT and platform administrators.
 - Lockout: ROOT locks after 5 failures for 30 minutes, others after 10 for 15 minutes; temporary only (no attacker-triggered permanent lockout). All admin actions write `audit_logs`.
-- **SEC-21 open:** MFA is not mandatory for ROOT/administrators (section 6).
+- **SEC-21 fixed:** MFA is mandatory for ROOT and administrators outside local development (section 6a).
 
 ## 6. Authentication and session management
 
@@ -114,7 +114,38 @@ Values are identified by the first 12 hex characters of their SHA-256 only; they
 | Regeneration | New random token on every login; PHP session id regenerated when a PHP session is active | Code review |
 | Google sign-in | Callback stores only a 60-second single-use marker; `/auth/google/exchange` and sign-up enforce account status, tenant host, TOTP MFA and geo policy before issuing a session (SEC-02) | Suite: replay refused, MFA required, disabled refused |
 
-**Residuals:** login timing for an existing account with a legacy bcrypt hash is measurably slower than for an unknown user (0.175 s vs 0.115 s locally) until all hashes are upgraded (SEC-25, Low). Reset-request handling for an existing account does more work (email) than for an unknown one (SEC-24, Low). OIDC sign-in delegates MFA to the identity provider (SEC-26, Informational). MFA is optional (SEC-21, High): enrol ROOT in TOTP (`/admin/security/mfa/setup`) and enable `rootMfaRequired` before go-live; making enrolment compulsory at first sign-in is the recommended code follow-up.
+**Residuals:** login timing for an existing account with a legacy bcrypt hash is measurably slower than for an unknown user (0.175 s vs 0.115 s locally) until all hashes are upgraded (SEC-25, Low). Reset-request handling for an existing account does more work (email) than for an unknown one (SEC-24, Low). OIDC sign-in delegates MFA to the identity provider (SEC-26, Informational).
+
+## 6a. Follow-up findings (2027-01-02)
+
+### SEC-21 — Mandatory MFA for privileged accounts
+- **Status:** FIXED AND VERIFIED
+- **Problem:** ROOT, tenant administrators and global managers could work with a password only unless they had chosen to enrol TOTP, and `rootMfaRequired` had no effect on an account that had never enrolled.
+- **Root cause:** the policy was checked only at the TOTP step of sign-in, which is skipped when no secret exists.
+- **Files:** `includes/security_policy.php`, `includes/auth.php`, `api/router.php`, `api/routes/core.php`, `api/routes/comms_admin.php`, `scripts/reset_mfa.php` (new), `app.js`, `index.php`, `tests/test_mfa_enforcement.php` (new).
+- **Implementation:**
+  - New policy `privilegedMfaRequired` next to `rootMfaRequired`. Both default to on unless `OXYFIT_ENV` is test, CI or development (or the host is detected as local development); production, staging and live always default to on. ROOT can still change either setting under Security policy.
+  - A privileged account without MFA can sign in, but every API call except MFA enrolment, sign-out, session check and CSRF/form tokens is refused with 403 `mfa_enrolment_required` until enrolment finishes. The gate runs on the server in `getCurrentUser`, so hiding screens is not relied on.
+  - The SPA opens a compulsory enrolment dialog (password → secret key and `otpauth://` link → 6-digit code). Enabling MFA revokes every other session of that account. Members are refused.
+  - MFA cannot be switched off for an account while it is mandatory (403), and setup cannot silently replace an existing secret (409).
+  - Lost device: `php scripts/reset_mfa.php --username=… [--institution=…] --reason="…"` — shell access only (refuses HTTP), clears the secret, revokes sessions and writes an `mfa_reset_recovery` audit entry; the account must enrol again at next sign-in.
+  - Every enrolment, enable, disable and recovery is audited; password checks during setup are rate limited (10 per 15 minutes).
+- **Tests:** `tests/test_mfa_enforcement.php`, 32 checks on SQLite, MySQL 8 and MariaDB 10.6: default policy by environment; unenrolled ROOT and tenant admin are refused on data routes but can reach enrolment; a member cannot enrol; wrong password and wrong code refused; enable revokes other sessions; a second setup is 409; disable refused while mandatory; after enrolment sign-in requires the code; staff without privilege are unaffected; the recovery script refuses HTTP and resets, revokes and audits from the CLI.
+- **Limitations:** enrolment shows the secret as text and an `otpauth://` link, not a QR image. Whoever holds a privileged password before the owner enrols can enrol first — inherent to first-time enrolment, mitigated by the audit trail, session revocation and the recovery script. A public demo host must switch `privilegedMfaRequired` off deliberately if it shares privileged demo logins. The SPA enrolment dialog was verified by code review and API tests, not a dedicated browser test.
+
+### SEC-27 — Customer invoice changes ignored branch scope
+- **Status:** FIXED AND VERIFIED — void, adjust, adjustment approve/reject and cancel now apply the same branch check as recording a payment, and an adjustment must belong to the invoice in the URL. Details and tests: `docs/WORKFLOW_INTEGRATION_REPORT.md` (WF-09).
+
+### SEC-28 — Enquiry conversion race and PT overbooking
+- **Status:** FIXED AND VERIFIED — concurrent requests could create duplicate admissions or members from one enquiry, or overdraw a PT package. Both are now claimed atomically inside a transaction (WF-02, WF-03, WF-10).
+
+### SEC-29 — Timezone values were not validated
+- **Status:** FIXED AND VERIFIED — tenant, branch and user timezones are checked against the IANA list on every write path (settings, business category, branches, `POST /account/timezone`); invalid input is refused with 400/422 before anything is stored. Covered by `tests/test_timezones.php` (28 checks). Validation errors are returned through `oxyfitPublicErrorMessage`, which the static "no raw exception message" check enforces.
+
+### SEC-30 — SQLite open-cursor lock
+- **Status:** FIXED AND VERIFIED for PT scheduling; IDENTIFIED — NOT FIXED elsewhere
+- **Problem:** an open single-row statement kept an SQLite read snapshot alive, so a later `BEGIN IMMEDIATE` failed instantly with "database is locked" (HTTP 500) under concurrency.
+- **Impact:** availability only, on SQLite (development and test engine). MySQL and MariaDB, the production engines, are not affected. Other routes with the same pattern have not been audited.
 
 ## 7. Authorization, RBAC, tenant and branch isolation
 
@@ -221,6 +252,8 @@ New `.github/workflows/security.yml` (push to main, pull requests, weekly, manua
 
 The suite was checked against a deliberately reintroduced SEC-01 defect: it failed two checks, as intended, and passed again once the fix was restored.
 
+**Follow-up (2027-01-02, release 2.2.0):** with `test_mfa_enforcement.php`, `test_workflow_integration.php` and `test_timezones.php` added, the full regression is SQLite 33 suites / 2,743 checks, MySQL 8 and MariaDB 10.6 28 suites / 2,321 checks each, all with 0 failures, plus 728 browser checks (`docs/TEST_RESULTS.md`, section 0-impl). The table below is the original audit run.
+
 **Regression (full `tests/run_all.sh`):**
 
 | Engine | Result |
@@ -244,4 +277,6 @@ During the SQLite run `run_tests.php` caught a behaviour change introduced by th
 4. Keep HSTS without `includeSubDomains` until every `*.oxyfit.app` and `*.oxyfit.org` host serves valid TLS; then set `OXYFIT_HSTS_INCLUDE_SUBDOMAINS=1`.
 5. Rollback: restore the previous release; the hashed session keys remain valid for the new code only, so a rollback signs users out once. Argon2id hashes verify under the old code (PHP `password_verify` supports both).
 
-**Residual risk (owner decisions):** SEC-20 rotation and optional history rewrite, SEC-21 mandatory MFA, SEC-22 CSP/token storage refactor, SEC-23 fail-open limiter, SEC-24/25 timing residuals, production grant review (section 16), SMTP password rotation, and live verification on production hosts once authorised.
+**MFA roll-out (SEC-21):** after deploying, every ROOT, tenant administrator and global manager without MFA is asked to enrol at the next sign-in and can do nothing else until they finish. Tell them beforehand and make sure each has an authenticator app. Keep shell access available for `scripts/reset_mfa.php` in case someone loses their device.
+
+**Residual risk (owner decisions):** SEC-20 rotation and optional history rewrite, SEC-22 CSP/token storage refactor, SEC-23 fail-open limiter, SEC-24/25 timing residuals, production grant review (section 16), SMTP password rotation, and live verification on production hosts once authorised.

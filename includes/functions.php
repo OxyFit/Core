@@ -1310,42 +1310,24 @@ function oxyfitRequireModuleEnabled(?PDO $db, $module, $institutionId = null) {
 }
 
 /**
- * Increment MAJOR.MINOR.PATCH using strict 0-9 counter rollover per segment
- * (e.g. 1.4.6 -> 1.4.7, 1.4.9 -> 1.5.0, 1.9.9 -> 2.0.0).
+ * Increment a semantic version (MAJOR.MINOR.PATCH). Segments never roll over:
+ * 2.1.9 -> 2.1.10 (patch), 2.9.0 -> 2.10.0 (minor), 2.4.3 -> 3.0.0 (major).
  */
 function incrementSemanticVersion($currentVersion, $bumpType = 'patch') {
-    $clean = ltrim(trim((string)$currentVersion), 'vV');
+    $clean = preg_replace('/[-+].*$/', '', ltrim(trim((string)$currentVersion), 'vV'));
     $parts = array_map('intval', explode('.', $clean));
     while (count($parts) < 3) {
         $parts[] = 0;
     }
     [$major, $minor, $patch] = array_slice($parts, 0, 3);
     $type = strtolower(trim((string)$bumpType));
-
     if ($type === 'major') {
-        $major++;
-        $minor = 0;
-        $patch = 0;
-    } elseif ($type === 'minor') {
-        $minor++;
-        $patch = 0;
-        if ($minor >= 10) {
-            $minor = 0;
-            $major++;
-        }
-    } else {
-        $patch++;
-        if ($patch >= 10) {
-            $patch = 0;
-            $minor++;
-            if ($minor >= 10) {
-                $minor = 0;
-                $major++;
-            }
-        }
+        return ($major + 1) . '.0.0';
     }
-
-    return "{$major}.{$minor}.{$patch}";
+    if ($type === 'minor') {
+        return "{$major}." . ($minor + 1) . '.0';
+    }
+    return "{$major}.{$minor}." . ($patch + 1);
 }
 
 /**
@@ -1374,85 +1356,43 @@ function parseReleaseBulletPoints($notesText, $limit = 8) {
 }
 
 /**
- * Persist and retrieve latest short release updates for dynamic update notifications.
+ * Release notes for the running application version only. Notes of another version
+ * are never presented as current: returns empty updates when none are recorded.
  */
-function saveReleaseNotesMetadata($version, $title, array $points) {
-    $notesFile = __DIR__ . '/../config/release_notes.json';
-    $payload = [
-        'version' => ltrim((string)$version, 'vV'),
-        'title' => trim((string)$title) ?: ('Release v' . ltrim((string)$version, 'vV')),
-        'updates' => array_values(array_filter(array_map('trim', $points))),
-        'releasedAt' => date('c')
-    ];
-    @file_put_contents($notesFile, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-}
-
 function getLatestReleaseUpdateInfo(?PDO $db = null) {
+    $currentVer = defined('APP_VERSION') ? ltrim((string)APP_VERSION, 'vV') : '0.0.0';
+    $clean = function ($list) {
+        return array_slice(array_values(array_filter(array_map(fn($u) => trim((string)$u), is_array($list) ? $list : []))), 0, 8);
+    };
+
     $notesFile = __DIR__ . '/../config/release_notes.json';
-    $fileMeta = null;
-    if (file_exists($notesFile)) {
-        $decoded = json_decode((string)file_get_contents($notesFile), true);
-        if (is_array($decoded)) {
-            $fileMeta = $decoded;
-        }
+    $fileMeta = is_file($notesFile) ? json_decode((string)file_get_contents($notesFile), true) : null;
+    if (is_array($fileMeta) && ltrim((string)($fileMeta['version'] ?? ''), 'vV') === $currentVer && $clean($fileMeta['updates'] ?? [])) {
+        return [
+            'version' => $currentVer,
+            'title' => trim((string)($fileMeta['title'] ?? '')) ?: "Release v{$currentVer}",
+            'updates' => $clean($fileMeta['updates']),
+            'releasedAt' => (string)($fileMeta['releasedAt'] ?? ''),
+        ];
     }
 
-    $currentVer = defined('APP_VERSION') ? ltrim((string)APP_VERSION, 'vV') : '0.0.0';
-    $dbRow = null;
     if ($db) {
         try {
             $vStmt = $db->prepare("SELECT version, title, notes, releasedAt FROM version_history WHERE version = ? LIMIT 1");
             $vStmt->execute([$currentVer]);
-            $dbRow = $vStmt->fetch(PDO::FETCH_ASSOC);
-            if (!$dbRow) {
-                $dbRow = $db->query("SELECT version, title, notes, releasedAt FROM version_history ORDER BY releasedAt DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            $row = $vStmt->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                return [
+                    'version' => $currentVer,
+                    'title' => trim((string)($row['title'] ?? '')) ?: "Release v{$currentVer}",
+                    'updates' => parseReleaseBulletPoints($row['notes'] ?? ''),
+                    'releasedAt' => (string)($row['releasedAt'] ?? ''),
+                ];
             }
         } catch (Throwable $e) {}
     }
 
-    $fileVer = ltrim((string)($fileMeta['version'] ?? ''), 'vV');
-    $fileTs = !empty($fileMeta['releasedAt']) ? strtotime((string)$fileMeta['releasedAt']) : 0;
-    $dbTs = !empty($dbRow['releasedAt']) ? strtotime((string)$dbRow['releasedAt']) : 0;
-    $dbHasLegacyProse = $dbRow && strpos((string)($dbRow['notes'] ?? ''), 'Separated RBAC Policy & User Management, introduced Root vs Tenant Admin isolation') === 0;
-    $preferFile = $fileMeta && !empty($fileMeta['updates']) && is_array($fileMeta['updates']) && (
-        $dbHasLegacyProse ||
-        !$dbRow ||
-        ($fileVer === $currentVer && ($fileTs >= $dbTs || count($fileMeta['updates']) > count(parseReleaseBulletPoints($dbRow['notes'] ?? ''))))
-    );
-
-    $title = '';
-    $updates = [];
-    $releasedAt = date('c');
-
-    if ($preferFile) {
-        $title = trim((string)($fileMeta['title'] ?? ''));
-        $updates = array_slice(array_values(array_filter(array_map('strval', $fileMeta['updates']))), 0, 8);
-        $releasedAt = $fileMeta['releasedAt'] ?? $releasedAt;
-    } elseif ($dbRow && (!empty($dbRow['notes']) || !empty($dbRow['title']))) {
-        $title = trim((string)($dbRow['title'] ?? ''));
-        $updates = parseReleaseBulletPoints($dbRow['notes'] ?? '');
-        $releasedAt = $dbRow['releasedAt'] ?? $releasedAt;
-    }
-
-    if (empty($updates) && $fileMeta && !empty($fileMeta['updates']) && is_array($fileMeta['updates'])) {
-        $title = $title ?: trim((string)($fileMeta['title'] ?? ''));
-        $updates = array_slice(array_values(array_filter(array_map('strval', $fileMeta['updates']))), 0, 8);
-        $releasedAt = $fileMeta['releasedAt'] ?? $releasedAt;
-    }
-
-    if ($title === '') {
-        $title = "Platform Release v{$currentVer}";
-    }
-    if (empty($updates)) {
-        $updates = ["Updated platform release v{$currentVer}"];
-    }
-
-    return [
-        'version' => $currentVer,
-        'title' => $title,
-        'updates' => $updates,
-        'releasedAt' => $releasedAt
-    ];
+    return ['version' => $currentVer, 'title' => "Release v{$currentVer}", 'updates' => [], 'releasedAt' => ''];
 }
 
 // ==========================================================================
@@ -1509,9 +1449,18 @@ function oxyfitGetAppKey() {
         }
     }
 
-    // Last-resort derivation from config/database.php path + server build info
-    // so encryption still functions on read-only hosts without app_key.php.
-    return $cachedKey = hash('sha256', __DIR__ . '|' . (defined('SERVER_BUILD_ID') ? SERVER_BUILD_ID : 'oxyfit'), true);
+    // Read-only host without app_key.php: derive from database credentials, which are
+    // private and stable across releases (the build id is public and changes per release).
+    error_log('[oxyfit] config/app_key.php is unavailable; using a credential-derived fallback key. Set OXYFIT_APP_KEY.');
+    return $cachedKey = oxyfitFallbackAppKey();
+}
+
+function oxyfitFallbackAppKey(): string {
+    $parts = [__DIR__];
+    foreach (['DB_DRIVER', 'DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASS', 'SQLITE_FILE'] as $c) {
+        $parts[] = defined($c) ? (string)constant($c) : '';
+    }
+    return hash_hmac('sha256', implode("\0", $parts), 'oxyfit-fallback-app-key-v2', true);
 }
 
 function isEncryptedSecret($value) {
@@ -2440,7 +2389,7 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $terminology = resolveInstitutionTerminology($inst ?: [], $cfg);
     $enabledModules = resolveInstitutionEnabledModules($inst ?: [], $cfg);
     $currency = oxyfitSafeText($cfg['currency'] ?? ($inst['currency'] ?? 'INR'), 10) ?: 'INR';
-    $timezone = oxyfitSafeText($cfg['timezone'] ?? ($inst['timezone'] ?? 'Asia/Kolkata'), 64) ?: 'Asia/Kolkata';
+    $timezone = oxyfitSafeText(($inst['timezone'] ?? '') ?: ($cfg['timezone'] ?? 'Asia/Kolkata'), 64) ?: 'Asia/Kolkata';
     $locale = oxyfitSafeText($cfg['locale'] ?? ($inst['locale'] ?? 'en-IN'), 20) ?: 'en-IN';
 
     $bannerCfg = oxyfitNormalizeMainBannerConfig($effectiveCfg['mainBannerConfig'] ?? []);
@@ -2789,6 +2738,15 @@ function oxyfitSanitizeConfigUpdates(array $input, array $existing = [], $allowS
         if (!array_key_exists($key, $input)) continue;
         if (!is_scalar($input[$key]) && $input[$key] !== null) {
             $errors[] = "The value for {$key} must be text.";
+            continue;
+        }
+        if ($key === 'timezone') {
+            $tzRaw = trim((string)($input[$key] ?? ''));
+            if ($tzRaw === '' || !function_exists('oxyfitIsValidTimezone') || oxyfitIsValidTimezone($tzRaw)) {
+                $updates[$key] = $tzRaw;
+            } else {
+                $errors[] = 'Unknown time zone. Use an IANA identifier such as Asia/Kolkata or Europe/London.';
+            }
             continue;
         }
         $updates[$key] = oxyfitSafeText((string)($input[$key] ?? ''), $maxLen);

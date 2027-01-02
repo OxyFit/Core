@@ -30,7 +30,8 @@ function oxyfitDefaultPasswordPolicy(): array {
         'rootLoginRateLimit' => 5,
         'loginRateWindowSeconds' => 300,
         'mfaEnabledGlobally' => false,
-        'rootMfaRequired' => false,
+        'rootMfaRequired' => oxyfitMfaMandatoryByDefault(),
+        'privilegedMfaRequired' => oxyfitMfaMandatoryByDefault(),
         'sessionIdleSeconds' => defined('OXYFIT_SESSION_IDLE_SECONDS') ? (int)OXYFIT_SESSION_IDLE_SECONDS : 28800,
         'stepUpSeconds' => 900,
     ];
@@ -194,13 +195,20 @@ function oxyfitVerifyStoredPassword(string $plain, string $stored): bool {
  * Returns ['valid'=>bool, 'error'=>string|null, 'policy'=>array]
  */
 function validatePasswordAgainstPolicy(string $password, array $opts = [], ?PDO $db = null): array {
-    $policy = getPasswordPolicy($db);
+    // An explicit policy (the installer, before any database exists) avoids opening a connection.
+    $policy = (isset($opts['policy']) && is_array($opts['policy'])) ? $opts['policy'] : getPasswordPolicy($db);
     $forRoot = !empty($opts['forRoot']);
     $minLen = $forRoot ? (int)$policy['rootMinLength'] : (int)$policy['minLength'];
     $requireSpecial = $forRoot ? !empty($policy['rootRequireSpecial']) : !empty($policy['requireSpecial']);
 
     if (strlen($password) < $minLen) {
         return ['valid' => false, 'error' => "Password must be at least {$minLen} characters long.", 'policy' => $policy];
+    }
+    if (!function_exists('oxyfitIsKnownDevDefaultPassword')) {
+        require_once __DIR__ . '/localhost_dev.php';
+    }
+    if (oxyfitIsKnownDevDefaultPassword($password)) {
+        return ['valid' => false, 'error' => 'This is a development password and cannot be used. Choose a different password.', 'policy' => $policy];
     }
     if (!empty($policy['requireUpper']) && !preg_match('/[A-Z]/', $password)) {
         return ['valid' => false, 'error' => 'Password must include at least one uppercase letter.', 'policy' => $policy];
@@ -460,6 +468,50 @@ function oxyfitVerifyTotp(string $secret, string $code, int $window = 1): bool {
         }
     }
     return false;
+}
+
+/**
+ * Privileged accounts must use MFA on every deployed environment. Local development and automated
+ * test runs default to off so fixtures can sign in; a stored policy value always wins.
+ */
+function oxyfitMfaMandatoryByDefault(): bool {
+    $env = strtolower(trim((string)(getenv('OXYFIT_ENV') ?: ($_ENV['OXYFIT_ENV'] ?? ''))));
+    if (in_array($env, ['test', 'testing', 'ci', 'development', 'dev', 'local'], true)) return false;
+    if (in_array($env, ['production', 'prod', 'staging', 'live'], true)) return true;
+    return !(function_exists('oxyfitIsLocalDevelopmentEnvironment') && oxyfitIsLocalDevelopmentEnvironment());
+}
+
+/** 'root', 'admin' (tenant administrator or global manager) or null for accounts outside the MFA mandate. */
+function oxyfitPrivilegedMfaTier(array $user): ?string {
+    if (function_exists('isRootUser') && isRootUser($user)) return 'root';
+    $role = function_exists('normalizeRoleKey') ? normalizeRoleKey($user['role'] ?? '') : strtolower((string)($user['role'] ?? ''));
+    if (in_array($role, ['admin', 'global_manager'], true)) return 'admin';
+    if (function_exists('isTenantAdmin') && isTenantAdmin($user)) return 'admin';
+    return null;
+}
+
+function oxyfitMfaMandatoryFor(array $user, ?PDO $db = null): bool {
+    $tier = oxyfitPrivilegedMfaTier($user);
+    if ($tier === null) return false;
+    $policy = getPasswordPolicy($db);
+    return $tier === 'root' ? !empty($policy['rootMfaRequired']) : !empty($policy['privilegedMfaRequired']);
+}
+
+/** The account falls under the mandate but has not finished enrolling an authenticator yet. */
+function oxyfitMfaEnrolmentRequired(array $user, ?PDO $db = null): bool {
+    if (!empty($user['mfaEnabled']) && trim((string)($user['mfaSecret'] ?? '')) !== '') return false;
+    return oxyfitMfaMandatoryFor($user, $db);
+}
+
+/**
+ * Sessions of un-enrolled privileged accounts may only enrol, inspect their MFA state or sign out.
+ * Applies to API requests; page rendering stays available so the enrolment dialog can load.
+ */
+function oxyfitEnforceMfaEnrolmentGate(): void {
+    $path = $GLOBALS['OXYFIT_API_PATH'] ?? null;
+    if (!is_string($path)) return;
+    if (in_array($path, ['/account/mfa/status', '/account/mfa/setup', '/account/mfa/enable', '/logout', '/auth/logout', '/verify-session', '/csrf-token', '/public/form-token'], true)) return;
+    jsonError('Multi-factor authentication must be set up before this account can continue.', 403, ['code' => 'mfa_enrolment_required']);
 }
 
 function oxyfitUserRequiresMfa(array $user, ?PDO $db = null): bool {

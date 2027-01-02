@@ -1466,6 +1466,14 @@ function oxyfitDeploymentRunMigrations(PDO $pdo, array $catalog, array $opts = [
  * Installation state detection (multi-signal, ambiguous stops for review)
  * ========================================================================= */
 
+/** Higher of two semantic versions; empty strings are ignored. */
+function oxyfitDeploymentHigherVersion(string $a, string $b): string {
+    $a = trim($a); $b = trim($b);
+    if ($a === '') return $b;
+    if ($b === '') return $a;
+    return version_compare($a, $b, '>=') ? $a : $b;
+}
+
 function oxyfitDeploymentStateLabels(): array {
     return [
         'not_installed' => ['Fresh installation', 'No existing installation was found. The setup wizard can create a new installation safely.'],
@@ -1476,6 +1484,7 @@ function oxyfitDeploymentStateLabels(): array {
         'upgrade_completed' => ['Upgrade completed', 'The latest deployment completed successfully and all migrations are applied.'],
         'upgrade_failed' => ['Upgrade failed', 'The last deployment failed before completing and was safely stopped or rolled back. No partial database state remains; you can retry after review.'],
         'recovery_required' => ['Recovery required', 'A deployment or migration was interrupted or left partial changes. Automatic changes are blocked until an administrator reviews recovery options.'],
+        'version_mismatch' => ['Code older than database', 'The deployed code is older than the version recorded in the database (a file rollback or partial restore). Automatic upgrades are paused; deploy a package at or above the recorded version, or roll back the database through a verified backup.'],
         'ambiguous' => ['Conflicting installation state', 'Independent installation checks disagree. Automatic installation or upgrade is blocked until an administrator verifies which installation and database are authoritative.'],
     ];
 }
@@ -1608,6 +1617,8 @@ function oxyfitDeploymentDetectState(array $opts = []): array {
         } else {
             $state = $lastRunStatus === 'failed' ? 'upgrade_failed' : 'upgrade_available';
         }
+    } elseif ((string)$releaseMeta['appVersion'] !== '' && $installMeta['recordedAppVersion'] !== '' && version_compare($releaseMeta['appVersion'], $installMeta['recordedAppVersion'], '<')) {
+        $state = 'version_mismatch';
     } elseif ($lastRunStatus === 'failed') {
         $state = 'upgrade_failed';
     } elseif ((string)$releaseMeta['appVersion'] !== '' && $installMeta['recordedAppVersion'] !== '' && version_compare($releaseMeta['appVersion'], $installMeta['recordedAppVersion'], '>')) {
@@ -1632,7 +1643,7 @@ function oxyfitDeploymentDetectState(array $opts = []): array {
         $message .= ' ' . (string)$conn['error'];
     }
 
-    $safeToUpgrade = in_array($state, ['existing_installation', 'upgrade_available', 'upgrade_completed', 'upgrade_failed'], true)
+    $safeToUpgrade = in_array($state, ['existing_installation', 'upgrade_available', 'upgrade_completed', 'upgrade_failed', 'version_mismatch'], true)
         && $releaseMeta['valid']
         && empty($catalogErrors);
     $safeToInstallFresh = ($state === 'not_installed');
@@ -1643,13 +1654,14 @@ function oxyfitDeploymentDetectState(array $opts = []): array {
         'message' => $message,
         'safeToInstallFresh' => $safeToInstallFresh,
         'safeToUpgrade' => $safeToUpgrade,
-        'requiresAdminReview' => in_array($state, ['ambiguous', 'installation_incomplete', 'recovery_required'], true),
+        'requiresAdminReview' => in_array($state, ['ambiguous', 'installation_incomplete', 'recovery_required', 'version_mismatch'], true),
         'checks' => $checks,
         'versions' => [
             'appVersion' => $releaseMeta['appVersion'] ?: (defined('APP_VERSION') ? (string)APP_VERSION : ''),
             'releaseVersion' => $releaseMeta['releaseVersion'],
             'ecosystemRelease' => $releaseMeta['ecosystemRelease'],
             'recordedAppVersion' => $installMeta['recordedAppVersion'],
+            'effectiveVersion' => oxyfitDeploymentHigherVersion((string)($releaseMeta['appVersion'] ?: (defined('APP_VERSION') ? APP_VERSION : '')), $installMeta['recordedAppVersion']),
             'schemaVersion' => $installMeta['recordedSchemaVersion'],
             'dbDriver' => $driver,
         ],
@@ -2373,7 +2385,7 @@ function oxyfitDeploymentPrepareStagedUpload(string $uploadId, array $opts = [])
     $state = oxyfitDeploymentDetectState($opts);
     $validation = oxyfitDeploymentValidateZipArchive($zipPath, array_merge($opts, [
         'uploadId' => $uploadId,
-        'currentVersion' => (string)($state['versions']['appVersion'] ?? ''),
+        'currentVersion' => (string)($state['versions']['effectiveVersion'] ?? ($state['versions']['appVersion'] ?? '')),
     ]));
     if (!$validation['ok']) return ['ok' => false, 'errors' => $validation['errors'], 'validation' => $validation, 'stageDir' => null];
     $stageDir = oxyfitDeploymentStoragePath('staging/' . $uploadId . '/release', $opts);
@@ -2405,7 +2417,7 @@ function oxyfitDeploymentPreviewUpload(string $uploadId, array $opts = []): arra
     $zipPath = oxyfitDeploymentStoragePath('uploads/' . $uploadId . '.zip', $opts);
     if (!is_file($zipPath)) return ['ok' => false, 'errors' => ['Uploaded release ZIP is no longer present.']];
     $state = oxyfitDeploymentDetectState($opts);
-    $validation = oxyfitDeploymentValidateZipArchive($zipPath, array_merge($opts, ['uploadId' => $uploadId, 'currentVersion' => (string)($state['versions']['appVersion'] ?? '')]));
+    $validation = oxyfitDeploymentValidateZipArchive($zipPath, array_merge($opts, ['uploadId' => $uploadId, 'currentVersion' => (string)($state['versions']['effectiveVersion'] ?? ($state['versions']['appVersion'] ?? ''))]));
     if (!$validation['ok']) return ['ok' => false, 'errors' => $validation['errors'], 'validation' => $validation, 'state' => $state];
     $stageDir = oxyfitDeploymentStoragePath('staging/' . $uploadId . '/release', $opts);
     if (is_dir($stageDir)) oxyfitDeploymentRemoveTree($stageDir);
@@ -4241,7 +4253,7 @@ function oxyfitDeploymentRootUploader(string $uploadId, array $opts = []): ?arra
  */
 function oxyfitDeploymentAutoUpgrade(array $opts = []): array {
     $state = oxyfitDeploymentDetectState($opts);
-    $current = (string)($state['versions']['appVersion'] ?? '');
+    $current = (string)($state['versions']['effectiveVersion'] ?? ($state['versions']['appVersion'] ?? ''));
     if (!empty($state['activeLock'])) {
         return ['ok' => false, 'status' => 'skipped', 'autoUpgrade' => true, 'message' => 'A deployment is already in progress.'];
     }

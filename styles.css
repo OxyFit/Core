@@ -897,24 +897,48 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
-/* Header search: calm bordered field with a single brand focus ring. */
+/* Header search: slow-moving rainbow border with a faint halo; focus intensifies the glow. */
 .modern-search-wrapper {
+  --oxy-search-rainbow: linear-gradient(90deg, #4285f4, #9b72cb, #d96570, #f4b400, #34a853, #4285f4, #9b72cb, #d96570, #f4b400, #34a853, #4285f4);
   position: relative;
   min-width: 0;
   max-width: 28rem;
   width: 100%;
-  padding: 0;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  background: #ffffff;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  isolation: isolate;
+  padding: 1.5px;
+  border-radius: 11px;
+  background: var(--oxy-search-rainbow);
+  background-size: 200% 100%;
+  animation: oxySearchRainbow 12s linear infinite;
 }
-.modern-search-wrapper:focus-within,
-.modern-search-wrapper.is-active {
-  border-color: #DA092D;
-  box-shadow: 0 0 0 3px rgba(218, 9, 45, 0.14);
+.modern-search-wrapper::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: inherit;
+  background: inherit;
+  background-size: 200% 100%;
+  animation: inherit;
+  filter: blur(8px);
+  opacity: 0.18;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 0.35s ease, inset 0.35s ease, filter 0.35s ease;
 }
-.modern-search-wrapper::after { content: none; }
+.modern-search-wrapper:focus-within::after,
+.modern-search-wrapper.is-active::after { opacity: 0.6; inset: -3px; filter: blur(12px); }
+@keyframes oxySearchRainbow {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modern-search-wrapper, .modern-search-wrapper::after { animation: none; }
+  .modern-search-wrapper::after { transition: none; }
+}
+@media (forced-colors: active) {
+  .modern-search-wrapper { background: CanvasText; }
+  .modern-search-wrapper::after { display: none; }
+}
 .modern-search-wrapper input { display: block; border: 0 !important; background-color: #fff !important; border-radius: 10px !important; }
 .modern-search-wrapper input:focus { outline: none; box-shadow: none !important; }
 .modern-search-input {
@@ -2070,23 +2094,7 @@ button.oxy-btn-primary.is-saving {
 
 /* Mobile header fit: keep brand, search, admissions and profile readable on narrow phones */
 @media (max-width: 767px) {
-  /* Mobile search uses a calm single-border field instead of the desktop gradient wrapper */
-  .modern-search-wrapper {
-    background: transparent;
-    animation: none;
-    padding: 0;
-    min-width: 0;
-  }
-  .modern-search-wrapper::after { display: none; }
-  .modern-search-wrapper input {
-    border: 1px solid #e2e8f0 !important;
-    background-color: #f1f5f9 !important;
-  }
-  .modern-search-wrapper input:focus {
-    border-color: #DA092D !important;
-    background-color: #ffffff !important;
-    box-shadow: 0 0 0 3px rgba(218, 9, 45, 0.12) !important;
-  }
+  .modern-search-wrapper { min-width: 0; }
 }
 @media (max-width: 479px) {
   header.md\:hidden { gap: 6px; padding-left: 8px; padding-right: 8px; }

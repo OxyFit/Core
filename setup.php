@@ -245,6 +245,45 @@ function setup_require_root_or_deny(bool $htmlDeny = false) {
     exit;
 }
 
+/** Exclusive, non-blocking lock so concurrent or repeated submissions cannot install twice. */
+function setup_acquire_install_lock() {
+    $path = rtrim(sys_get_temp_dir(), '/\\') . '/oxyfit_setup_' . hash('sha256', __DIR__) . '.lock';
+    $fh = @fopen($path, 'c');
+    if (!$fh) return true;
+    if (!flock($fh, LOCK_EX | LOCK_NB)) { fclose($fh); return false; }
+    $GLOBALS['__oxyfit_setup_lock_handle'] = $fh;
+    return $fh;
+}
+
+/** Post-install verification derived from the installed state (never assumed). */
+function setup_build_verification(PDO $pdo, array $postAudit, array $migrations, array $credChecks, string $orgName, string $timezone, string $siteBase, string $configFile, string $lockFile): array {
+    $cfg = function (string $key) use ($pdo): string {
+        try {
+            $st = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ? LIMIT 1");
+            $st->execute([$key]);
+            return trim((string)$st->fetchColumn());
+        } catch (Throwable $e) { return ''; }
+    };
+    $missingT = count((array)($postAudit['missingTables'] ?? []));
+    $missingC = count((array)($postAudit['missingColumns'] ?? []));
+    $installedVer = $cfg('app_version_installed');
+    $inst = [];
+    try {
+        $inst = $pdo->query("SELECT name, timezone FROM institutions WHERE id = 'inst_default' LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+    } catch (Throwable $e) {}
+    $accountsOk = !empty($credChecks) && count(array_filter($credChecks, fn($c) => !empty($c['found']) && !empty($c['passwordMatches']) && !empty($c['active']))) === count($credChecks);
+    return [
+        ['label' => 'Database schema', 'ok' => $missingT === 0 && $missingC === 0, 'detail' => (int)($postAudit['existingCount'] ?? 0) . " tables present; {$missingT} missing tables, {$missingC} missing columns"],
+        ['label' => 'Migration registry', 'ok' => !empty($migrations['success']), 'detail' => 'Schema ' . ((string)($migrations['schemaVersionAfter'] ?? '') ?: 'not recorded')],
+        ['label' => 'Installed version recorded', 'ok' => $installedVer !== '' && $installedVer === trim((string)@file_get_contents(__DIR__ . '/version.txt')), 'detail' => $installedVer !== '' ? 'v' . $installedVer : 'not recorded'],
+        ['label' => 'Built-in accounts', 'ok' => $accountsOk, 'detail' => $accountsOk ? 'root and admin exist, are active and accept their passwords' : 'account verification failed'],
+        ['label' => 'Organization', 'ok' => ($inst['name'] ?? '') === $orgName, 'detail' => ($inst['name'] ?? '?') . ' · ' . (($inst['timezone'] ?? '') ?: ($timezone ?: 'default timezone'))],
+        ['label' => 'Application URL', 'ok' => $cfg('appBaseUrl') === rtrim($siteBase, '/'), 'detail' => $siteBase],
+        ['label' => 'Configuration file', 'ok' => is_file($configFile), 'detail' => 'config/database.php'],
+        ['label' => 'Setup closed', 'ok' => is_file($lockFile) && setup_is_installed(), 'detail' => 'installation lock written; this page now redirects to sign-in'],
+    ];
+}
+
 function setup_action_json(array $payload, int $code = 200): void {
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
@@ -605,6 +644,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'fix_perms') {
 // Action: AJAX DB Connection Test + Codebase Table/Column Inspection
 if (isset($_GET['action']) && $_GET['action'] === 'test_db') {
     setup_require_root_or_deny();
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') setup_action_json(['success' => false, 'error' => 'POST required.'], 405);
+    if (empty($_SESSION['setup_csrf_token']) || !hash_equals((string)$_SESSION['setup_csrf_token'], (string)($_POST['csrf_token'] ?? ''))) {
+        setup_action_json(['success' => false, 'error' => 'Security token mismatch. Refresh the page and try again.'], 403);
+    }
     header('Content-Type: application/json');
     require_once __DIR__ . '/includes/migrations.php';
 
@@ -843,6 +886,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     }
     if ($provision['adminPassword'] !== '' && strlen($provision['adminPassword']) < 8) {
         setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to generate a temporary password).'], 400);
+    }
+    foreach (['rootPassword', 'adminPassword'] as $pwKey) {
+        if ($provision[$pwKey] !== '' && oxyfitIsKnownDevDefaultPassword($provision[$pwKey])) {
+            setup_action_json(['success' => false, 'error' => 'A development password cannot be used for a built-in account. Choose a different password.'], 400);
+        }
     }
     if ($provision['appBaseUrl'] !== '' && function_exists('oxyfitValidateSetupHost')) {
         $urlCheck = oxyfitValidateSetupHost($provision['appBaseUrl'], $provision['isDemo']);
@@ -1482,14 +1530,27 @@ $reservedDefaults = oxyfitReservedAccountDefaults();
 // at first sign-in. No account form fields are collected.
 $rootName = $reservedDefaults['root']['name'];
 $rootEmail = $reservedDefaults['root']['email'];
-$rootPass = getEnvCredential('OXYFIT_ROOT_PASSWORD') ?: oxyfitGenerateInitialPassword();
+// A development password supplied through the environment would be refused at sign-in on any
+// non-local host, so it is replaced by a generated one (delivered in the credentials download).
+$setupEnvPass = static function (string $key): string {
+    $v = (string)getEnvCredential($key);
+    return ($v !== '' && !oxyfitIsKnownDevDefaultPassword($v)) ? $v : oxyfitGenerateInitialPassword();
+};
+$rootPass = $setupEnvPass('OXYFIT_ROOT_PASSWORD');
 $adminName = $reservedDefaults['admin']['name'];
 $adminEmail = $reservedDefaults['admin']['email'];
-$adminPass = getEnvCredential('OXYFIT_ADMIN_PASSWORD') ?: oxyfitGenerateInitialPassword();
-// Organisation/tenant and module selection sections are not part of first-run setup.
-// Fresh installs always start with the standard OxyFit default organisation and
-// category defaults; these can still be refined later in Administration settings.
-$orgName = 'OxyFit';
+$adminPass = $setupEnvPass('OXYFIT_ADMIN_PASSWORD');
+// Administrator step: either the installer sets both passwords now, or one-time passwords are
+// generated and delivered through the credentials download (changed at first sign-in).
+$accountMode = (($_POST['account_mode'] ?? '') === 'set') ? 'set' : 'generate';
+$postedRootEmail = trim((string)($_POST['root_email'] ?? ''));
+$postedAdminEmail = trim((string)($_POST['admin_email'] ?? ''));
+$postedRootPass = (string)($_POST['root_password'] ?? '');
+$postedRootPass2 = (string)($_POST['root_password_confirm'] ?? '');
+$postedAdminPass = (string)($_POST['admin_password'] ?? '');
+$postedAdminPass2 = (string)($_POST['admin_password_confirm'] ?? '');
+// Organization step. Category defaults apply; modules can be refined later in Administration.
+$orgName = trim((string)($_POST['org_name'] ?? ''));
 $orgCode = '';
 $businessCategory = 'gym_fitness';
 $cronInterval = $_POST['cron_interval'] ?? '5';
@@ -1523,27 +1584,69 @@ $brandingInputs = [
     'bg' => ['data' => (string)($_POST['brand_bg_data'] ?? ''), 'url' => trim((string)($_POST['brand_bg_url'] ?? ''))],
 ];
 
+$errorStep = 6;
+if ($orgName === '') $orgName = $appTitle !== '' ? $appTitle : 'OxyFit';
+$accountError = '';
+if ($accountMode === 'set') {
+    require_once __DIR__ . '/includes/security_policy.php';
+    if ($postedRootEmail !== '' && !filter_var($postedRootEmail, FILTER_VALIDATE_EMAIL)) {
+        $accountError = 'Enter a valid email address for the platform administrator (ROOT).';
+    } elseif ($postedAdminEmail !== '' && !filter_var($postedAdminEmail, FILTER_VALIDATE_EMAIL)) {
+        $accountError = 'Enter a valid email address for the administrator.';
+    } elseif ($postedRootPass === '' || $postedAdminPass === '') {
+        $accountError = 'Enter a password for both the platform administrator (ROOT) and the administrator, or choose generated one-time passwords.';
+    } elseif (!hash_equals($postedRootPass, $postedRootPass2)) {
+        $accountError = 'The platform administrator (ROOT) passwords do not match.';
+    } elseif (!hash_equals($postedAdminPass, $postedAdminPass2)) {
+        $accountError = 'The administrator passwords do not match.';
+    } elseif (hash_equals($postedRootPass, $postedAdminPass)) {
+        $accountError = 'Use different passwords for the platform administrator (ROOT) and the administrator.';
+    } else {
+        $rootPolicy = validatePasswordAgainstPolicy($postedRootPass, ['forRoot' => true, 'username' => 'root', 'email' => $postedRootEmail, 'policy' => oxyfitDefaultPasswordPolicy()]);
+        $adminPolicy = validatePasswordAgainstPolicy($postedAdminPass, ['username' => 'admin', 'email' => $postedAdminEmail, 'policy' => oxyfitDefaultPasswordPolicy()]);
+        if (empty($rootPolicy['valid'])) $accountError = 'Platform administrator (ROOT) password: ' . $rootPolicy['error'];
+        elseif (empty($adminPolicy['valid'])) $accountError = 'Administrator password: ' . $adminPolicy['error'];
+    }
+    if ($accountError === '') {
+        $rootPass = $postedRootPass;
+        $adminPass = $postedAdminPass;
+        if ($postedRootEmail !== '') $rootEmail = $postedRootEmail;
+        if ($postedAdminEmail !== '') $adminEmail = $postedAdminEmail;
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $postedCsrf = $_POST['csrf_token'] ?? '';
     if (!hash_equals($_SESSION['setup_csrf_token'], $postedCsrf)) {
         $error = 'Security Token Mismatch. Please refresh the page and try again.';
+        $errorStep = 1;
     } elseif (!$allRequirementsPassed) {
-        $error = 'Step 0 prerequisite or directory permission checks failed. Please fix permissions before continuing.';
+        $error = 'Environment prerequisite or directory permission checks failed. Please fix permissions before continuing.';
+        $errorStep = 2;
     } elseif ($setupBlocked) {
         $error = $setupPreStatePublic['label'] . ': ' . $setupPreStatePublic['message'] . ' Fresh installation is blocked to protect existing or incomplete installations. Existing installations must be upgraded through the verified Deployment workflow, and review states need an administrator to resolve them first.';
+        $errorStep = 3;
     } elseif ($dbDriver === 'sqlite' && $sqliteFileInput === null) {
         $error = 'SQLite database file must be a .sqlite file inside the application root directory.';
+        $errorStep = 3;
     } elseif ($dbDriver === 'mysql' && (empty($dbHost) || empty($dbName) || empty($dbUser))) {
-        $error = 'Step 1 requires DB Host, DB Name, and DB Username.';
-    } elseif ($appTitle !== '' && strlen($appTitle) > 120) {
-        $error = 'Application title must be 120 characters or fewer.';
+        $error = 'The database step requires DB Host, DB Name, and DB Username.';
+        $errorStep = 3;
+    } elseif (strlen($orgName) > 120 || ($appTitle !== '' && strlen($appTitle) > 120)) {
+        $error = 'Organization name and application title must be 120 characters or fewer.';
+        $errorStep = 4;
     } elseif ($appTimezone !== '' && !in_array($appTimezone, timezone_identifiers_list(), true)) {
         $error = 'Please choose a valid application timezone.';
+        $errorStep = 4;
     } elseif (empty($appBaseUrlCheck['valid'])) {
         $error = (string)($appBaseUrlCheck['error'] ?: 'Application Base URL is required. Enter the production FQDN where this OxyFit installation will run.');
         if (stripos($error, 'Is this a demo?') === false) {
             $error .= ' If this is the demo workspace hosted at https://demo.oxyfit.app, tick "Is this a demo?".';
         }
+        $errorStep = 4;
+    } elseif ($accountError !== '') {
+        $error = $accountError;
+        $errorStep = 5;
     } else {
         $appBaseUrl = (string)$appBaseUrlCheck['url'];
         // Validate optional branding inputs up front (before touching the database).
@@ -1590,6 +1693,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($brandingError !== '') {
             $error = $brandingError;
+            $errorStep = 4;
+        } elseif (!($setupInstallLock = setup_acquire_install_lock())) {
+            $error = 'Another installation request is already running for this application. Wait for it to finish, then reload this page.';
+        } elseif (setup_is_installed()) {
+            $error = 'OxyFit has already been installed. Setup is closed; sign in to the portal instead.';
         } else {
         try {
             $dbPortValue = preg_replace('/[^0-9]/', '', $dbPort) ?: '3306';
@@ -1770,8 +1878,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'adminName' => $adminName,
                 'adminEmail' => $adminEmail,
                 'forceReset' => true,
-                'requireChange' => true,
-                'requireRootChange' => true,
+                'requireChange' => $accountMode !== 'set',
+                'requireRootChange' => $accountMode !== 'set',
                 'customerInstall' => true,
             ]);
 
@@ -1934,13 +2042,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'username' => $reservedDefaults['root']['username'],
                     'name' => $rootName,
                     'email' => $rootEmail,
-                    'password' => $rootPass
+                    'password' => $accountMode === 'set' ? '' : $rootPass,
+                    'passwordSetByInstaller' => $accountMode === 'set'
                 ],
                 'defaultAdminAccount' => [
                     'username' => $reservedDefaults['admin']['username'],
                     'name' => $adminName,
                     'email' => $adminEmail,
-                    'password' => $adminPass
+                    'password' => $accountMode === 'set' ? '' : $adminPass,
+                    'passwordSetByInstaller' => $accountMode === 'set'
                 ],
                 'credentialsVerified' => true,
                 'brandingApplied' => $brandingApplied
@@ -2024,6 +2134,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $displaySummary['cron']['secret'] = $installSummary['cron']['secret'] !== '' ? '••••••••' : '';
             $installSummary = $displaySummary;
 
+            $installSummary['verification'] = setup_build_verification($pdo, $postAudit, $setupMigrations, $credChecks, $orgName, $appTimezone, $siteBase, $configFile, $lockFile);
+
             $success = "Installation Completed! Database verified ({$postAudit['existingCount']} tables ready) and both built-in administrator accounts were provisioned and verified." . ($isDemoSetup ? ' Explicit demo installation confirmed for https://demo.oxyfit.app.' : '') . ($demoImport ? ' ' . $demoSummary['message'] : '');
         } catch (Throwable $t) {
             $error = "Installation Error: " . $t->getMessage();
@@ -2064,6 +2176,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .setup-step[data-state="future"] .setup-step-head { opacity: .88; }
     .setup-step[data-state="future"] .setup-step-head:hover { opacity: 1; }
     .eco-panel[hidden] { display: none !important; }
+    .setup-panel[hidden], #btn-submit[hidden], #setup-next[hidden] { display: none !important; }
+    [id^="summary-"] { min-width: 0; overflow-wrap: anywhere; }
+    [id^="summary-"] + *, .flex > span + [id^="summary-"] { flex: 1 1 auto; }
+    .setup-wiz-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+    .setup-wiz-step { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; border-radius: 10px; border: 1px solid #E2E8F0; background: #fff; color: #64748B; font-size: 11px; font-weight: 600; cursor: pointer; min-height: 44px; }
+    .setup-wiz-step:focus-visible { outline: 2px solid #DA092D; outline-offset: 2px; }
+    .setup-wiz-num { width: 24px; height: 24px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: #F1F5F9; color: #475569; font-size: 11px; font-weight: 700; }
+    .setup-wiz-step[aria-current="step"] { border-color: #FECACA; color: #0F172A; box-shadow: 0 6px 18px rgba(218, 9, 45, .08); }
+    .setup-wiz-step[aria-current="step"] .setup-wiz-num { background: #DA092D; color: #fff; }
+    .setup-wiz-step[data-done="1"] .setup-wiz-num { background: #059669; color: #fff; }
+    .setup-wiz-step[disabled] { cursor: not-allowed; opacity: .6; }
+    @media (max-width: 640px) { .setup-wiz-name { display: none; } .setup-wiz-step[aria-current="step"] .setup-wiz-name { display: inline; } }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col justify-between p-3 sm:p-4 md:p-8 overflow-x-hidden">
@@ -2076,6 +2200,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   $selectedTz = ($appTimezone !== '' && in_array($appTimezone, timezone_identifiers_list(), true))
       ? $appTimezone
       : 'Asia/Kolkata';
+  require_once __DIR__ . '/includes/security_policy.php';
+  $setupPolicy = oxyfitDefaultPasswordPolicy();
+  $setupPolicyHint = 'at least ' . (int)$setupPolicy['minLength'] . ' characters (' . (int)$setupPolicy['rootMinLength'] . ' for the platform administrator)'
+      . (!empty($setupPolicy['requireUpper']) ? ', an upper-case letter' : '') . (!empty($setupPolicy['requireLower']) ? ', a lower-case letter' : '')
+      . (!empty($setupPolicy['requireDigit']) ? ', a number' : '') . (!empty($setupPolicy['requireSpecial']) ? ', a symbol' : '') . '.';
   ?>
 
   <header class="max-w-5xl mx-auto w-full flex items-center justify-between py-4 border-b border-slate-200 mb-6">
@@ -2457,16 +2586,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <p class="text-xs text-emerald-800 font-medium"><?= htmlspecialchars($success) ?></p>
           </div>
 
+          <?php if (!empty($installSummary['verification'])): ?>
+          <div class="bg-white p-4 rounded-[12px] border border-emerald-200 text-xs">
+            <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1 mb-2">Verification</div>
+            <ul class="grid grid-cols-1 sm:grid-cols-2 gap-2" id="setup-verification">
+              <?php foreach ($installSummary['verification'] as $v): ?>
+                <li class="flex items-start gap-2 p-2.5 rounded-[10px] border <?= !empty($v['ok']) ? 'border-emerald-200 bg-emerald-50/60' : 'border-red-200 bg-red-50' ?>" data-ok="<?= !empty($v['ok']) ? '1' : '0' ?>">
+                  <span class="material-symbols-outlined text-[16px] <?= !empty($v['ok']) ? 'text-emerald-600' : 'text-red-600' ?>"><?= !empty($v['ok']) ? 'check_circle' : 'error' ?></span>
+                  <span><strong class="block text-slate-900"><?= htmlspecialchars($v['label']) ?></strong><span class="text-slate-600"><?= htmlspecialchars($v['detail']) ?></span></span>
+                </li>
+              <?php endforeach; ?>
+            </ul>
+            <div class="mt-3"><a href="./" class="inline-flex items-center gap-1.5 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-[12px]"><span class="material-symbols-outlined text-sm">login</span><span>Go to sign-in</span></a></div>
+          </div>
+          <?php endif; ?>
+
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs bg-white p-4 rounded-[12px] border border-emerald-200">
             <div class="space-y-1.5">
               <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Built-in Accounts (Auto-Provisioned)</div>
               <div>Platform administrator username: <strong class="font-mono text-red-600">root</strong> · name: <strong>ROOT</strong></div>
-              <div>Platform administrator password: <strong class="font-mono text-red-600"><?= htmlspecialchars($installSummary['rootAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
+              <div>Platform administrator password: <strong class="font-mono text-red-600"><?= !empty($installSummary['rootAccount']['passwordSetByInstaller']) ? 'set during setup' : htmlspecialchars($installSummary['rootAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
               <div>Name: <strong><?= htmlspecialchars($installSummary['rootAccount']['name']) ?></strong></div>
               <div>Email: <strong class="font-mono"><?= $installSummary['rootAccount']['email'] !== '' ? htmlspecialchars($installSummary['rootAccount']['email']) : '<span class="text-slate-400">(none provided)</span>' ?></strong></div>
               <div class="pt-1 mt-2 border-t border-slate-100">Administrator username: <strong class="font-mono">admin</strong> · name: <strong>Administrator</strong></div>
-              <div>Administrator password: <strong class="font-mono text-amber-600"><?= htmlspecialchars($installSummary['defaultAdminAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
-              <div class="text-[11px] text-slate-500 pt-1">Passwords are masked here for safety. Use <strong>Download Backup</strong> below to save the full credentials; the download link is one-time and expires in 15 minutes.</div>
+              <div>Administrator password: <strong class="font-mono text-amber-600"><?= !empty($installSummary['defaultAdminAccount']['passwordSetByInstaller']) ? 'set during setup' : htmlspecialchars($installSummary['defaultAdminAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
+              <div class="text-[11px] text-slate-500 pt-1"><?= !empty($installSummary['rootAccount']['passwordSetByInstaller']) ? 'You chose both passwords in the Administrator step; they are not shown or included in the backup file.' : 'One-time passwords are masked here. Use <strong>Download Backup</strong> below to save them (one-time link, expires in 15 minutes); both must be changed at first sign-in.' ?></div>
             </div>
             <div class="space-y-1.5">
               <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Installation Summary</div>
@@ -2825,51 +2969,67 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
       <?php else: ?>
 
-        <div class="mb-5 p-4 rounded-[12px] bg-slate-50 border border-slate-200 text-xs space-y-2">
-          <div class="font-bold text-slate-900 flex items-center gap-2">
-            <span class="material-symbols-outlined text-red-600 text-lg">rocket_launch</span>
-            <span>First-time installation — empty database only</span>
-          </div>
-          <p class="text-slate-600">This setup provisions a brand-new OxyFit installation on an empty database. Existing databases are never overwritten. If OxyFit tables or data already exist, use <strong>Safe Repair</strong> (non-destructive: adds only missing tables/columns, creates a verified backup first and preserves all data) or <strong>Recover &amp; Link</strong> when only the config/lock files are missing.</p>
-        </div>
-
-        <form method="POST" id="setup-form" autocomplete="off" class="space-y-6" novalidate>
+        <form method="POST" id="setup-form" autocomplete="off" novalidate data-initial-step="<?= (int)($error !== '' ? $errorStep : 1) ?>">
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>" />
 
-          <!-- ENVIRONMENT CHECK (WELCOME + PREREQUISITES) -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
+          <nav aria-label="Setup progress" class="mb-6">
+            <ol class="setup-wiz-steps">
+            <li><button type="button" class="setup-wiz-step" data-goto="1" aria-controls="setup-panel-1"><span class="setup-wiz-num">1</span><span class="setup-wiz-name">Welcome</span></button></li>
+            <li><button type="button" class="setup-wiz-step" data-goto="2" aria-controls="setup-panel-2"><span class="setup-wiz-num">2</span><span class="setup-wiz-name">Environment</span></button></li>
+            <li><button type="button" class="setup-wiz-step" data-goto="3" aria-controls="setup-panel-3"><span class="setup-wiz-num">3</span><span class="setup-wiz-name">Database</span></button></li>
+            <li><button type="button" class="setup-wiz-step" data-goto="4" aria-controls="setup-panel-4"><span class="setup-wiz-num">4</span><span class="setup-wiz-name">Organization</span></button></li>
+            <li><button type="button" class="setup-wiz-step" data-goto="5" aria-controls="setup-panel-5"><span class="setup-wiz-num">5</span><span class="setup-wiz-name">Administrator</span></button></li>
+            <li><button type="button" class="setup-wiz-step" data-goto="6" aria-controls="setup-panel-6"><span class="setup-wiz-num">6</span><span class="setup-wiz-name">Verification</span></button></li>
+            </ol>
+          </nav>
+
+          <div id="setup-step-error" class="hidden mb-4 p-3.5 rounded-[12px] bg-red-50 border border-red-200 text-red-800 text-xs font-semibold" role="alert" aria-live="assertive"></div>
+
+          <!-- STEP 1: WELCOME -->
+          <section class="setup-panel space-y-4" id="setup-panel-1" data-step="1" aria-labelledby="setup-panel-1-title">
+            <div class="border-b border-slate-100 pb-3">
+              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2" tabindex="-1" id="setup-panel-1-title">
+                <span class="material-symbols-outlined text-red-600 text-xl">waving_hand</span>
+                <span>Welcome to OxyFit</span>
+              </h2>
+              <p class="text-xs text-slate-500">This wizard installs OxyFit on an empty database in six short steps. Nothing is written until you confirm on the last step.</p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
+                <span class="material-symbols-outlined text-red-600 text-xl">checklist</span>
+                <div class="font-bold text-slate-900 mt-1.5">What you need</div>
+                <p class="text-slate-500 mt-1 text-[11px]">MySQL or MariaDB credentials (or use SQLite), your organization name and timezone, and the production address (FQDN) this installation will run on. Email (SMTP) is not needed now; configure it later in Administration.</p>
+              </div>
+              <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
+                <span class="material-symbols-outlined text-red-600 text-xl">security</span>
+                <div class="font-bold text-slate-900 mt-1.5">Built-in accounts</div>
+                <p class="text-slate-500 mt-1 text-[11px]">The platform administrator (<code>root</code>) and administrator (<code>admin</code>) are created for you. Set their passwords in the Administrator step, or let setup generate one-time passwords that must be changed at first sign-in.</p>
+              </div>
+              <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
+                <span class="material-symbols-outlined text-red-600 text-xl">lock</span>
+                <div class="font-bold text-slate-900 mt-1.5">Safe by design</div>
+                <p class="text-slate-500 mt-1 text-[11px]">Existing databases are never overwritten. After installation setup locks itself and only an authenticated platform administrator can reopen its maintenance console.</p>
+              </div>
+            </div>
+            <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
+              Already have OxyFit data in this database? Continue to the Database step: setup detects it and offers <strong>Safe Repair</strong> (adds only missing tables and columns after a verified backup) or <strong>Recover &amp; Link</strong> (restores missing configuration files) instead of installing over it.
+            </div>
+          </section>
+
+          <!-- STEP 2: ENVIRONMENT -->
+          <section class="setup-panel space-y-4" id="setup-panel-2" data-step="2" aria-labelledby="setup-panel-2-title" hidden>
             <div class="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2" tabindex="-1" id="setup-panel-2-title">
                   <span class="material-symbols-outlined text-red-600 text-xl">fact_check</span>
-                  <span>Environment Check</span>
+                  <span>Environment</span>
                 </h2>
-                <p class="text-xs text-slate-500">Welcome to OxyFit. Verify PHP extensions and writable directories before configuring database access. Complete the sections below and click Install &amp; Finish on this single page.</p>
+                <p class="text-xs text-slate-500">PHP version, extensions and writable folders. Every check must pass before continuing.</p>
               </div>
               <button type="button" onclick="attemptFixPermissions()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5 shrink-0">
                 <span class="material-symbols-outlined text-sm">build</span>
                 <span>Create &amp; Fix Permissions</span>
               </button>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
-                <span class="material-symbols-outlined text-red-600 text-xl">security</span>
-                <div class="font-bold text-slate-900 mt-1.5">Built-in accounts auto-created</div>
-                <p class="text-slate-500 mt-1 text-[11px]">Platform administrator (<code>root</code>, name <strong>ROOT</strong>) and administrator (<code>admin</code>, name <strong>Administrator</strong>) are provisioned automatically with permanent identities and verified before finishing.</p>
-              </div>
-              <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
-                <span class="material-symbols-outlined text-red-600 text-xl">save</span>
-                <div class="font-bold text-slate-900 mt-1.5">Single-page setup</div>
-                <p class="text-slate-500 mt-1 text-[11px]">All setup sections are on one page. Passwords and secrets are submitted only when you install and are never stored in the browser.</p>
-              </div>
-              <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200">
-                <span class="material-symbols-outlined text-red-600 text-xl">lock</span>
-                <div class="font-bold text-slate-900 mt-1.5">Safe lockdown</div>
-                <p class="text-slate-500 mt-1 text-[11px]">After installation the setup writes a lock file and cannot be reopened without an authenticated platform administrator.</p>
-              </div>
-            </div>
-            <div class="p-3.5 rounded-[12px] bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
-              Have your database details ready if you plan to use MySQL. SQLite works out of the box on local hosting. Demo data is optional and can be skipped.
             </div>
             <div id="requirements-list" class="space-y-2">
               <?php foreach ($requirements as $req): ?>
@@ -2887,24 +3047,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div id="perm-warning-banner" class="<?= $allRequirementsPassed ? 'hidden' : '' ?> p-3.5 rounded-[12px] bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
               One or more prerequisites or folder permissions failed. Click <strong>Create &amp; Fix Permissions</strong> or set <code>chmod 755</code> on your server folders, then refresh.
             </div>
-          </div></section>
+          </section>
 
-          <!-- STEP 2: DATABASE CONFIGURATION -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
+          <!-- STEP 3: DATABASE -->
+          <section class="setup-panel space-y-4" id="setup-panel-3" data-step="3" aria-labelledby="setup-panel-3-title" hidden>
             <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2" tabindex="-1" id="setup-panel-3-title">
                 <span class="material-symbols-outlined text-red-600 text-xl">database</span>
-                <span>Database Configuration</span>
+                <span>Database</span>
               </h2>
-              <p class="text-xs text-slate-500">Choose SQLite or MySQL, enter connection details and run a live connection test. Fresh installation is only allowed on a verified-empty database; existing installations upgrade through Deployment.</p>
+              <p class="text-xs text-slate-500">Choose MySQL/MariaDB or SQLite and test the connection. Installation only proceeds on a verified-empty database.</p>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label class="flex items-center gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
-                <input type="radio" name="db_driver" value="mysql" checked onchange="toggleDbDriverFields()" class="text-red-600" />
+                <input type="radio" name="db_driver" value="mysql"<?= $dbDriver !== 'sqlite' ? ' checked' : '' ?> onchange="toggleDbDriverFields()" class="text-red-600" />
                 <div><strong class="block text-slate-900">MySQL / MariaDB (Hosting Standard)</strong><span class="text-slate-500 text-[11px]">Host, Port, DB Name, Username &amp; Password</span></div>
               </label>
               <label class="flex items-center gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
-                <input type="radio" name="db_driver" value="sqlite" onchange="toggleDbDriverFields()" class="text-red-600" />
+                <input type="radio" name="db_driver" value="sqlite"<?= $dbDriver === 'sqlite' ? ' checked' : '' ?> onchange="toggleDbDriverFields()" class="text-red-600" />
                 <div><strong class="block text-slate-900">SQLite (Embedded Local File)</strong><span class="text-slate-500 text-[11px]">Single-file database inside the application directory</span></div>
               </label>
             </div>
@@ -2919,21 +3079,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 <div>
                   <label class="block text-xs font-semibold text-slate-700 mb-1">DB Host <span class="text-red-600">*</span></label>
-                  <input type="text" name="db_host" id="db_host" value="" autocomplete="off" placeholder="e.g. localhost or 127.0.0.1" class="w-full font-mono" />
+                  <input type="text" name="db_host" id="db_host" value="<?= htmlspecialchars($dbHost) ?>" autocomplete="off" placeholder="e.g. localhost or 127.0.0.1" class="w-full font-mono" />
                 </div>
                 <div>
                   <label class="block text-xs font-semibold text-slate-700 mb-1">DB Port</label>
-                  <input type="text" name="db_port" id="db_port" value="" autocomplete="off" placeholder="3306" class="w-full font-mono" />
+                  <input type="text" name="db_port" id="db_port" value="<?= htmlspecialchars($dbPort) ?>" autocomplete="off" placeholder="3306" class="w-full font-mono" />
                 </div>
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">DB Name <span class="text-red-600">*</span></label>
-                <input type="text" name="db_name" id="db_name" value="" autocomplete="off" placeholder="Enter target database name" class="w-full font-mono" />
+                <input type="text" name="db_name" id="db_name" value="<?= htmlspecialchars($dbName) ?>" autocomplete="off" placeholder="Enter target database name" class="w-full font-mono" />
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 <div>
                   <label class="block text-xs font-semibold text-slate-700 mb-1">DB Username <span class="text-red-600">*</span></label>
-                  <input type="text" name="db_user" id="db_user" value="" autocomplete="new-password" placeholder="Enter database user" class="w-full font-mono" />
+                  <input type="text" name="db_user" id="db_user" value="<?= htmlspecialchars($dbUser) ?>" autocomplete="new-password" placeholder="Enter database user" class="w-full font-mono" />
                 </div>
                 <div>
                   <label class="block text-xs font-semibold text-slate-700 mb-1">DB Password</label>
@@ -2947,33 +3107,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <span>Test Database Connection</span>
               </button>
             </div>
-          </div></section>
+          </section>
 
-          <!-- STEP 3: APPLICATION CONFIGURATION -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
+          <!-- STEP 4: ORGANIZATION -->
+          <section class="setup-panel space-y-4" id="setup-panel-4" data-step="4" aria-labelledby="setup-panel-4-title" hidden>
             <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">palette</span>
-                <span>Application Configuration</span>
+              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2" tabindex="-1" id="setup-panel-4-title">
+                <span class="material-symbols-outlined text-red-600 text-xl">apartment</span>
+                <span>Organization</span>
               </h2>
-              <p class="text-xs text-slate-500">Set application identity, timezone and the required production FQDN. Branding assets are optional and can be configured later.</p>
+              <p class="text-xs text-slate-500">Your organization identity, home timezone and the address members and staff will use.</p>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Application Title <span class="text-slate-400 font-medium">(defaults to organisation name)</span></label>
+                <label for="org_name" class="block text-xs font-semibold text-slate-700 mb-1">Organization name <span class="text-red-600">*</span></label>
+                <input type="text" name="org_name" id="org_name" value="<?= htmlspecialchars($_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['org_name'] ?? '') : '') ?>" maxlength="120" required autocomplete="organization" placeholder="e.g. Peak Fitness" class="w-full" />
+              </div>
+              <div>
+                <label for="app_title" class="block text-xs font-semibold text-slate-700 mb-1">Application title <span class="text-slate-400 font-medium">(optional, defaults to the organization name)</span></label>
                 <input type="text" name="app_title" id="app_title" value="<?= htmlspecialchars($appTitle) ?>" maxlength="120" placeholder="e.g. Peak Fitness Portal" class="w-full" />
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Application Subtitle <span class="text-slate-400 font-medium">(optional)</span></label>
-                <input type="text" name="app_subtitle" id="app_subtitle" value="<?= htmlspecialchars($appSubtitle) ?>" maxlength="120" placeholder="e.g. Member & Operations Portal" class="w-full" />
+                <label for="app_subtitle" class="block text-xs font-semibold text-slate-700 mb-1">Application subtitle <span class="text-slate-400 font-medium">(optional)</span></label>
+                <input type="text" name="app_subtitle" id="app_subtitle" value="<?= htmlspecialchars($appSubtitle) ?>" maxlength="120" placeholder="e.g. Member &amp; Operations Portal" class="w-full" />
               </div>
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Timezone</label>
-                <select name="app_timezone" id="app_timezone" class="w-full">
+                <label for="app_timezone" class="block text-xs font-semibold text-slate-700 mb-1">Organization timezone <span class="text-red-600">*</span></label>
+                <select name="app_timezone" id="app_timezone" class="w-full" required>
                   <?php foreach (timezone_identifiers_list() as $tzId): ?>
                     <option value="<?= htmlspecialchars($tzId) ?>"<?= $tzId === $selectedTz ? ' selected' : '' ?>><?= htmlspecialchars($tzId) ?></option>
                   <?php endforeach; ?>
                 </select>
+                <p class="text-[11px] text-slate-500 mt-1">Used for schedules, reports and reminders. Branches and users can override it later. <button type="button" id="tz-suggest" class="hidden font-semibold text-red-700 underline"></button></p>
               </div>
               <div class="md:col-span-2">
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL (Production FQDN) <span class="text-red-600">*</span></label>
@@ -2989,10 +3154,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </label>
               </div>
             </div>
-
-            <div class="pt-2 border-t border-slate-100">
-              <div class="text-xs font-semibold text-slate-800 uppercase tracking-wider mb-1">Branding (Optional)</div>
-              <p class="text-[11px] text-slate-500 mb-3">Upload a full logo, an icon-only logo and/or a login background image — or paste image URLs / app paths. Uploads are validated server-side (PNG/JPG/WebP, max 5MB each).</p>
+            <details class="rounded-[12px] border border-slate-200 bg-white">
+              <summary class="cursor-pointer select-none px-4 py-3 text-xs font-semibold text-slate-800">Branding (optional): logo, icon and sign-in background</summary>
+              <div class="px-4 pb-4">
+                <p class="text-[11px] text-slate-500 mb-3">PNG, JPG or WebP up to 5 MB each, validated on the server. You can also change branding later in Administration.</p>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                 <div class="p-4 rounded-[12px] bg-slate-50 border border-slate-200 space-y-2.5">
                   <div class="font-semibold text-slate-800 text-[11px] uppercase tracking-wider">Full Logo</div>
@@ -3052,17 +3217,75 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                   </div>
                 </div>
               </div>
-            </div>
-          </div></section>
+              </div>
+            </details>
+          </section>
 
-          <!-- STEP 4: OPTIONAL DEMO DATA IMPORT -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
+          <!-- STEP 5: ADMINISTRATOR -->
+          <section class="setup-panel space-y-4" id="setup-panel-5" data-step="5" aria-labelledby="setup-panel-5-title" hidden>
             <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">dataset</span>
-                <span>Optional Demo Data Import</span>
+              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2" tabindex="-1" id="setup-panel-5-title">
+                <span class="material-symbols-outlined text-red-600 text-xl">admin_panel_settings</span>
+                <span>Administrator</span>
               </h2>
-              <p class="text-xs text-slate-500">Optionally create a clearly marked demo dataset with five records per category and valid relationships. This step is completely optional.</p>
+              <p class="text-xs text-slate-500">Passwords for the two built-in accounts: <code>root</code> (platform administrator) and <code>admin</code> (organization administrator).</p>
+            </div>
+            <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <legend class="sr-only">How should the administrator passwords be set?</legend>
+              <label class="flex items-start gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
+                <input type="radio" name="account_mode" value="set" class="mt-0.5 text-red-600"<?= ($accountMode === 'set' || $_SERVER['REQUEST_METHOD'] !== 'POST') ? ' checked' : '' ?> />
+                <span><strong class="block text-slate-900">Set passwords now (recommended)</strong><span class="text-slate-500 text-[11px]">You choose both passwords. Nothing secret is shown or downloaded afterwards.</span></span>
+              </label>
+              <label class="flex items-start gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
+                <input type="radio" name="account_mode" value="generate" class="mt-0.5 text-red-600"<?= ($accountMode === 'generate' && $_SERVER['REQUEST_METHOD'] === 'POST') ? ' checked' : '' ?> />
+                <span><strong class="block text-slate-900">Generate one-time passwords</strong><span class="text-slate-500 text-[11px]">Delivered once in the credentials download on the final screen; both must be changed at first sign-in.</span></span>
+              </label>
+            </fieldset>
+            <div id="account-set-fields" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div class="p-4 rounded-[12px] border border-slate-200 space-y-2.5">
+                <div class="font-semibold text-slate-800">Platform administrator <span class="font-mono text-slate-500">root</span></div>
+                <label class="block">Email <span class="text-slate-400">(optional, for recovery notices)</span>
+                  <input type="email" name="root_email" id="root_email" value="<?= htmlspecialchars($postedRootEmail) ?>" autocomplete="email" class="w-full mt-1" />
+                </label>
+                <label class="block">Password
+                  <input type="password" name="root_password" id="root_password" autocomplete="new-password" class="w-full mt-1 font-mono" />
+                </label>
+                <label class="block">Confirm password
+                  <input type="password" name="root_password_confirm" id="root_password_confirm" autocomplete="new-password" class="w-full mt-1 font-mono" />
+                </label>
+              </div>
+              <div class="p-4 rounded-[12px] border border-slate-200 space-y-2.5">
+                <div class="font-semibold text-slate-800">Administrator <span class="font-mono text-slate-500">admin</span></div>
+                <label class="block">Email <span class="text-slate-400">(optional)</span>
+                  <input type="email" name="admin_email" id="admin_email" value="<?= htmlspecialchars($postedAdminEmail) ?>" autocomplete="email" class="w-full mt-1" />
+                </label>
+                <label class="block">Password
+                  <input type="password" name="admin_password" id="admin_password" autocomplete="new-password" class="w-full mt-1 font-mono" />
+                </label>
+                <label class="block">Confirm password
+                  <input type="password" name="admin_password_confirm" id="admin_password_confirm" autocomplete="new-password" class="w-full mt-1 font-mono" />
+                </label>
+              </div>
+              <p class="md:col-span-2 text-[11px] text-slate-500" id="account-policy-hint">Passwords must meet the platform password policy (checked on the server): <?= htmlspecialchars($setupPolicyHint) ?> The two passwords must differ; development passwords are refused.</p>
+            </div>
+          </section>
+
+          <!-- STEP 6: VERIFICATION -->
+          <section class="setup-panel space-y-4" id="setup-panel-6" data-step="6" aria-labelledby="setup-panel-6-title" hidden>
+            <div class="border-b border-slate-100 pb-3">
+              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2" tabindex="-1" id="setup-panel-6-title">
+                <span class="material-symbols-outlined text-red-600 text-xl">verified</span>
+                <span>Verification</span>
+              </h2>
+              <p class="text-xs text-slate-500">Review your choices, then install. Setup verifies the schema, accounts, configuration and lock before reporting success.</p>
+            </div>
+            <div class="bg-slate-50 p-4 rounded-[12px] border border-slate-200 space-y-2.5 text-xs">
+              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Organization:</span><strong id="summary-app" class="text-slate-900 text-right">-</strong></div>
+              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Built-in accounts:</span><strong id="summary-accounts" class="font-mono text-slate-900 text-right">-</strong></div>
+              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database:</span><strong id="summary-db" class="font-mono text-slate-900 text-right">-</strong></div>
+              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database mode:</span><strong id="summary-db-mode" class="text-slate-900 text-right">-</strong></div>
+              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Demo data:</span><strong id="summary-demo" class="text-slate-900 text-right">-</strong></div>
+              <div class="flex justify-between gap-4"><span class="text-slate-500">Branding:</span><strong id="summary-branding" class="text-slate-900 text-right">Skipped (configure later)</strong></div>
             </div>
             <label class="flex items-start gap-3 p-4 rounded-[12px] bg-slate-50 border border-slate-200 cursor-pointer text-xs">
               <input type="checkbox" name="demo_import" value="1" id="demo_import" class="mt-0.5 text-red-600" />
@@ -3075,41 +3298,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <span class="material-symbols-outlined text-sm">warning</span>
               <span>Skip this step for a clean production install. Demo data can be added or removed at any time without affecting real business records.</span>
             </div>
-          </div></section>
+          </section>
 
-          <!-- STEP 5: REVIEW & APPLY -->
-          <section class="space-y-4 border-b border-slate-200 pb-6">
-            <div class="border-b border-slate-100 pb-3">
-              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-red-600 text-xl">rocket_launch</span>
-                <span>Review &amp; Apply</span>
-              </h2>
-              <p class="text-xs text-slate-500">Review the configuration below, then click Install &amp; Finish. Installation locks on submission to prevent duplicate runs.</p>
-            </div>
-            <div class="bg-slate-50 p-4 rounded-[12px] border border-slate-200 space-y-2.5 text-xs">
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Application:</span><strong id="summary-app" class="text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Built-in accounts:</span><strong id="summary-accounts" class="font-mono text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database Target:</span><strong id="summary-db" class="font-mono text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Database Mode:</span><strong id="summary-db-mode" class="text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4 border-b border-slate-200 pb-2"><span class="text-slate-500">Demo Data Import:</span><strong id="summary-demo" class="text-slate-900 text-right">-</strong></div>
-              <div class="flex justify-between gap-4"><span class="text-slate-500">Branding:</span><strong id="summary-branding" class="text-slate-900 text-right">Skipped (configure later)</strong></div>
-            </div>
-            <div class="p-3.5 rounded-[12px] bg-red-50/60 border border-red-200 text-[11px] text-red-800 font-medium">
-              <strong>Important:</strong> installation writes database configuration and a lock file, auto-creates and verifies the built-in platform administrator <code>root</code> (full name ROOT) and administrator <code>admin</code> (full name Administrator) accounts, and closes this setup page. Credentials are downloadable only once from the next screen.
-            </div>
-          </div></section>
-
-
-
-          <!-- Submit -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100">
-            <div class="text-[11px] text-slate-500">Installation writes protected database configuration and a lock file, then closes this setup page. Credentials are downloadable only once from the next screen.</div>
-            <button type="submit" id="btn-submit" class="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed shrink-0">
+          <div class="flex items-center justify-between gap-3 pt-5 mt-6 border-t border-slate-100">
+            <button type="button" id="setup-back" class="px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-sm">arrow_back</span><span>Back</span>
+            </button>
+            <button type="button" id="setup-next" class="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-[12px] inline-flex items-center gap-1.5">
+              <span>Continue</span><span class="material-symbols-outlined text-sm">arrow_forward</span>
+            </button>
+            <button type="submit" id="btn-submit" hidden class="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-[12px] shadow transition inline-flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
               <span class="material-symbols-outlined text-base" id="btn-submit-icon">check_circle</span>
-              <span id="btn-submit-label">Install &amp; Finish</span>
+              <span id="btn-submit-label">Install &amp; Verify</span>
             </button>
           </div>
-</form>
+        </form>
+
 
       <?php endif; ?>
     </div>
@@ -3146,11 +3350,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       const dbName = drv === 'sqlite' ? (setupVal('sqlite_file') || 'oxyfit_manager.sqlite') : (setupVal('db_name') || '-');
       setText('summary-db', `${drv.toUpperCase()} (${host} / ${dbName})`);
       setText('summary-db-mode', 'Verified fresh installation on an empty database (existing data protected; no tables are dropped)');
-      const appTitle = setupVal('app_title') || 'OxyFit';
+      const orgName = setupVal('org_name') || '-';
+      const appTitle = setupVal('app_title');
       const tz = setupVal('app_timezone') || 'Default';
       const appUrlSummary = setupVal('app_url') ? (setupVal('app_url') + (document.getElementById('is_demo')?.checked ? ' (demo)' : '')) : '';
-      setText('summary-app', `${appTitle} • ${tz}${appUrlSummary ? ' • ' + appUrlSummary : ''}`);
-      setText('summary-accounts', '@root (ROOT) • @admin (Administrator) — auto-created');
+      setText('summary-app', `${orgName}${appTitle && appTitle !== orgName ? ' (' + appTitle + ')' : ''} • ${tz}${appUrlSummary ? ' • ' + appUrlSummary : ''}`);
+      const mode = document.querySelector('input[name="account_mode"]:checked')?.value || 'set';
+      setText('summary-accounts', mode === 'set' ? 'root, admin: passwords set in this wizard' : 'root, admin: one-time passwords (download after install, change at first sign-in)');
       setText('summary-demo', document.getElementById('demo_import')?.checked ? 'Yes — 5 records per category (marked demo batch)' : 'No — skipped (optional)');
       const brandBits = [];
       if (setupVal('brand_logo_data') || setupVal('brand_logo_url')) brandBits.push('Full logo');
@@ -3426,6 +3632,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       fd.append('db_user', user);
       fd.append('db_pass', pass);
       fd.append('sqlite_file', sqliteFile);
+      fd.append('csrf_token', __OxyFit_SETUP_CSRF);
 
       try {
         const res = await fetch('setup?action=test_db', { method: 'POST', credentials: 'same-origin', body: fd });
@@ -3530,34 +3737,145 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       }
     }
 
-    // Duplicate-submit protection for the single-page setup form.
-    document.getElementById('setup-form')?.addEventListener('submit', async (ev) => {
-      if (!prerequisitesOk) {
-        ev.preventDefault();
-        alert('Resolve environment prerequisites and folder permissions first.');
-        return;
-      }
-      if (!isDbTestedAndVerified) {
-        ev.preventDefault();
+    // Six-step wizard: Welcome, Environment, Database, Organization, Administrator, Verification.
+    const SETUP_STEP_COUNT = 6;
+    let setupStep = 1;
+    let setupMaxReached = 1;
+
+    function setupStepError(msg) {
+      const box = document.getElementById('setup-step-error');
+      if (!box) return;
+      box.textContent = msg || '';
+      box.classList.toggle('hidden', !msg);
+    }
+
+    function setupAccountMode() {
+      return document.querySelector('input[name="account_mode"]:checked')?.value || 'set';
+    }
+
+    function setupToggleAccountFields() {
+      const wrap = document.getElementById('account-set-fields');
+      if (wrap) wrap.hidden = setupAccountMode() !== 'set';
+    }
+
+    async function setupValidateStep(n) {
+      if (n === 2 && !prerequisitesOk) return 'Resolve the failed environment checks (or use Create & Fix Permissions) before continuing.';
+      if (n === 3 && !isDbTestedAndVerified) {
         const ok = await testDbConnection();
-        if (ok) alert('Database connection verified for an empty database. Click Install & Finish to continue.');
-        return;
+        if (!ok) return 'Test the database connection successfully on an empty database before continuing.';
       }
-      if (!validateAppConfig(true)) {
-        ev.preventDefault();
-        return;
+      if (n === 4) {
+        const org = setupVal('org_name');
+        if (!org) { document.getElementById('org_name')?.focus(); return 'Enter your organization name.'; }
+        if (org.length > 120) return 'Organization name must be 120 characters or fewer.';
+        if (!setupVal('app_timezone')) return 'Choose your organization timezone.';
+        if (setupVal('app_title').length > 120) return 'Application title must be 120 characters or fewer.';
+        const urlError = validateSetupProductionUrl(setupVal('app_url'));
+        if (urlError) { document.getElementById('app_url')?.focus(); return urlError; }
       }
-      if (isSubmitting) {
-        ev.preventDefault();
-        return;
+      if (n === 5 && setupAccountMode() === 'set') {
+        const rp = document.getElementById('root_password')?.value || '';
+        const rp2 = document.getElementById('root_password_confirm')?.value || '';
+        const ap = document.getElementById('admin_password')?.value || '';
+        const ap2 = document.getElementById('admin_password_confirm')?.value || '';
+        if (!rp || !ap) return 'Enter a password for both accounts, or choose generated one-time passwords.';
+        if (rp !== rp2) return 'The platform administrator (root) passwords do not match.';
+        if (ap !== ap2) return 'The administrator passwords do not match.';
+        if (rp === ap) return 'Use different passwords for the two accounts.';
+        for (const id of ['root_email', 'admin_email']) {
+          const el = document.getElementById(id);
+          if (el && el.value && !el.checkValidity()) return 'Enter a valid email address or leave it empty.';
+        }
+      }
+      return '';
+    }
+
+    function setupRender() {
+      document.querySelectorAll('.setup-panel').forEach(p => { p.hidden = Number(p.dataset.step) !== setupStep; });
+      document.querySelectorAll('.setup-wiz-step').forEach(b => {
+        const n = Number(b.dataset.goto);
+        if (n === setupStep) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+        b.dataset.done = n < setupStep ? '1' : '';
+        b.disabled = n > setupMaxReached;
+      });
+      const back = document.getElementById('setup-back');
+      const next = document.getElementById('setup-next');
+      const submit = document.getElementById('btn-submit');
+      if (back) back.style.visibility = setupStep === 1 ? 'hidden' : 'visible';
+      if (next) next.hidden = setupStep === SETUP_STEP_COUNT;
+      if (submit) submit.hidden = setupStep !== SETUP_STEP_COUNT;
+      if (setupStep === SETUP_STEP_COUNT) populateReviewSummary();
+    }
+
+    function setupGoTo(n, focus = true) {
+      setupStep = Math.min(Math.max(1, n), SETUP_STEP_COUNT);
+      setupMaxReached = Math.max(setupMaxReached, setupStep);
+      setupRender();
+      if (focus) document.getElementById('setup-panel-' + setupStep + '-title')?.focus();
+    }
+
+    async function setupNext() {
+      const err = await setupValidateStep(setupStep);
+      setupStepError(err);
+      if (!err) setupGoTo(setupStep + 1);
+    }
+
+    async function setupJumpTo(target) {
+      if (target <= setupStep) { setupStepError(''); setupGoTo(target); return; }
+      for (let n = setupStep; n < target; n++) {
+        const err = await setupValidateStep(n);
+        if (err) { setupStepError(err); setupGoTo(n); return; }
+      }
+      setupStepError('');
+      setupGoTo(target);
+    }
+
+    function setupInitWizard() {
+      const form = document.getElementById('setup-form');
+      if (!form) return;
+      document.getElementById('setup-next')?.addEventListener('click', setupNext);
+      document.getElementById('setup-back')?.addEventListener('click', () => { setupStepError(''); setupGoTo(setupStep - 1); });
+      document.querySelectorAll('.setup-wiz-step').forEach(b => b.addEventListener('click', () => setupJumpTo(Number(b.dataset.goto))));
+      document.querySelectorAll('input[name="account_mode"]').forEach(r => r.addEventListener('change', () => { setupToggleAccountFields(); populateReviewSummary(); }));
+      form.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement && ev.target.type !== 'checkbox' && setupStep < SETUP_STEP_COUNT) {
+          ev.preventDefault();
+          setupNext();
+        }
+      });
+      const tzSelect = document.getElementById('app_timezone');
+      const tzBtn = document.getElementById('tz-suggest');
+      let detected = '';
+      try { detected = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) {}
+      if (tzSelect && tzBtn && detected && detected !== tzSelect.value && Array.from(tzSelect.options).some(o => o.value === detected)) {
+        tzBtn.textContent = 'Use this browser\u2019s timezone (' + detected + ')';
+        tzBtn.classList.remove('hidden');
+        tzBtn.addEventListener('click', () => { tzSelect.value = detected; tzBtn.classList.add('hidden'); populateReviewSummary(); });
+      }
+      setupToggleAccountFields();
+      const initial = Number(form.dataset.initialStep || 1);
+      setupMaxReached = initial;
+      setupGoTo(initial, initial !== 1);
+    }
+
+    // Final submit: re-validate every step, then block duplicate submissions.
+    document.getElementById('setup-form')?.addEventListener('submit', async (ev) => {
+      if (isSubmitting) { ev.preventDefault(); return; }
+      if (ev.submitter?.id !== 'btn-submit' || setupStep !== SETUP_STEP_COUNT) { ev.preventDefault(); return; }
+      ev.preventDefault();
+      for (let n = 2; n < SETUP_STEP_COUNT; n++) {
+        const err = await setupValidateStep(n);
+        if (err) { setupStepError(err); setupGoTo(n); return; }
       }
       isSubmitting = true;
+      setupStepError('');
       const btn = document.getElementById('btn-submit');
       const label = document.getElementById('btn-submit-label');
       const icon = document.getElementById('btn-submit-icon');
       if (btn) btn.disabled = true;
       if (label) label.textContent = 'Installing… do not close this window';
       if (icon) { icon.textContent = 'sync'; icon.classList.add('animate-spin'); }
+      ev.target.submit();
     });
 
     window.addEventListener('pageshow', () => {
@@ -3567,7 +3885,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       const label = document.getElementById('btn-submit-label');
       const icon = document.getElementById('btn-submit-icon');
       if (btn) btn.disabled = false;
-      if (label) label.textContent = 'Install & Finish';
+      if (label) label.textContent = 'Install & Verify';
       if (icon) { icon.textContent = 'check_circle'; icon.classList.remove('animate-spin'); }
     });
 
@@ -3596,7 +3914,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       document.querySelectorAll('input[name="db_driver"]').forEach(el => {
         el.addEventListener('change', () => { toggleDbDriverFields(); populateReviewSummary(); });
       });
-      ['app_title', 'app_subtitle', 'app_url', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
+      ['org_name', 'app_title', 'app_subtitle', 'app_url', 'brand_logo_url', 'brand_icon_url', 'brand_bg_url'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('input', () => { if (id === 'app_url') updateSetupUrlDetection(); populateReviewSummary(); });
@@ -3623,6 +3941,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       document.getElementById('demo_import')?.addEventListener('change', populateReviewSummary);
       toggleDbDriverFields();
       populateReviewSummary();
+      setupInitWizard();
     });
 
     /* ======================================================================
@@ -3723,7 +4042,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       setText('eco-storage-note', data.storageReady ? 'Protected storage ready' : 'Needs administrator review');
       const banner = document.getElementById('eco-state-banner');
       if (banner) {
-        const bad = ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_failed'].includes(inst.state);
+        const bad = ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_failed', 'version_mismatch'].includes(inst.state);
         const warn = ['upgrade_in_progress', 'upgrade_available', 'not_installed'].includes(inst.state);
         banner.className = 'p-3.5 rounded-[10px] border text-xs ' + (bad ? 'border-red-200 bg-red-50 text-red-900' : (warn ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'));
         const lockNote = inst.activeLock && inst.activeLock.runId ? ` Deployment in progress (${inst.activeLock.mode || 'operation'}), started ${ecoFmtDate(inst.activeLock.startedAt)}.` : (inst.staleLock ? ' A stale deployment lock requires administrator review before continuing.' : '');

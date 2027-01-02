@@ -147,6 +147,11 @@ function oxyfitPtScheduleSession(PDO $db, array $assignment, array $body, array 
     if ($start !== '' && !preg_match('/^\d{2}:\d{2}$/', $start)) throw new InvalidArgumentException('Start time must be HH:MM.');
     if ($end !== '' && !preg_match('/^\d{2}:\d{2}$/', $end)) throw new InvalidArgumentException('End time must be HH:MM.');
     if ($start !== '' && $end !== '' && $end <= $start) throw new InvalidArgumentException('End time must be after start time.');
+    $session = dbRunInTransactionOn($db, static function (PDO $db) use ($assignment, $body, $user, $instId, $settings, $date, $start, $end) {
+    // Write first: locks the assignment and the member's PT invoices (row locks on MySQL/MariaDB, the
+    // write lock on SQLite) so concurrent bookings cannot both draw the last session on an invoice.
+    $db->prepare("UPDATE pt_assignments SET updatedAt = updatedAt WHERE id = ? AND institutionId = ?")->execute([$assignment['id'], $instId]);
+    $db->prepare("UPDATE pt_client_invoices SET updatedAt = updatedAt WHERE institutionId = ? AND memberId = ?")->execute([$instId, (string)$assignment['memberId']]);
     // Prevent duplicate active schedule for same assignment/date/time.
     $dup = $db->prepare("SELECT id FROM pt_sessions WHERE institutionId = ? AND assignmentId = ? AND sessionDate = ? AND COALESCE(startTime,'') = ? AND confirmationStatus NOT IN ('cancelled','rescheduled') LIMIT 1");
     $dup->execute([$instId, $assignment['id'], $date, $start]);
@@ -163,11 +168,14 @@ function oxyfitPtScheduleSession(PDO $db, array $assignment, array $body, array 
         ->execute([$id, $instId, $assignment['branchId'] ?? 'HQ', $assignment['id'], $assignment['memberId'], $assignment['trainerId'], $date, $start ?: null, $end ?: null, $notes, (string)($user['id'] ?? ''), $now, $now, $now, $deadline, $invoiceId]);
     $session = oxyfitPtSessionState($db, $id, $instId);
     oxyfitPtSessionEvent($db, $session, 'scheduled', 'scheduled', 'awaiting_client_confirmation', $user, "Session scheduled for {$date} {$start}; client confirmation requested.", ['confirmationDeadline' => $deadline]);
-    oxyfitPtNotifyClient($db, $session, 'Confirm your OxyFit PT session', "Your personal training session is scheduled for {$date} " . ($start ?: '') . ". Please confirm or raise a dispute from your member portal before {$deadline}.");
     try {
         $db->prepare("INSERT INTO pt_assignment_history (id, assignmentId, institutionId, branchId, action, note, actorId, actorName, actorRole, createdAt) VALUES (?, ?, ?, ?, 'session_scheduled', ?, ?, ?, ?, ?)")
             ->execute([generateUuid('pth'), $assignment['id'], $instId, $assignment['branchId'] ?? 'HQ', "Session scheduled for {$date} ({$start}) awaiting client confirmation", (string)($user['id'] ?? ''), (string)($user['name'] ?? ''), (string)($user['role'] ?? ''), $now]);
     } catch (Throwable $e) {}
+    return $session;
+    });
+    $deadline = (string)($session['confirmationDeadline'] ?? '');
+    oxyfitPtNotifyClient($db, $session, 'Confirm your OxyFit PT session', "Your personal training session is scheduled for {$date} " . ($start ?: '') . ". Please confirm or raise a dispute from your member portal before {$deadline}.");
     return $session;
 }
 

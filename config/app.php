@@ -20,16 +20,43 @@ if (!function_exists('oxyfitDomainDefineConstants')) {
 }
 oxyfitDomainDefineConstants();
 
+// version.txt is the single authoritative application version (semver MAJOR.MINOR.PATCH).
 $versionFile = __DIR__ . '/../version.txt';
-$appVersion = file_exists($versionFile) ? trim(file_get_contents($versionFile)) : '1.0.0';
-define('APP_VERSION', $appVersion ?: '1.0.0');
+$appVersion = is_file($versionFile) ? trim((string)file_get_contents($versionFile)) : '';
+if (!preg_match('/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/', $appVersion)) {
+    error_log('[oxyfit] version.txt is missing or not a semantic version; reporting 0.0.0-invalid.');
+    $appVersion = '0.0.0-invalid';
+}
+define('APP_VERSION', $appVersion);
 
-// System Build Token for version checks
-$appJsFile = __DIR__ . '/../app.js';
-$indexFile = __DIR__ . '/../index.php';
-$stylesFile = __DIR__ . '/../styles.css';
-$buildHashInput = (file_exists($appJsFile) ? filesize($appJsFile) : 0) . (file_exists($indexFile) ? filesize($indexFile) : 0) . (file_exists($stylesFile) ? filesize($stylesFile) : 0) . (file_exists($versionFile) ? filesize($versionFile) : 0);
-define('SERVER_BUILD_ID', 'BUILD_' . substr(md5('OXYFIT_MANAGER_V2_' . $buildHashInput . '_' . APP_VERSION), 0, 12));
+// Build identifier: content hash of the shipped client assets, cached by size+mtime.
+// Used for cache busting and client reload detection only (never for key material).
+$oxyBuildFiles = ['version.txt', 'index.php', 'app.js', 'styles.css', 'assets/app-shell.js', 'assets/app-shell.css',
+    'assets/enterprise.js', 'assets/enterprise-modules.js', 'assets/enterprise-operations.js',
+    'assets/notifications-centre.js', 'assets/enterprise.css', 'assets/oxyfit-tokens.css'];
+$oxyBuildSig = APP_VERSION;
+foreach ($oxyBuildFiles as $oxyRel) {
+    $oxyPath = __DIR__ . '/../' . $oxyRel;
+    $oxyBuildSig .= '|' . $oxyRel . ':' . (is_file($oxyPath) ? filesize($oxyPath) . ':' . filemtime($oxyPath) : '-');
+}
+$oxyBuildCache = __DIR__ . '/.build_id.cache';
+$oxyBuildId = '';
+$oxyCached = is_file($oxyBuildCache) ? @json_decode((string)@file_get_contents($oxyBuildCache), true) : null;
+if (is_array($oxyCached) && ($oxyCached['sig'] ?? '') === hash('sha256', $oxyBuildSig) && preg_match('/^[a-f0-9]{12}$/', (string)($oxyCached['id'] ?? ''))) {
+    $oxyBuildId = $oxyCached['id'];
+} else {
+    $oxyCtx = hash_init('sha256');
+    hash_update($oxyCtx, APP_VERSION);
+    foreach ($oxyBuildFiles as $oxyRel) {
+        $oxyPath = __DIR__ . '/../' . $oxyRel;
+        hash_update($oxyCtx, "\0" . $oxyRel . "\0");
+        if (is_file($oxyPath)) hash_update_file($oxyCtx, $oxyPath);
+    }
+    $oxyBuildId = substr(hash_final($oxyCtx), 0, 12);
+    @file_put_contents($oxyBuildCache, json_encode(['sig' => hash('sha256', $oxyBuildSig), 'id' => $oxyBuildId]), LOCK_EX);
+}
+define('SERVER_BUILD_ID', 'BUILD_' . $oxyBuildId);
+unset($oxyBuildFiles, $oxyBuildSig, $oxyBuildCache, $oxyBuildId, $oxyCached, $oxyCtx, $oxyRel, $oxyPath);
 
 // Check whether an IP matches an allowlist entry (plain IP or CIDR).
 function oxyfit_ip_in_list($ip, $list) {

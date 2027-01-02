@@ -155,10 +155,24 @@ function handleStudentsAttendanceRoutes($path, $method) {
             $notes = trim((string)($body['notes'] ?? ''));
             $membershipPlan = trim((string)($body['membershipPlan'] ?? '')) ?: 'Monthly';
             $paymentMethod = trim((string)($body['paymentMethod'] ?? '')) ?: 'Registration Enrolment';
+            $sourceEnquiry = null;
+            $enquiryRef = trim((string)($body['enquiryId'] ?? ''));
+            if ($enquiryRef !== '') {
+                if (!hasPermission($user, 'enquiries', 'edit') && !hasPermission($user, 'enquiries', 'approve')) jsonError('403 Forbidden. Missing permission to convert enquiries.', 403);
+                $sourceEnquiry = getEnquiryById($db, $enquiryRef, $instId);
+                if (!$sourceEnquiry) jsonError('Enquiry not found.', 404);
+                assertBranchAccess($user, (string)($sourceEnquiry['branchId'] ?? $branchId), $instId);
+                if (!empty($sourceEnquiry['convertedStudentId'])) jsonError('This enquiry has already been converted into a member.', 409);
+                if (strtolower((string)($sourceEnquiry['status'] ?? '')) === 'lost') jsonError('Reopen the lost enquiry before converting it into a member.', 409);
+                if (trim((string)($body['salespersonId'] ?? '')) === '' && !empty($sourceEnquiry['currentOwnerId'])) {
+                    $body['salespersonId'] = (string)$sourceEnquiry['currentOwnerId'];
+                    $body['salespersonName'] = (string)($sourceEnquiry['currentOwnerName'] ?? '');
+                }
+            }
             $refFields = oxyfitNormalizeReferralFields($db, $body, [], $instId);
 
             try {
-                dbRunInTransaction(function (PDO $tx) use ($id, $instId, $studentId, $name, $firstName, $middleName, $lastName, $gender, $dob, $bloodGroup, $belt, $parentName, $phone, $emailCheck, $emergName, $emergPhone, $emergRelation, $address, $city, $state, $pincode, $avatarVal, $branchId, $admissionDate, $monthlyFee, $now, $medicalNotes, $membershipPlan, $govIdType, $govIdNumber, $documentsJson, $notes, $initialFee, $origAmount, $discount, $paymentMethod, $user, $refFields) {
+                dbRunInTransaction(function (PDO $tx) use ($id, $instId, $studentId, $name, $firstName, $middleName, $lastName, $gender, $dob, $bloodGroup, $belt, $parentName, $phone, $emailCheck, $emergName, $emergPhone, $emergRelation, $address, $city, $state, $pincode, $avatarVal, $branchId, $admissionDate, $monthlyFee, $now, $medicalNotes, $membershipPlan, $govIdType, $govIdNumber, $documentsJson, $notes, $initialFee, $origAmount, $discount, $paymentMethod, $user, $refFields, $sourceEnquiry) {
                     $tx->prepare("INSERT INTO students (id, institutionId, studentId, name, firstName, middleName, lastName, gender, dob, bloodGroup, belt, parentName, phone, email, emergName, emergPhone, emergRelation, address, city, state, pincode, govIdType, govIdNumber, avatar, documentsJson, accountStatus, branchId, joinDate, matHours, monthlyFee, status, createdAt, updatedAt, medicalNotes, notes, membershipPlan, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 0, ?, 'present', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                        ->execute([
                            $id, $instId, $studentId, $name, $firstName, $middleName, $lastName,
@@ -174,6 +188,13 @@ function handleStudentsAttendanceRoutes($path, $method) {
                            $refFields['salespersonId'] !== '' ? $refFields['salespersonId'] : null,
                            $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null
                        ]);
+
+                    if ($sourceEnquiry) {
+                        $claim = $tx->prepare("UPDATE enquiries SET convertedStudentId = ?, updatedAt = ? WHERE id = ? AND institutionId = ? AND (convertedStudentId IS NULL OR convertedStudentId = '')");
+                        $claim->execute([$studentId, $now, $sourceEnquiry['id'], $instId]);
+                        if ($claim->rowCount() < 1) throw new RuntimeException('This enquiry has already been converted into a member.', 409);
+                        updateEnquiry($tx, $sourceEnquiry['id'], ['status' => 'converted', 'convertedStudentId' => $studentId, 'activityNote' => "Joined as member {$studentId}."], $user);
+                    }
 
                     if ($initialFee > 0) {
                         recordFeePaymentTransaction([
@@ -223,7 +244,8 @@ function handleStudentsAttendanceRoutes($path, $method) {
                 jsonError($msg, 400);
             }
 
-            logAudit('students', 'student_created', 'student', $studentId, "Registered student {$name} ({$studentId}) on branch {$branchId}.", [], $user, $instId, $branchId);
+            logAudit('students', 'student_created', 'student', $studentId, "Registered student {$name} ({$studentId}) on branch {$branchId}.", $sourceEnquiry ? ['enquiryId' => $sourceEnquiry['id']] : [], $user, $instId, $branchId);
+            if ($sourceEnquiry) logAudit('enquiries', 'converted', 'enquiry', $sourceEnquiry['id'], "Enquiry converted into member {$studentId}.", ['studentId' => $studentId], $user, $instId, $branchId);
             require_once __DIR__ . '/../../includes/services/messaging_consent.php';
             oxyfitConsentCaptureFromForm($db, $instId, $body, ['studentId' => $studentId, 'name' => $name, 'phone' => $phone, 'email' => $emailCheck['email'] ?? ''], $user, 'staff_form');
             jsonResponse(['success' => true, 'id' => $id, 'studentId' => $studentId, 'joinDate' => $admissionDate, 'message' => "Student {$name} registered with ID {$studentId}."]);
@@ -663,6 +685,10 @@ function handleStudentsAttendanceRoutes($path, $method) {
                        $refFields['salespersonName'] !== '' ? $refFields['salespersonName'] : null,
                        $now, $now
                    ]);
+
+                // Close the loop for enquiries converted into this application (renewal ownership and reports rely on it).
+                $tx->prepare("UPDATE enquiries SET convertedStudentId = ?, updatedAt = ? WHERE institutionId = ? AND convertedAdmissionId = ? AND (convertedStudentId IS NULL OR convertedStudentId = '')")
+                   ->execute([$studentId, $now, $instId, $admission['applicationId']]);
 
                 $fin = recordFeePaymentTransaction([
                     'institutionId' => $instId,

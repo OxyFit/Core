@@ -410,6 +410,17 @@ function oxyfitRefundMarkSucceeded(PDO $db, string $refundId, string $payoutRefe
             'createdBy' => (string)($actor['username'] ?? 'system'),
         ]);
         $db->prepare('UPDATE payment_refunds SET ledgerEntryId = ? WHERE id = ?')->execute([(string)($ledger['id'] ?? ''), $refundId]);
+        // The receipt keeps its paid status (revenue is paid receipts minus succeeded refunds); it records
+        // how much was refunded so receipts and statements show the refund.
+        if (!empty($refund['invoiceId'])) {
+            $fin = $db->prepare('SELECT id, COALESCE(NULLIF(finalPaid, 0), amount) AS paid, COALESCE(refundedAmount, 0) AS refunded FROM financials WHERE institutionId = ? AND invoiceId = ? LIMIT 1');
+            $fin->execute([$refund['institutionId'], $refund['invoiceId']]);
+            if ($receipt = $fin->fetch(PDO::FETCH_ASSOC)) {
+                $refunded = round((float)$receipt['refunded'] + (float)$refund['amount'], 2);
+                $db->prepare('UPDATE financials SET refundedAmount = ?, refundStatus = ? WHERE id = ?')
+                    ->execute([$refunded, $refunded + 0.005 >= (float)$receipt['paid'] ? 'full' : 'partial', $receipt['id']]);
+            }
+        }
         logAudit('financials', 'refund_succeeded', 'payment_refund', $refundId, "Refund of {$refund['amount']} completed.", [
             'paymentOrderId' => $refund['paymentOrderId'], 'ledgerEntryId' => $ledger['id'] ?? null,
         ], $actor);

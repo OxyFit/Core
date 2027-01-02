@@ -434,6 +434,14 @@ function convertEnquiryToAdmission(PDO $db, $enquiryId, array $actor = [], array
 
     $id = 'padm_' . bin2hex(random_bytes(6));
     $ref = oxyfitNormalizeReferralFields($db, $extra, $enq, (string)($enq['institutionId'] ?? ($actor['institutionId'] ?? 'inst_default')));
+    return dbRunInTransactionOn($db, static function (PDO $db) use ($enq, $appId, $id, $now, $firstName, $middleName, $lastName, $extra, $ref, $actor) {
+    // Claim the enquiry atomically so concurrent conversions cannot create two pending admissions.
+    $claim = $db->prepare("UPDATE enquiries SET convertedAdmissionId = ?, updatedAt = ? WHERE id = ? AND institutionId = ? AND COALESCE(status, '') <> 'converted' AND (convertedAdmissionId IS NULL OR convertedAdmissionId = '' OR convertedAdmissionId IN (SELECT applicationId FROM pending_admissions WHERE institutionId = ? AND status = 'rejected'))");
+    $claim->execute([$appId, $now, $enq['id'], $enq['institutionId'], $enq['institutionId']]);
+    if ($claim->rowCount() < 1) {
+        $current = getEnquiryById($db, $enq['id'], $enq['institutionId']);
+        return ['enquiry' => $current, 'alreadyConverted' => true, 'admissionId' => (string)($current['convertedAdmissionId'] ?? '')];
+    }
     // pending_admissions schema varies across installs — insert core columns only (no notes).
     $stmt = $db->prepare("INSERT INTO pending_admissions (id, institutionId, applicationId, name, firstName, middleName, lastName, email, phone, branchId, membershipPlan, status, submittedAt, createdAt, referralCode, referredByName, referredByPhone, referredByCode, salespersonId, salespersonName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)");
     $stmt->execute([
@@ -466,6 +474,7 @@ function convertEnquiryToAdmission(PDO $db, $enquiryId, array $actor = [], array
     ], $actor);
 
     return ['enquiry' => $updated, 'admissionId' => $appId, 'pendingAdmissionId' => $id];
+    });
 }
 
 require_once __DIR__ . '/crm_enterprise.php';

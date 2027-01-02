@@ -62,6 +62,7 @@ function handleCoreRoutes($path, $method) {
                 ], $code);
             }
             $extra = isset($res['retryAfter']) ? ['retryAfter' => (int)$res['retryAfter']] : [];
+            if (($res['code'] ?? '') === 'dev_password_refused') $extra['code'] = 'dev_password_refused';
             if (!empty($res['geoRestricted'])) {
                 $extra = [
                     'code' => $res['code'] ?? 'geo_denied',
@@ -103,6 +104,82 @@ function handleCoreRoutes($path, $method) {
         logActivity('User Logged In', "User {$res['user']['name']} ({$res['user']['username']}) completed MFA login.", 'system', $res['user']['username'], '', $res['user']['institutionId'], $res['user']['branchId'], $res['user']['id']);
         $res['buildId'] = SERVER_BUILD_ID;
         jsonResponse($res);
+    }
+
+    // 1b2. Personal time zone preference (null follows the branch / organisation zone)
+    if ($path === '/account/timezone' && $method === 'POST') {
+        $user = requireAuth();
+        $body = getJsonBody();
+        try {
+            $tz = oxyfitNormalizeTimezoneInput($body['timezone'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            jsonError(oxyfitPublicErrorMessage($e), 422);
+        }
+        $db->prepare("UPDATE users SET timezone = ?, updatedAt = ? WHERE id = ?")->execute([$tz, date('c'), $user['id']]);
+        logAudit('account', 'timezone_updated', 'user', $user['id'], $tz ? "Personal time zone set to {$tz}." : 'Personal time zone cleared.', ['timezone' => $tz], $user);
+        $effective = oxyfitResolveTimezone($db, ['timezone' => $tz] + $user, (string)($user['activeBranchId'] ?? ''), (string)($user['institutionId'] ?? ''));
+        jsonResponse(['success' => true, 'timezonePreference' => $tz, 'timezone' => $effective['timezone'], 'timezoneSource' => $effective['source']]);
+    }
+
+    // 1c. Self-service MFA enrolment for staff accounts (mandatory for privileged roles by policy)
+    if (strpos($path, '/account/mfa/') === 0) {
+        $user = requireAuth();
+        if (normalizeRoleKey($user['role'] ?? '') === 'member') jsonError('403 Forbidden. Member accounts use the member portal sign-in.', 403);
+        $uStmt = $db->prepare("SELECT id, username, password, mfaEnabled, mfaSecret FROM users WHERE id = ? LIMIT 1");
+        $uStmt->execute([$user['id']]);
+        $row = $uStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        $uStmt->closeCursor();
+        $enrolled = !empty($row['mfaEnabled']) && trim((string)($row['mfaSecret'] ?? '')) !== '';
+        $mandatory = oxyfitMfaMandatoryFor($user, $db);
+        $body = $method === 'POST' ? getJsonBody() : [];
+        $verifyPassword = function () use ($body, $row, $user) {
+            checkRateLimit('mfa_selfservice:' . $user['id'], 10, 900);
+            if (!oxyfitVerifyStoredPassword((string)($body['password'] ?? ''), (string)($row['password'] ?? ''))) {
+                logAudit('security', 'mfa_password_rejected', 'user', $user['id'], 'Password confirmation failed during MFA self-service.', [], $user);
+                jsonError('Your current password is incorrect.', 400);
+            }
+        };
+
+        if ($path === '/account/mfa/status' && $method === 'GET') {
+            jsonResponse(['success' => true, 'enabled' => $enrolled, 'mandatory' => $mandatory, 'enrolmentRequired' => $mandatory && !$enrolled]);
+        }
+        if ($path === '/account/mfa/setup' && $method === 'POST') {
+            if ($enrolled) jsonError('Multi-factor authentication is already active on this account.', 409);
+            $verifyPassword();
+            $secret = oxyfitGenerateMfaSecret();
+            $db->prepare("UPDATE users SET mfaSecret = ?, mfaEnabled = 0, updatedAt = ? WHERE id = ?")->execute([$secret, date('c'), $user['id']]);
+            $issuer = rawurlencode('OxyFit');
+            $label = rawurlencode('OxyFit:' . (string)($row['username'] ?? 'account'));
+            logAudit('security', 'mfa_setup_started', 'user', $user['id'], 'Authenticator enrolment started.', ['mandatory' => $mandatory], $user);
+            jsonResponse(['success' => true, 'secret' => $secret, 'otpauthUrl' => "otpauth://totp/{$label}?secret={$secret}&issuer={$issuer}&digits=6&period=30"]);
+        }
+        if ($path === '/account/mfa/enable' && $method === 'POST') {
+            if ($enrolled) jsonError('Multi-factor authentication is already active on this account.', 409);
+            checkRateLimit('mfa_enable:' . $user['id'], 10, 900);
+            $secret = trim((string)($row['mfaSecret'] ?? ''));
+            if ($secret === '') jsonError('Start the authenticator setup first.', 400);
+            if (!oxyfitVerifyTotp($secret, (string)($body['mfaCode'] ?? ''))) {
+                logAudit('security', 'mfa_enable_failed', 'user', $user['id'], 'Invalid code while confirming authenticator enrolment.', [], $user);
+                jsonError('That code is not valid. Check the time on your device and try the current code.', 400);
+            }
+            $now = date('c');
+            $db->prepare("UPDATE users SET mfaEnabled = 1, mfaEnabledAt = ?, updatedAt = ? WHERE id = ?")->execute([$now, $now, $user['id']]);
+            // Sessions opened with the password alone must not inherit the now-verified account.
+            revokeUserSessions($db, (string)$user['id'], (string)($user['sessionToken'] ?? ''));
+            if (isRootUser($user)) oxyfitMarkRootStepUp();
+            logAudit('security', 'mfa_enabled', 'user', $user['id'], 'Multi-factor authentication enabled.', ['mandatory' => $mandatory], $user);
+            jsonResponse(['success' => true, 'enabled' => true, 'message' => 'Multi-factor authentication is now active. Other signed-in sessions were signed out.']);
+        }
+        if ($path === '/account/mfa/disable' && $method === 'POST') {
+            if ($mandatory) jsonError('Multi-factor authentication is mandatory for your role and cannot be turned off.', 403);
+            if (!$enrolled) jsonError('Multi-factor authentication is not active on this account.', 409);
+            $verifyPassword();
+            if (!oxyfitVerifyTotp((string)$row['mfaSecret'], (string)($body['mfaCode'] ?? ''))) jsonError('That code is not valid.', 400);
+            $db->prepare("UPDATE users SET mfaEnabled = 0, mfaSecret = NULL, mfaEnabledAt = NULL, updatedAt = ? WHERE id = ?")->execute([date('c'), $user['id']]);
+            logAudit('security', 'mfa_disabled', 'user', $user['id'], 'Multi-factor authentication disabled by the account holder.', [], $user);
+            jsonResponse(['success' => true, 'enabled' => false]);
+        }
+        jsonError('Not found.', 404);
     }
 
     // 2. Logout
@@ -930,9 +1007,7 @@ function handleCoreRoutes($path, $method) {
                 $workflowLogs = $wfelStmt->fetchAll();
             }
 
-            $versionHistory = $isTenantFull
-                ? $db->query("SELECT * FROM version_history ORDER BY releasedAt DESC LIMIT 30")->fetchAll()
-                : [];
+            $versionHistory = [];
 
             // Support tickets scoped by role
             $supportTickets = [];
@@ -1515,6 +1590,11 @@ function handleCoreRoutes($path, $method) {
             if (!$gst['ok']) {
                 jsonError($gst['error'], 422);
             }
+            try {
+                $branchTimezone = array_key_exists('timezone', $body) ? oxyfitNormalizeTimezoneInput($body['timezone']) : ($existingRow['timezone'] ?? null);
+            } catch (InvalidArgumentException $e) {
+                jsonError(oxyfitPublicErrorMessage($e), 422);
+            }
             $fields = [
                 'institutionId' => $instId,
                 'name' => $name,
@@ -1531,6 +1611,7 @@ function handleCoreRoutes($path, $method) {
                 'email' => $branchEmail,
                 'logoUrl' => $branchLogo,
                 'accentColor' => $branchAccent,
+                'timezone' => $branchTimezone,
                 'serialCode' => $serialCode,
                 'isDefault' => $isDefaultVal,
                 'sortOrder' => $sortOrderVal,
@@ -3598,15 +3679,33 @@ function handleCoreRoutes($path, $method) {
     if ($path === '/admin/versions') {
         if ($method === 'GET') {
             $user = requireAuth();
+            require_once __DIR__ . '/../../includes/versioning.php';
             $latestUpdate = getLatestReleaseUpdateInfo($db);
-            $history = $db->query("SELECT * FROM version_history ORDER BY releasedAt DESC LIMIT 50")->fetchAll();
-            jsonResponse([
-                'success' => true,
-                'currentVersion' => APP_VERSION,
-                'buildId' => SERVER_BUILD_ID,
-                'latestUpdate' => $latestUpdate,
-                'history' => $history
-            ]);
+            $history = $db->query("SELECT version, title, notes, releasedBy, releasedAt FROM version_history ORDER BY releasedAt DESC LIMIT 50")->fetchAll();
+            $history = array_values(array_filter($history, fn($h) => oxyfitIsSemver((string)$h['version']) && version_compare((string)$h['version'], APP_VERSION, '<=')));
+            usort($history, fn($a, $b) => version_compare((string)$b['version'], (string)$a['version']));
+            $payload = ['success' => true, 'currentVersion' => APP_VERSION, 'buildId' => SERVER_BUILD_ID];
+            if (isRootUser($user)) {
+                $payload['latestUpdate'] = $latestUpdate;
+                $payload['history'] = $history;
+                $payload['platform'] = oxyfitVersionStatus($db);
+                $payload['upgrades'] = oxyfitVersionUpgradeHistory($db, 30);
+            } else {
+                $internal = '/\b(root|super\s*admin|backbone)\b/i';
+                $scrub = function (array $lines) use ($internal) {
+                    return array_values(array_filter($lines, fn($l) => !preg_match($internal, (string)$l)));
+                };
+                $latestUpdate['updates'] = $scrub($latestUpdate['updates']);
+                if (preg_match($internal, (string)$latestUpdate['title'])) $latestUpdate['title'] = 'Release v' . APP_VERSION;
+                $payload['latestUpdate'] = $latestUpdate;
+                $payload['history'] = array_map(fn($h) => [
+                    'version' => $h['version'],
+                    'title' => preg_match($internal, (string)$h['title']) ? 'Release v' . $h['version'] : $h['title'],
+                    'notes' => implode("\n", $scrub(parseReleaseBulletPoints($h['notes'] ?? '', 20))),
+                    'releasedAt' => $h['releasedAt'],
+                ], $history);
+            }
+            jsonResponse($payload);
         }
         if ($method === 'POST') {
             requireRoot();
@@ -3773,14 +3872,17 @@ function handleCoreRoutes($path, $method) {
         if (!empty($body['modules']) && is_array($body['modules'])) {
             $overrides['modules'] = $body['modules'];
         }
+        if (!empty($body['timezone']) && !oxyfitIsValidTimezone(trim((string)$body['timezone']))) {
+            jsonError('Unknown time zone. Use an IANA identifier such as Asia/Kolkata or Europe/London.', 400);
+        }
         $result = applyBusinessCategoryToInstitution($db, $instId, $categoryId, $overrides);
         if (!empty($body['currency'])) {
             $db->prepare("UPDATE institutions SET currency = ? WHERE id = ?")->execute([oxyfitSafeText($body['currency'], 10), $instId]);
             $result['currency'] = oxyfitSafeText($body['currency'], 10);
         }
         if (!empty($body['timezone'])) {
-            $db->prepare("UPDATE institutions SET timezone = ? WHERE id = ?")->execute([oxyfitSafeText($body['timezone'], 64), $instId]);
-            $result['timezone'] = oxyfitSafeText($body['timezone'], 64);
+            $db->prepare("UPDATE institutions SET timezone = ? WHERE id = ?")->execute([trim((string)$body['timezone']), $instId]);
+            $result['timezone'] = trim((string)$body['timezone']);
         }
         if (!empty($body['locale'])) {
             $db->prepare("UPDATE institutions SET locale = ? WHERE id = ?")->execute([oxyfitSafeText($body['locale'], 20), $instId]);

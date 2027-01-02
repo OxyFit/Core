@@ -88,7 +88,6 @@ function handlePublicRoutes($path, $method) {
         jsonResponse([
             'success' => true,
             'version' => APP_VERSION,
-            'nextVersion' => incrementSemanticVersion(APP_VERSION, 'patch'),
             'releaseTitle' => $rel['title'],
             'updates' => $rel['updates'],
             'releasedAt' => $rel['releasedAt'],

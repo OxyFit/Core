@@ -156,6 +156,7 @@ function handleEnterprisePtRoutes($path, $method) {
         $st = $db->prepare("SELECT * FROM pt_assignments WHERE id = ? AND institutionId = ? LIMIT 1");
         $st->execute([$assignmentId, $instId]);
         $assignment = $st->fetch(PDO::FETCH_ASSOC);
+        $st->closeCursor();
         if (!$assignment) jsonError('Assignment not found.', 404);
         $role = oxyfitScopeRoleKey($user);
         $isAssignedTrainer = (string)($assignment['trainerId'] ?? '') === (string)($user['id'] ?? '');
@@ -163,7 +164,7 @@ function handleEnterprisePtRoutes($path, $method) {
         if (!$isAssignedTrainer && !$isManager) jsonError('403 Forbidden. Only the assigned trainer or an authorised manager can schedule this session.', 403);
         if ($isAssignedTrainer && !$isManager) oxyfitEntPtBranchCheck($db, $user, (string)($assignment['branchId'] ?? 'HQ'), $instId);
         if (strtolower((string)($assignment['status'] ?? '')) !== 'active') jsonError('Sessions can only be scheduled for an active assignment.', 400);
-        if (empty($body['sessionDate'])) $body['sessionDate'] = date('Y-m-d');
+        if (empty($body['sessionDate'])) $body['sessionDate'] = oxyfitLocalDate(oxyfitResolveTimezone($db, [], (string)($assignment['branchId'] ?? ''), $instId)['timezone']);
         try {
             $session = oxyfitPtScheduleSession($db, $assignment, $body, $user);
             logAudit('pt', 'session_scheduled', 'pt_session', (string)$session['id'], "PT session scheduled for {$session['sessionDate']}; awaiting client confirmation.", ['assignmentId' => $assignmentId], $user, $instId, (string)($assignment['branchId'] ?? 'HQ'));

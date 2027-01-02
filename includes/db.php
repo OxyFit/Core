@@ -161,6 +161,8 @@ function getDB($forceReconnect = false) {
             try {
                 runDatabaseMigrations($pdo);
                 oxyfitSchemaMigrationRecord($pdo);
+                require_once __DIR__ . '/versioning.php';
+                oxyfitVersionRecordMigrationRun($pdo);
             } catch (Throwable $me) {
                 $__oxyfit_db_last_error = $me->getMessage();
                 error_log('[DB Migration Error] ' . $me->getMessage());

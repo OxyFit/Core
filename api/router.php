@@ -63,6 +63,7 @@ if (preg_match('#^/(v[0-9]+)(/.*)?$#', $path, $vm)) {
     if ($path === '') $path = '/';
 }
 $GLOBALS['OXYFIT_API_VERSION'] = $apiVersion;
+$GLOBALS['OXYFIT_API_PATH'] = $path;
 header('X-OxyFit-Api-Version: ' . $apiVersion);
 header('X-OxyFit-Request-Id: ' . bin2hex(random_bytes(8)));
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';

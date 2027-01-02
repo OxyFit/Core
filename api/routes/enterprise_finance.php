@@ -347,9 +347,19 @@ function handleEnterpriseFinanceRoutes($path, $method) {
             jsonError(oxyfitPublicErrorMessage($e), 400);
         }
     }
+    // Invoice mutations stay inside the caller's branches (global managers and ROOT are organisation-wide).
+    $assertInvoiceBranch = static function (array $user, string $invoiceId) use ($db, $instIdOf): void {
+        $inv = oxyfitInvoiceGet($db, $invoiceId, $instIdOf($user));
+        if (!$inv) jsonError('Invoice not found.', 404);
+        if (!isRootUser($user) && oxyfitScopeRoleKey($user) !== 'global_manager') {
+            $err = getBranchAccessError($user, (string)($inv['branchId'] ?? 'HQ'), $instIdOf($user));
+            if ($err !== null) jsonError($err, 403);
+        }
+    };
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/payments/([A-Za-z0-9_-]+)/void$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
         if (!oxyfitInvoiceCan($user, 'approve')) jsonError("403 Forbidden. Missing permission to void payments.", 403);
+        $assertInvoiceBranch($user, $m[1]);
         try {
             $updated = oxyfitInvoiceVoidPayment($db, $m[1], $m[2], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
@@ -362,6 +372,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/adjustments$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
         if (!oxyfitInvoiceCan($user, 'edit') && !oxyfitInvoiceCan($user, 'approve')) jsonError("403 Forbidden. Missing permission to record adjustments.", 403);
+        $assertInvoiceBranch($user, $m[1]);
         try {
             $updated = oxyfitInvoiceRecordAdjustment($db, $m[1], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated], 201);
@@ -372,6 +383,11 @@ function handleEnterpriseFinanceRoutes($path, $method) {
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/adjustments/([A-Za-z0-9_-]+)/(approve|reject)$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
         if (!oxyfitInvoiceCan($user, 'approve')) jsonError("403 Forbidden. Missing permission to approve adjustments.", 403);
+        $adjInv = $db->prepare("SELECT invoiceId FROM customer_invoice_adjustments WHERE id = ? AND institutionId = ? LIMIT 1");
+        $adjInv->execute([$m[2], $instIdOf($user)]);
+        $adjInvoiceId = (string)($adjInv->fetchColumn() ?: '');
+        if ($adjInvoiceId === '' || $adjInvoiceId !== $m[1]) jsonError('Adjustment not found for this invoice.', 404);
+        $assertInvoiceBranch($user, $adjInvoiceId);
         try {
             $updated = oxyfitInvoiceApproveAdjustment($db, $m[2], $m[3], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);
@@ -384,6 +400,7 @@ function handleEnterpriseFinanceRoutes($path, $method) {
     if (preg_match('#^/enterprise/invoices/([A-Za-z0-9_-]+)/cancel$#', $path, $m) && $method === 'POST') {
         $user = requireAuth();
         if (!oxyfitInvoiceCan($user, 'approve')) jsonError("403 Forbidden. Missing permission to cancel invoices.", 403);
+        $assertInvoiceBranch($user, $m[1]);
         try {
             $updated = oxyfitInvoiceCancel($db, $m[1], getJsonBody(), $user);
             jsonResponse(['success' => true, 'invoice' => $updated]);

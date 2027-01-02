@@ -360,6 +360,11 @@
 
   window.oxyfitRenderDashboardAnalytics = function (force, retried) {
     if (!boot() || !dashboardAnalyticsAllowed()) return;
+    if (typeof window.oxyfitRoleHomeActive === 'function' && window.oxyfitRoleHomeActive()) {
+      var stale = document.getElementById('oxy-dash-analytics');
+      if (stale) stale.remove();
+      return;
+    }
     if (force) AN.loadedAt = 0;
     var dash = visibleDashboard();
     if (!dash) {

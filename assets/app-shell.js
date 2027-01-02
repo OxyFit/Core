@@ -212,6 +212,82 @@
   }
   window.oxyfitOrganizeSidebar = organizeSidebar;
 
+  /* Sidebar rail: pinned (expanded in the layout) or an icon rail whose panel expands over the
+   * content on hover, keyboard focus or the menu button. The choice is remembered per user;
+   * without one, wide screens start pinned and narrower ones start as a rail. */
+  var railTimer = null;
+  var wideQuery = window.matchMedia('(min-width: 1280px)');
+  var hoverQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
+  function sidebarEl() { return document.getElementById('desktop-sidebar'); }
+  function pinKey() { return 'oxyfit_sidebar_pinned:' + userKey(); }
+  function storedPin() {
+    try { var v = localStorage.getItem(pinKey()); return v === null ? null : v === '1'; } catch (e) { return null; }
+  }
+  function isRail() { var sb = sidebarEl(); return !!sb && sb.getAttribute('data-rail') === '1'; }
+  function syncPinButton() {
+    var sb = sidebarEl(), btn = document.getElementById('oxy-sidebar-pin');
+    if (!sb || !btn) return;
+    var pinned = !isRail();
+    var label = pinned ? 'Collapse navigation to icons' : 'Keep navigation expanded';
+    btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    btn.setAttribute('aria-expanded', pinned || sb.getAttribute('data-open') === '1' ? 'true' : 'false');
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
+  function applyRail() {
+    var sb = sidebarEl();
+    if (!sb) return;
+    var pref = storedPin();
+    var pinned = pref === null ? wideQuery.matches : pref;
+    if (pinned) { sb.removeAttribute('data-rail'); sb.removeAttribute('data-open'); }
+    else sb.setAttribute('data-rail', '1');
+    syncPinButton();
+  }
+  function setRailOpen(open, delay) {
+    clearTimeout(railTimer);
+    var run = function () {
+      var sb = sidebarEl();
+      if (!sb || !isRail()) return;
+      if (open) sb.setAttribute('data-open', '1'); else sb.removeAttribute('data-open');
+      syncPinButton();
+    };
+    if (delay) railTimer = setTimeout(run, delay); else run();
+  }
+  function setupRail() {
+    var sb = sidebarEl();
+    if (!sb || sb.getAttribute('data-rail-ready') === '1') return;
+    sb.setAttribute('data-rail-ready', '1');
+    applyRail();
+    var btn = document.getElementById('oxy-sidebar-pin');
+    if (btn) btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      var pinNow = isRail();
+      try { localStorage.setItem(pinKey(), pinNow ? '1' : '0'); } catch (err) {}
+      applyRail();
+    });
+    sb.addEventListener('mouseenter', function () { if (hoverQuery.matches && isRail()) setRailOpen(true, 140); });
+    sb.addEventListener('mouseleave', function () { if (isRail() && !sb.contains(document.activeElement)) setRailOpen(false, 220); else clearTimeout(railTimer); });
+    sb.addEventListener('focusin', function (e) { if (isRail() && e.target !== btn) setRailOpen(true); });
+    sb.addEventListener('focusout', function () {
+      setTimeout(function () { if (isRail() && !sb.contains(document.activeElement) && !sb.matches(':hover')) setRailOpen(false); }, 0);
+    });
+    sb.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && isRail() && sb.getAttribute('data-open') === '1') {
+        setRailOpen(false);
+        if (document.activeElement && sb.contains(document.activeElement)) document.activeElement.blur();
+      }
+    });
+    sb.addEventListener('click', function (e) {
+      if (isRail() && e.target.closest && e.target.closest('a[data-tab]')) {
+        setRailOpen(false);
+        if (document.activeElement && sb.contains(document.activeElement)) document.activeElement.blur();
+      }
+    });
+    document.addEventListener('pointerdown', function (e) { if (isRail() && !sb.contains(e.target)) setRailOpen(false); });
+    var onWidth = function () { if (storedPin() === null) applyRail(); };
+    if (wideQuery.addEventListener) wideQuery.addEventListener('change', onWidth); else if (wideQuery.addListener) wideQuery.addListener(onWidth);
+  }
+
   /** Visible, authorised navigation entries of the active sidebar host (used by search and the mobile sheet). */
   function navEntries() {
     var hosts = ['operational-sidebar-nav', 'member-sidebar-nav', 'administrative-sidebar-section'].map(function (id) { return document.getElementById(id); })
@@ -824,6 +900,11 @@
       case 'schedule_class': goTab('schedule'); if (typeof window.openScheduleEditorModal === 'function') window.openScheduleEditorModal(null); break;
       case 'pt_sessions': goTab('pt'); break;
       case 'create_ticket': if (typeof window.openCreateSupportTicketModal === 'function') window.openCreateSupportTicketModal('ops'); else goTab('support'); break;
+      case 'open_tenants': goAdmin('subscription'); break;
+      case 'open_deployment': goAdmin('deployment'); break;
+      case 'open_alerts': goAdmin('alerts'); break;
+      case 'open_security': goAdmin('security'); break;
+      case 'open_bug_tracker': goAdmin('bug-tracker'); break;
     }
   }
   window.oxyfitOpenTarget = openTarget;
@@ -835,14 +916,19 @@
 
   function fmtValue(k) {
     if (k.value === null || k.value === undefined) return '—';
+    if (k.format === 'text') return String(k.value);
     if (k.format === 'money') return typeof formatMoney === 'function' ? formatMoney(k.value) : String(k.value);
     if (k.format === 'percent') return Math.round(Number(k.value) * 10) / 10 + '%';
     return Number(k.value).toLocaleString();
   }
 
+  function homeView() {
+    if (isMember()) return null;
+    return (isAdmin() || isRoot()) ? document.getElementById('view-admin-dashboard') : document.getElementById('view-dashboard');
+  }
+
   function homeHost() {
-    if (isRoot() || isMember()) return null;
-    var view = isAdmin() ? document.getElementById('view-admin-dashboard') : document.getElementById('view-dashboard');
+    var view = homeView();
     if (!view) return null;
     var host = document.getElementById('oxy-role-home');
     if (!host) {
@@ -861,7 +947,7 @@
   }
 
   function setLegacyHidden(hidden) {
-    var legacy = isAdmin()
+    var legacy = (isAdmin() || isRoot())
       ? [document.getElementById('admin-kpi-grid'), $('#view-admin-dashboard > .oxy-page-header')]
       : [document.getElementById('main-dash-stats-grid'), $('#view-dashboard > .flex.items-center.justify-end'), $('#view-dashboard > .oxy-page-header')];
     legacy.forEach(function (el) { if (el) el.classList.toggle('oxy-legacy-hidden', hidden); });
@@ -912,19 +998,19 @@
   function renderHome(host, d) {
     var reg = { lists: [] };
     var name = (d.user && d.user.name ? d.user.name.split(' ')[0] : '');
-    var scope = d.scope && d.scope.branch && d.scope.branch !== 'all' ? 'Branch ' + d.scope.branch : 'All permitted branches';
+    var scope = d.scope && d.scope.label ? d.scope.label : d.scope && d.scope.branch && d.scope.branch !== 'all' ? 'Branch ' + d.scope.branch : 'All permitted branches';
     var when = new Date(d.generatedAt || Date.now());
     var alerts = [];
     var kpis = (d.kpis || []).map(function (k, i) {
-      if ((k.tone === 'warning' || k.tone === 'danger') && k.value !== null && k.value !== undefined && Number(k.value) > 0) {
+      if (k.attention || ((k.tone === 'warning' || k.tone === 'danger') && k.format !== 'text' && k.value !== null && k.value !== undefined && Number(k.value) > 0)) {
         alerts.push({ k: k, i: i });
       }
       var inner = '<span class="oxy-kpi-top"><span class="oxy-kpi-label">' + esc(k.label) + '</span><span class="oxy-kpi-icon">' + icon(k.icon) + '</span></span>' +
         '<span class="oxy-kpi-value">' + esc(fmtValue(k)) + '</span><span class="oxy-kpi-hint">' + esc(k.hint || '') + '</span>';
       var label = esc(k.label + ': ' + fmtValue(k) + '. ' + (k.hint || ''));
       return canOpen(k.link)
-        ? '<button type="button" class="oxy-kpi tone-' + esc(k.tone || 'default') + '" data-oxy-kpi="' + i + '" aria-label="' + label + '">' + inner + '</button>'
-        : '<div class="oxy-kpi is-static tone-' + esc(k.tone || 'default') + '" role="group" aria-label="' + label + '">' + inner + '</div>';
+        ? '<button type="button" class="oxy-kpi tone-' + esc(k.tone || 'default') + (k.format === 'text' ? ' is-text' : '') + '" data-oxy-kpi="' + i + '" aria-label="' + label + '">' + inner + '</button>'
+        : '<div class="oxy-kpi is-static tone-' + esc(k.tone || 'default') + (k.format === 'text' ? ' is-text' : '') + '" role="group" aria-label="' + label + '">' + inner + '</div>';
     }).join('');
     var alertsHtml = alerts.length ? '<div class="oxy-home-alerts" role="region" aria-label="Needs attention">' +
       '<div class="oxy-home-alerts-head">' + icon('notification_important') + '<strong>Needs attention</strong><span>' + alerts.length + (alerts.length === 1 ? ' item' : ' items') + '</span></div>' +
@@ -987,17 +1073,29 @@
       HOME.data = data.home; HOME.at = Date.now(); HOME.branch = branch; HOME.error = null;
       renderHome(host, HOME.data);
       setLegacyHidden(true);
+      removeDashboardAnalytics();
       updateBellBadge();
     } catch (e) {
       if (seq !== HOME.seq) return;
       HOME.error = e;
-      renderHomeState(host, 'error', e.status === 429 ? 'The dashboard is refreshing too often. Please wait a moment and retry.' : 'Your dashboard could not be loaded. The figures below come from the last data sync.');
-      setLegacyHidden(false);
+      if (e.status === 429) renderHomeState(host, 'error', 'The dashboard is refreshing too often. Please wait a moment and retry.');
+      else renderHomeState(host, 'error', isRoot() ? 'The platform dashboard could not be loaded.' : 'Your dashboard could not be loaded. The figures below come from the last data sync.');
+      if (!isRoot()) {
+        setLegacyHidden(false);
+        if (typeof window.oxyfitRenderDashboardAnalytics === 'function') window.oxyfitRenderDashboardAnalytics(false);
+      }
     } finally {
       if (seq === HOME.seq) HOME.loading = false;
     }
   }
   window.oxyfitLoadRoleHome = loadHome;
+
+  /* The role home is the single dashboard; Business Analytics stays available as its own page. */
+  function removeDashboardAnalytics() {
+    var a = document.getElementById('oxy-dash-analytics');
+    if (a) a.remove();
+  }
+  window.oxyfitRoleHomeActive = function () { return !!homeView() && !HOME.error; };
 
   function resetForSession() {
     HOME.data = null; HOME.at = 0; HOME.branch = null;
@@ -1024,7 +1122,7 @@
   var lastUser = null;
   function onRoleChange() {
     var u = userKey();
-    if (u !== lastUser) { lastUser = u; resetForSession(); }
+    if (u !== lastUser) { lastUser = u; resetForSession(); applyRail(); }
     syncHeaderForRole();
     wireSearchInput('global-search-input', 'global-search-results-dropdown');
     wireSearchInput('mobile-search-input', 'mobile-search-dropdown');
@@ -1037,6 +1135,7 @@
   function init() {
     if (!document.getElementById('app-wrapper')) return;
     setupHeader();
+    setupRail();
     wrap('applyRolePermissions', function () { organizeSidebar(); onRoleChange(); });
     wrap('refreshMobileMoreSheet', groupMobileSheet);
     wrap('updateSidebarNavHighlight', updatePageContext);

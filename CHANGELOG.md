@@ -3,6 +3,19 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [2.2.0] — 2027-01-02 (ecosystem 2027.01.02)
+
+### Platform repair, workflow integration, mandatory MFA and UI modernisation
+- **Development-password refusal:** genuine localhost requests (including through loopback-only proxies) are no longer refused; on servers a correct development password is refused with `dev_password_refused` and recovery instructions, and `scripts/provision_accounts.php` is the audited shell recovery tool.
+- **Versioning:** application version, ecosystem release, build id and schema version are separate; the installed version and every upgrade are recorded; downgrades are refused; `bump-version.js` follows semver; ROOT version panel.
+- **Setup:** six-step wizard (Welcome, Environment, Database, Organization, Administrator, Verification) with server-side step validation, inline errors, password confirmation and a post-install checklist.
+- **Workflows:** enquiry to member in one linked, race-safe step (gym Create member action; admissions link `convertedStudentId`); salesperson defaults to the lead owner; refunds recorded on the receipt; invoice void/adjust/approve/cancel enforce branch scope; PT bookings cannot overdraw a package; lost enquiries audited. See `docs/WORKFLOW_INTEGRATION_REPORT.md`.
+- **Security:** MFA is mandatory for ROOT, tenant administrators and global managers outside local development (server-side enrolment gate, compulsory enrolment dialog, `scripts/reset_mfa.php` recovery). Timezone input validated against IANA.
+- **Interface:** icon rail sidebar that expands on hover or focus and can be pinned per user (replaces the permanent sidebar below); one role-specific home per role with Business Analytics as its own page; animated rainbow search border respecting reduced motion; aligned header heights.
+- **Timezones:** user, then branch, then tenant, then platform resolution with DST-safe helpers; per-user timezone in the profile with the browser zone offered only as a suggestion; branch timezone field.
+- **Tests:** new `test_workflow_integration.php` (42), `test_mfa_enforcement.php` (32), `test_timezones.php` (28), `test_versioning.php` (36), `test_setup_wizard_e2e.php` (28), `setup_wizard_browser.mjs` (22).
+- **Documents:** `docs/IMPLEMENTATION_REPORT.md`, `docs/WORKFLOW_INTEGRATION_REPORT.md`; `docs/SECURITY_AUDIT_REPORT.md` section 6a; `docs/TEST_RESULTS.md`.
+
 ## [Unreleased] — Production ZIP Deployment, Upgrade & Recovery Engine
 
 ### Security hardening and production security audit

@@ -163,7 +163,9 @@ function handleCrmRoutes($path, $method) {
         oxyfitRequireModuleEnabled($db, 'admissions', (string)($existing['institutionId'] ?? $instId));
         try {
             $result = convertEnquiryToAdmission($db, $existing['id'], $user, $body);
-            logAudit('enquiries', 'converted', 'enquiry', $existing['id'], "Enquiry converted to admission.", $result, $user);
+            if (empty($result['alreadyConverted'])) {
+                logAudit('enquiries', 'converted', 'enquiry', $existing['id'], "Enquiry converted to admission {$result['admissionId']}.", ['admissionId' => $result['admissionId'] ?? null], $user);
+            }
             jsonResponse(['success' => true] + $result);
         } catch (Throwable $e) {
             jsonError(oxyfitPublicErrorMessage($e), 400);
@@ -184,6 +186,7 @@ function handleCrmRoutes($path, $method) {
             'activityNote' => $body['note'] ?? ('Marked lost: ' . ($body['reason'] ?? 'Not interested')),
             'activityType' => 'lost'
         ], $user);
+        logAudit('enquiries', 'lost', 'enquiry', $existing['id'], 'Enquiry marked lost.', ['reason' => (string)($enq['lostReason'] ?? '')], $user);
         jsonResponse(['success' => true, 'enquiry' => $enq]);
     }
 

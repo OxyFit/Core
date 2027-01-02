@@ -22,7 +22,7 @@ Companion to `docs/SECURITY_AUDIT_REPORT.md` (audit date 2027-01-01). Statuses: 
 | SEC-14 | Low | PHP session id not regenerated at login (CWE-384) | FIXED AND VERIFIED | `session_regenerate_id(true)` in `saveTokenInDb` when a PHP session is active | Code review; login flows in regression |
 | SEC-15 | Informational | UPI payee name double-escaped (functional defect found during XSS review) | FIXED AND VERIFIED | Escape only at the `innerHTML` sink | Browser suites |
 | SEC-20 | High | Historical default ROOT and administrator passwords in public Core history, commit `6b5492edc7` (fingerprints `912ba7aeefeb`, `7060c4640fd2`) (CWE-798, CWE-540) | IDENTIFIED — NOT FIXED | Owner action: rotate both passwords on every environment ever installed from that history and review sign-in audit logs. History rewrite and force-push need explicit authorisation and do not remove existing clones | History scan of all five repositories; CI keeps a non-blocking history scan |
-| SEC-21 | High | MFA is optional for ROOT and administrators; `rootMfaRequired` has no effect until TOTP is enrolled (CWE-308) | IDENTIFIED — NOT FIXED | Immediate: enrol ROOT in TOTP and enable `rootMfaRequired`. Code follow-up: compulsory enrolment at first sign-in for ROOT/admin roles | Code review of `oxyfitUserRequiresMfa` |
+| SEC-21 | High | MFA was optional for ROOT and administrators; `rootMfaRequired` had no effect until TOTP was enrolled (CWE-308) | FIXED AND VERIFIED | Mandatory enrolment for ROOT, tenant administrators and global managers outside local development; server-side enrolment gate; disable refused while mandatory; CLI recovery `scripts/reset_mfa.php` | `tests/test_mfa_enforcement.php` 32/32 on SQLite, MySQL 8, MariaDB 10.6 |
 | SEC-22 | Medium | CSP `script-src 'unsafe-inline'` (about 610 inline handlers, 11 inline scripts) and bearer token in Web Storage, so an XSS could read the session (CWE-1021, CWE-922) | IDENTIFIED — NOT FIXED | Move handlers to `addEventListener`, nonce remaining inline scripts, drop `'unsafe-inline'`; move the SPA to cookie-only auth. No `'unsafe-eval'` was added | Handler count by source scan; XSS sink review found no exploitable sink today |
 | SEC-23 | Low | Rate limiter fails open on database errors (CWE-636) | IDENTIFIED — NOT FIXED | Deliberate availability trade-off; database outage already alerts. Optional: fail closed for login/reset only | Code review |
 | SEC-24 | Low | Reset-request timing differs for existing vs unknown accounts (CWE-208) | IDENTIFIED — NOT FIXED | Queue the email asynchronously or pad response time | Code review |
@@ -57,7 +57,7 @@ Companion to `docs/SECURITY_AUDIT_REPORT.md` (audit date 2027-01-01). Statuses: 
 | Admin/ROOT routes enforced on the server | Yes (suite) |
 | No tenant can read or change another tenant's or the platform's data | Yes for tested surfaces (suite, role and branch suites) |
 | Strong password storage, no enumeration, safe lockout, session revocation | Yes (suite) |
-| MFA available for privileged accounts | Available; **not yet mandatory** (SEC-21) |
+| MFA for privileged accounts | **Mandatory** outside local development (SEC-21) |
 | No secrets in current source; historical exposure documented with rotation steps | Yes (SEC-20 needs owner rotation) |
 | Security headers, CORS and CSRF verified | Yes; CSP still needs `'unsafe-inline'` removal (SEC-22) |
 | Automated security tests in the regression and CI | Yes |

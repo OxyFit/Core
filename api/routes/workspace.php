@@ -30,14 +30,20 @@ function handleWorkspaceRoutes($path, $method) {
         }
     }
 
-    if (isRootUser($user)) {
-        jsonError('ROOT uses the platform dashboard.', 403);
-    }
     if (isMemberPortalRole($user['role'] ?? '')) {
         jsonError('Members use the member portal dashboard.', 403);
     }
     if (!checkRateLimit('home:' . ($user['id'] ?? getClientIp()), 60, 60)) {
         jsonError('Too many requests. Please wait a moment.', 429);
+    }
+    if (isRootUser($user)) {
+        require_once __DIR__ . '/../../includes/services/platform_home.php';
+        try {
+            jsonResponse(['success' => true, 'home' => oxyfitPlatformHome($db, $user)]);
+        } catch (Throwable $e) {
+            error_log('[Platform home] ' . $e->getMessage());
+            jsonError('The platform dashboard could not be loaded. Please try again.', 500);
+        }
     }
     $branch = trim((string)($_GET['branch'] ?? 'all'));
     try {

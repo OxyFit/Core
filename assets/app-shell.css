@@ -1,6 +1,6 @@
-/* OxyFit application shell: expanded permanent sidebar, global search, header context and role dashboards. */
+/* OxyFit application shell: pinned or rail sidebar, global search, header context and role dashboards. */
 
-/* ---------- Sidebar: expanded, permanently visible (desktop), grouped items ---------- */
+/* ---------- Sidebar: grouped items; pinned on wide screens, icon rail below (see rail rules) ---------- */
 .oxy-nav-legacy, .oxy-nav-box-empty, .oxy-nav-redundant, .oxy-nav-group[hidden], .oxy-legacy-hidden { display: none !important; }
 
 #desktop-sidebar {
@@ -9,7 +9,7 @@
   background: #fff; border-right: 1px solid #e2e8f0; box-shadow: none;
 }
 #desktop-sidebar .oxy-sidebar-inner { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
-#desktop-sidebar .sidebar-header { height: 60px; padding: 0 0.9rem; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; display: flex; align-items: center; }
+#desktop-sidebar .sidebar-header { height: var(--oxy-header-h, 58px); box-sizing: border-box; padding: 0 0.9rem; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; display: flex; align-items: center; }
 #desktop-sidebar #sidebar-logo-container { display: flex; align-items: center; gap: 0.55rem; min-width: 0; width: 100%; cursor: pointer; }
 #desktop-sidebar #sidebar-logo-box { flex-shrink: 0; display: flex; align-items: center; }
 #desktop-sidebar #nav-logo { max-width: 132px; max-height: 34px; object-fit: contain; }
@@ -74,6 +74,37 @@
 #desktop-sidebar #sidebar-report-bug-btn { display: block; border-top: 1px solid #e2e8f0; flex-shrink: 0; padding: 0.7rem 0.9rem; text-align: center; color: #be123c; font-size: 12px; font-weight: 600; }
 #desktop-sidebar #sidebar-report-bug-btn:hover { background: #fff1f2; }
 
+/* ---------- Sidebar rail: icons-only slot; hover, focus or the menu button expands an overlay panel ---------- */
+.oxy-sidebar-pin {
+  flex: 0 0 32px; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 8px; background: transparent; color: #475569; cursor: pointer;
+}
+.oxy-sidebar-pin:hover { background: #f1f5f9; border-color: #e2e8f0; }
+.oxy-sidebar-pin:focus-visible { outline: 2px solid var(--oxy-brand, #DA092D); outline-offset: 1px; }
+.oxy-sidebar-pin .material-symbols-outlined { font-size: 20px; }
+#desktop-sidebar[data-rail="1"] { width: 64px; min-width: 64px; overflow: visible; position: relative; z-index: 60; border-right: 0; }
+#desktop-sidebar[data-rail="1"] .oxy-sidebar-inner {
+  position: absolute; top: 0; left: 0; bottom: 0; width: 64px; background: #fff; border-right: 1px solid #e2e8f0; overflow: hidden;
+  transition: width 160ms ease, box-shadow 160ms ease;
+}
+#desktop-sidebar[data-rail="1"][data-open="1"] .oxy-sidebar-inner { width: 264px; box-shadow: 0 18px 48px -16px rgba(15, 23, 42, 0.3); }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .sidebar-header { padding: 0; justify-content: center; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) #sidebar-logo-container { display: none; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .sidebar-scroll-area { padding-left: 0.5rem; padding-right: 0.5rem; scrollbar-width: none; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .sidebar-scroll-area::-webkit-scrollbar { display: none; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-groups { gap: 0.2rem; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-group-head { height: 1px; padding: 0; margin: 0.35rem 0.6rem; background: #e2e8f0; overflow: hidden; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-group-head > * { display: none; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-group:first-child .oxy-nav-group-head { display: none; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-items a[data-tab] { justify-content: center; padding: 0.4rem 0 !important; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-items a[data-tab] > :not(.sidebar-nav-icon):not(.w-5) { display: none !important; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) .oxy-nav-items a[data-tab].sidebar-nav-active::before { display: none; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) #sidebar-report-bug-btn { padding-left: 0; padding-right: 0; }
+#desktop-sidebar[data-rail="1"]:not([data-open="1"]) #sidebar-report-bug-btn .report-bug-label { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  #desktop-sidebar[data-rail="1"] .oxy-sidebar-inner { transition: none; }
+}
+
 .oxy-more-group-label {
   grid-column: 1 / -1; display: flex; align-items: center; gap: 0.4rem;
   margin: 0.6rem 0.1rem 0.15rem; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
@@ -82,19 +113,21 @@
 .oxy-more-group-label:first-child { margin-top: 0; }
 #mobile-more-list .oxy-nav-desc { display: none; }
 
+.oxy-mobile-header { height: var(--oxy-header-h, 58px) !important; box-sizing: border-box; }
 /* ---------- Header: search left; branch, notifications, help, profile right. No title, no breadcrumbs. ---------- */
-.oxy-app-header { background: #fff !important; height: 58px !important; border-bottom: 1px solid #e2e8f0; position: relative; z-index: 50; overflow: visible !important; }
+.oxy-app-header { background: #fff !important; height: var(--oxy-header-h, 58px) !important; box-sizing: border-box; border-bottom: 1px solid #e2e8f0; position: relative; z-index: 50; overflow: visible !important; }
 .oxy-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; height: 100%; padding: 0 1rem 0 1.1rem; min-width: 0; }
 @media (min-width: 1440px) { .oxy-header-inner { padding: 0 1.35rem 0 1.25rem; } }
 .oxy-header-left { display: flex; align-items: center; min-width: 0; flex: 1 1 auto; }
-.oxy-header-search { position: relative; display: flex; align-items: center; width: 340px; min-width: 0; max-width: 340px; flex: 0 0 340px; margin: 0; padding: 0; }
+.oxy-header-search { position: relative; display: flex; align-items: center; width: 340px; min-width: 0; max-width: 340px; flex: 0 0 340px; margin: 0; padding: 1.5px; border-radius: 10px; }
 .oxy-header-search-icon { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%); font-size: 19px; color: #94a3b8; pointer-events: none; }
 .oxy-header-search .modern-search-input {
-  width: 100%; height: 36px !important; margin: 0; padding: 0 2.1rem 0 2.25rem !important;
-  border: 1px solid #e2e8f0; border-radius: 8px !important; background: #f8fafc; color: #0f172b;
+  width: 100%; height: 33px !important; min-height: 0 !important; margin: 0; padding: 0 2.1rem 0 2.25rem !important;
+  border: 0; border-radius: 8.5px !important; background: #fff; color: #0f172b;
   font-size: 12.5px; font-weight: 500; box-shadow: none;
 }
-.oxy-header-search .modern-search-input:focus { outline: none; background: #fff; border-color: var(--oxy-brand, #DA092D); box-shadow: 0 0 0 3px rgba(218, 9, 45, 0.12); }
+.oxy-header-search .modern-search-input:focus { outline: none; background: #fff; box-shadow: none; }
+.oxy-header-search-icon { z-index: 2; }
 .oxy-header-search .search-clear-btn { position: absolute; right: 0.45rem; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: #64748b; }
 .oxy-header-search .search-clear-btn .material-symbols-outlined { font-size: 15px; }
 .oxy-header-right { display: flex; align-items: center; gap: 0.55rem; flex-shrink: 0; margin-left: auto; }
@@ -343,6 +376,7 @@ button.oxy-list-row:hover { background: var(--oxy-surface-2, #f8fafc); }
   .oxy-home-alert-list { grid-template-columns: 1fr; }
 }
 
+.oxy-kpi.is-text .oxy-kpi-value { font-size: 1.2rem; line-height: 1.3; }
 .oxy-kpi.is-static, .oxy-kpi.is-static:hover { cursor: default; box-shadow: var(--oxy-shadow-xs, 0 1px 2px rgba(15, 23, 42, .04)); border-color: var(--oxy-line, #e2e8f0); }
 .oxy-popover-link.is-static { cursor: default; }
 .oxy-popover-link.is-static:hover { background: transparent; }
@@ -360,7 +394,7 @@ button.oxy-list-row:hover { background: var(--oxy-surface-2, #f8fafc); }
   .oxy-mobile-header .oxy-mobile-icon-btn { width: 36px; height: 36px; background: #f8fafc; border: 1px solid #e2e8f0; }
 }
 
-/* Responsive shell widths: permanent expanded sidebar on tablet/desktop, bottom-nav on phones. */
+/* Responsive shell widths: sidebar (pinned or rail) on tablet/desktop, bottom-nav on phones. */
 @media (min-width: 768px) and (max-width: 1023px) {
   #desktop-sidebar { width: 240px; min-width: 240px; }
   .oxy-sidebar-scroll, #desktop-sidebar .sidebar-scroll-area { padding-left: 0.45rem; padding-right: 0.45rem; }

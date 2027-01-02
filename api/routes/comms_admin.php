@@ -1660,6 +1660,13 @@ function handleCommsAdminRoutes($path, $method) {
         $user = requireRoot();
         $body = getJsonBody();
         requireRootStepUp($body);
+        $cur = $db->prepare("SELECT mfaEnabled, mfaSecret FROM users WHERE id = ? LIMIT 1");
+        $cur->execute([$user['id']]);
+        $curRow = $cur->fetch(PDO::FETCH_ASSOC) ?: [];
+        $cur->closeCursor();
+        if (!empty($curRow['mfaEnabled']) && trim((string)($curRow['mfaSecret'] ?? '')) !== '' && oxyfitMfaMandatoryFor($user, $db)) {
+            jsonError('Multi-factor authentication is mandatory for ROOT. Use the recovery procedure to replace a lost authenticator.', 409);
+        }
         $secret = oxyfitGenerateMfaSecret();
         $db->prepare("UPDATE users SET mfaSecret = ?, mfaEnabled = 0, updatedAt = ? WHERE id = ?")
             ->execute([$secret, date('c'), $user['id']]);
@@ -1697,6 +1704,7 @@ function handleCommsAdminRoutes($path, $method) {
         $user = requireRoot();
         $body = getJsonBody();
         requireRootStepUp($body);
+        if (oxyfitMfaMandatoryFor($user, $db)) jsonError('Multi-factor authentication is mandatory for ROOT and cannot be turned off.', 403);
         $db->prepare("UPDATE users SET mfaEnabled = 0, mfaSecret = NULL, mfaEnabledAt = NULL, updatedAt = ? WHERE id = ?")
             ->execute([date('c'), $user['id']]);
         logAudit('security', 'mfa_disabled', 'user', $user['id'], 'ROOT disabled MFA on their account.', [], $user);

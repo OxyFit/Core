@@ -51,3 +51,6 @@ tools/frontend/node_modules/
 
 # Generated visual QA output
 tests/visual_qa_results.json
+
+# Build identifier cache (regenerated from asset contents)
+config/.build_id.cache

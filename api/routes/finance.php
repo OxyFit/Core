@@ -101,6 +101,10 @@ function handleFinanceRoutes($path, $method) {
             foreach (['status' => 'status', 'method' => 'paymentMethod', 'studentId' => 'studentId', 'category' => 'category'] as $key => $col) {
                 $v = trim((string)($_GET[$key] ?? ''));
                 if ($v === '' || $v === 'all') continue;
+                if ($key === 'status' && strtolower($v) === 'refunded') {
+                    $where .= " AND (LOWER(COALESCE(status, '')) = 'refunded' OR COALESCE(refundedAmount, 0) > 0)";
+                    continue;
+                }
                 $where .= " AND LOWER(COALESCE({$col}, '')) = ?";
                 $params[] = strtolower(substr($v, 0, 80));
             }

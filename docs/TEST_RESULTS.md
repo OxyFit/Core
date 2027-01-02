@@ -1,9 +1,55 @@
 # Test Results
 
-**Execution date:** 2026-12-31 (UTC)  
+**Execution date:** 2027-01-02 (latest section); earlier sections keep their own dates  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 0-sec. Latest verification — security hardening and production security audit (2027-01-01)
+## 0-impl. Latest verification — release 2.2.0: setup, versioning, workflow integration, mandatory MFA, navigation and timezones (2027-01-02)
+
+Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases, disposable MySQL 8.0 and MariaDB 10.6.28 Docker containers (started for each run and stopped afterwards), headless Chrome, Firefox through WebDriver BiDi. Synthetic accounts and data only; no production system or workspace runtime database was touched. The engines ran one after another on the final 2.2.0 code.
+
+**PHP suites (`tests/run_all.sh`):**
+
+| Engine | Result |
+|---|---|
+| SQLite | **33 suites, 2,743 passed, 0 failed** |
+| MySQL 8.0 | **28 suites, 2,321 passed, 0 failed** (5 SQLite-fixture suites skipped by design) |
+| MariaDB 10.6.28 | **28 suites, 2,321 passed, 0 failed** (same 5 skipped) — see the note below |
+
+New suites in this release (they run on every engine):
+
+| Suite | Checks |
+|---|---|
+| `test_workflow_integration.php` | 42 — concurrent enquiry to member (gym) and enquiry to admission (martial arts), one conversion and one audit entry per enquiry, salesperson = lead owner, branch refusal, lost audit, concurrent PT bookings against a one-session package, customer invoice branch guards, refund recorded on the receipt and in revenue |
+| `test_mfa_enforcement.php` | 32 — default policy by environment, enrolment gate for ROOT and administrators, members and other staff unaffected, session revocation, disable refused while mandatory, CLI recovery, audit, no secrets in logs |
+| `test_timezones.php` | 28 — resolution order, IANA validation on every write path, DST gap and overlap, display fields |
+| `test_versioning.php` | 36 |
+| `test_setup_wizard_e2e.php` (SQLite fixture) | 28 |
+
+**Browser suites** — **728 checks, 0 failed:**
+
+| Suite | Result |
+|---|---|
+| `test_navigation_ui.mjs` (every demo role; desktop, tablet and phone widths; rail, headers, search, role home) | 509/509 |
+| `browser_smoke.mjs` (Chrome) | 46/46 |
+| `test_branch_ui.mjs` | 27/27 |
+| `alerts_browser_smoke.mjs` | 12/12 |
+| `setup_wizard_browser.mjs` (six steps, install, sign-in, phone layout) | 22/22 (eight consecutive runs) |
+| `test_gtm_client.mjs` | 62/62 |
+| `ecosystem_visual_qa.mjs` (Core, WWW, Docs, Legal at 8 viewports) | 36/36 |
+| `cross_browser_smoke.mjs` with `BROWSER=firefox` | 14/14 |
+| `cross_browser_smoke.mjs` with `BROWSER=safari` | **BLOCKED** — Safari refuses automation until "Allow Remote Automation" is enabled in Safari's Developer settings, which needs the machine owner |
+
+**Problems found and fixed during verification:**
+- `test_core_platform.php` caught the new timezone routes returning a raw exception message; they now use `oxyfitPublicErrorMessage`.
+- `browser_smoke.mjs` and `cross_browser_smoke.mjs` still expected analytics cards on the dashboard, which the role home replaced. They now check the role home, confirm there is no duplicate analytics block, then run the same analytics checks (KPIs, charts, recent enquiries, period filter) on the Business Analytics page.
+- `setup_wizard_browser.mjs` failed intermittently ("Cannot take screenshot with 0 width") because it looked for the verification list while the server-rendered result page was still loading. It now waits for the page to finish loading.
+- The version bump exposed two tests coupled to the live version. `test_deployment_engine.php` copied the workspace `version.txt` into a fixture meant to be an installed 2.1.0 release, so it now pins its own baseline. The release assertion in `run_tests.php` now expects Core 2.2.0 on ecosystem `2027.01.02`, with Public, Docs and Legal still at 2.1.0, and the new row in the Docs compatibility matrix.
+
+**Note on the MariaDB run:** the machine went to sleep for about five hours during the final MariaDB run, while `test_security_audit.php` was in progress. Its signed-in test sessions expired under the 15-minute idle timeout, so 10 checks got HTTP 401. That suite was rerun on MariaDB straight afterwards and passed 61/61. The other 27 MariaDB suites passed in the same run.
+
+**Not verified in this pass:** Safari (blocked, above), physical phones and tablets (only responsive emulation was used), production hosts, live payment, SMTP, WhatsApp and OIDC providers, and the SPA MFA enrolment dialog in a browser (covered by API tests and code review). The desktop `ui_audit.mjs` sweep and `perf_probe.php` were not rerun.
+
+## 0-sec. Earlier verification — security hardening and production security audit (2027-01-01)
 
 Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases, disposable MySQL 8.0 and MariaDB 10.6.28 Docker containers (started for the run, stopped afterwards), headless Chrome. Synthetic accounts and data only; no production system or workspace runtime database was touched. Engines ran one after another because `config/maintenance.json` is shared.
 

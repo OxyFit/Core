@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "note": "Append-only release history. Newest first. Maintained by scripts/bump-version.js.",
+  "releases": [
+    {
+      "version": "2.2.0",
+      "releasedAt": "2027-01-01T20:52:28Z",
+      "title": "OxyFit 2.2 — Six-step setup, versioning, linked enquiry-to-member workflow, mandatory MFA for administrators, navigation rail, role dashboards and timezones",
+      "updates": [
+        "Six-step setup wizard with inline validation, password confirmation and a post-install verification checklist",
+        "Four separate version identifiers (application, ecosystem release, build id, schema) with recorded upgrades, refused downgrades and a ROOT version panel",
+        "Development-password refusal fixed for genuine local requests and replaced with audited shell recovery on servers",
+        "Enquiries turn into members in one linked, race-safe step; admissions link the member back to the enquiry; the salesperson defaults to the lead owner",
+        "Refunds are recorded on the receipt (partial or full) and revenue drops by exactly the refund",
+        "Customer invoice void, adjust, approve and cancel enforce the invoice branch; PT bookings can no longer overdraw a package; lost enquiries are audited",
+        "MFA is mandatory for ROOT, tenant administrators and global managers outside local development, with compulsory enrolment and audited shell recovery",
+        "Icon rail sidebar that expands on hover or focus and can be pinned; one role-specific home per role; animated rainbow search border; aligned header heights",
+        "Timezones resolve user, then branch, then tenant, validated against IANA with DST-safe conversion; the browser zone is only offered as a suggestion"
+      ]
+    },
+    {
+      "version": "2.1.0",
+      "releasedAt": "2026-12-27T12:00:00Z",
+      "title": "OxyFit 2.1 — Historical pricing restored, branch calculator, Public navigation, unified Docs/Legal design, finance documents and referrals",
+      "updates": [
+        "Public subscription pricing restored from verified historical presentation: Monthly Rs 1,799, 3 months Rs 5,099, 6 months Rs 9,699 and Yearly Rs 17,990 with all product features included in every billing cycle",
+        "Backend-validated branch pricing calculator supports billing frequency, branch count, configurable branch packages, 3-branch 10% discount tier, tax breakdown and Enterprise enquiries",
+        "Authorised platform pricing managers (root, tenant administrators and configured pricing managers) can maintain subscription pricing, branch packages and pricing managers with version history and audit logging",
+        "Subscription snapshots record the pricing version and remain unchanged when pricing configuration changes later",
+        "Public website header navigation restored with Product and Services mega menus, Pricing and a Company dropdown listing About, FAQ, Contact and Bug Tracker in that order, a Contact Us header button and absolute Contact links; Product, Features, Services, Demo and FAQ pages restored and /solutions redirected to /services",
+        "Public, Docs and Legal share the Plus Jakarta Sans design system, max 10px corner radius, Public-style header/footer, enlarged footer logo, Documentation link, CONZEX copyright wording and CIN",
+        "Docs and Legal headers/footers rebuilt to match Public; Legal policy links moved out of the main header into the footer legal section and duplicate ownership blocks removed; installation wizard and setup-guide references removed from documentation and public pages",
+        "Professional customer invoices and payment receipts with optional tax breakdown, plus staff payslips with admin/root payroll access",
+        "Referral and salesperson tracking with configurable referral bonuses and qualifying/payout lifecycle",
+        "Shared ecosystem release identifier 2026.12.27 and per-project compatibility matrix documented in Docs alongside release metadata and changelogs; Core, Public, Docs and Legal site software versions and the displayed Legal policy version aligned at 2.1.0 while policies remain drafts pending legal review",
+        "Branding uses only the 19 official OxyFit Brandkit source assets bundled byte-identically across Core, Public, Docs and Legal (logos, icons, app icon, favicon, five official backgrounds, default avatar, logo preview reference, Excel invoice/payslip templates, PowerPoint template and Word proposal/letterhead templates), with non-source artwork removed, a downloadable Brand kit page at /branding and unified #DA092D / #0F172B theme tokens and brand backgrounds",
+        "Setup auto-detects the current request origin into Application Base URL and requires an explicit production FQDN validated server-side; when the detected/entered host is not a valid production FQDN, an explicit Is this a demo? checkbox accepts only exactly https://demo.oxyfit.app. The validated URL is persisted as appBaseUrl for site/cron links and binds the default organisation only to it; demo.oxyfit.app resolves only to the provisioned demo tenant or an explicitly confirmed demo setup and never falls back unconditionally, with the exact demo sign-in note"
+      ]
+    },
+    {
+      "version": "2.0.0",
+      "releasedAt": "2026-12-25T21:04:59+05:30",
+      "title": "10-step setup wizard, demo data management, multi-domain tenancy, module gating, central branding, layout/save standards and 26-section docs"
+    },
+    {
+      "version": "1.5.12",
+      "releasedAt": "2026-12-25T17:44:01+05:30",
+      "title": "unified public site, docs portal, central branding and dashboard polish"
+    },
+    {
+      "version": "1.5.10",
+      "releasedAt": "2026-12-25T16:27:04+05:30",
+      "title": "standalone website redirects old /public links; website upload guide"
+    },
+    {
+      "version": "1.5.9",
+      "releasedAt": "2026-12-25T11:33:35+05:30",
+      "title": "public/.htaccess for in-app and standalone website hosting, branded 404 pages, cross-origin website enquiries"
+    },
+    {
+      "version": "1.5.8",
+      "releasedAt": "2026-12-25T00:11:51+05:30",
+      "title": "clean URLs with redirects and 404s, sub-folder safe paths, matching website mega menus and new contacts, RBAC chips, bank scope selector, smaller UPI QR"
+    },
+    {
+      "version": "1.5.7",
+      "releasedAt": "2026-12-24T23:52:23+05:30",
+      "title": "standard popups and buttons, record-row views, unified payment verification, redesigned Branding and Plans & Fees, staff-created members skip approval"
+    },
+    {
+      "version": "1.5.6",
+      "releasedAt": "2026-12-24T23:00:41+05:30",
+      "title": "rebuilt public website, simpler WhatsApp setup, payment tabs, profile actions"
+    },
+    {
+      "version": "1.5.5",
+      "releasedAt": "2026-12-24T22:31:26+05:30",
+      "title": "refreshed customer guides and screenshots, owner-account installer wording, attendance action column, policy test respects saved policy"
+    },
+    {
+      "version": "1.5.4",
+      "releasedAt": "2026-12-24T21:06:51+05:30",
+      "title": "business-type terminology, clean fresh installs, first-login password change for new accounts, customer docs"
+    },
+    {
+      "version": "1.5.3",
+      "releasedAt": "2026-12-24T19:42:29+05:30",
+      "title": "CRM access & duplicate detection, server-side forced password change, income visibility, WhatsApp QR fix, de-hardcode HQ/demo branding, fresh-install seed fix"
+    },
+    {
+      "version": "1.5.2",
+      "releasedAt": "2026-12-24T15:16:22+05:30",
+      "title": "Harden ROOT security with policy, lockouts, MFA and step-up auth."
+    },
+    {
+      "version": "1.5.1",
+      "releasedAt": "2026-12-24T14:58:42+05:30",
+      "title": "fitness white-label SaaS hardening and production packaging."
+    },
+    {
+      "version": "1.4.6",
+      "releasedAt": "2026-12-21T19:11:40+05:30",
+      "title": "OxyFit: Deep rebrand, UPI QR payment gateway toggle, clear activity deep purge, and ticket person search fixes"
+    }
+  ]
+}

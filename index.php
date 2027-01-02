@@ -335,6 +335,9 @@ if ($isDemoHost) {
               <p class="text-[11px] text-slate-500 font-normal truncate<?= $brand['sidebarShowSubtitle'] ? '' : ' hidden' ?>" id="nav-app-subtitle"><?= $esc($brand['sidebarSubtitle']) ?></p>
             </div>
           </div>
+          <button type="button" id="oxy-sidebar-pin" class="oxy-sidebar-pin" aria-controls="desktop-sidebar" aria-pressed="true" aria-label="Collapse navigation to icons" title="Collapse navigation to icons">
+            <span class="material-symbols-outlined" aria-hidden="true">menu</span>
+          </button>
         </div>
 
         <div class="sidebar-scroll-area oxy-sidebar-scroll" id="sidebar-scroll-area">
@@ -4009,6 +4012,29 @@ if ($isDemoHost) {
               </div>
 
               <div class="oxy-section">
+                <div class="oxy-section-head"><h4>Version status</h4><p>Application version (version.txt), installed version recorded in the database, schema version and build identifier.</p></div>
+                <div id="deploy-version-status" class="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">Loading version status…</div>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mt-3">
+                  <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+                    <table class="w-full text-left text-xs oxy-data-table">
+                      <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                        <tr><th class="py-2.5 px-3">Upgrade</th><th class="py-2.5 px-3">Method</th><th class="py-2.5 px-3">Status</th><th class="py-2.5 px-3 text-right">Recorded</th></tr>
+                      </thead>
+                      <tbody id="deploy-upgrade-history-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                    </table>
+                  </div>
+                  <div class="overflow-x-auto border border-slate-200 rounded-xl table-scroll-container">
+                    <table class="w-full text-left text-xs oxy-data-table">
+                      <thead class="bg-slate-100 text-slate-600 font-semibold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                        <tr><th class="py-2.5 px-3">Release</th><th class="py-2.5 px-3">Notes</th><th class="py-2.5 px-3 text-right">Released</th></tr>
+                      </thead>
+                      <tbody id="deploy-release-notes-body" class="divide-y divide-slate-100 font-medium"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div class="oxy-section">
                 <div class="oxy-section-head"><h4>Installation checks</h4><p>Multiple independent signals are inspected before any upgrade or installation action is allowed.</p></div>
                 <div id="deploy-checks-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
               </div>
@@ -4223,7 +4249,8 @@ if ($isDemoHost) {
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-req-special" /> Special (users)</label>
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-req-special" /> Special (platform admin)</label>
                 <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-mfa-global" /> MFA available platform-wide</label>
-                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-mfa-required" /> Require MFA for the platform admin account (after setup)</label>
+                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-root-mfa-required" /> Require MFA for the platform admin account</label>
+                <label class="inline-flex items-center gap-2 font-medium text-slate-700"><input type="checkbox" id="sec-privileged-mfa-required" /> Require MFA for organisation administrators and global managers</label>
               </div>
               <div class="flex flex-col sm:flex-row gap-3 pt-2 border-t border-slate-100">
                 <input type="password" id="sec-confirm-password" placeholder="Confirm your password to save" class="flex-1" autocomplete="current-password" />
@@ -5218,6 +5245,12 @@ if ($isDemoHost) {
         </div>
         <div><label for="prof-input-name" class="font-semibold text-slate-700 block mb-1">Full Name *</label><input type="text" id="prof-input-name" required class="w-full" /></div>
         <div><label for="prof-input-email" class="font-semibold text-slate-700 block mb-1">Email Address *</label><input type="email" id="prof-input-email" required class="w-full" /></div>
+        <div class="sm:col-span-2">
+          <label for="prof-input-timezone" class="font-semibold text-slate-700 block mb-1">Time zone</label>
+          <select id="prof-input-timezone" class="w-full"></select>
+          <p id="prof-tz-hint" class="text-[11px] text-slate-500 mt-1"></p>
+          <button type="button" id="prof-tz-suggest" class="hidden mt-1 text-[11px] font-semibold text-violet-700 underline"></button>
+        </div>
         <div class="sm:col-span-2 flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <button type="button" onclick="closeSpecificModal('user-profile-modal'); triggerLogout();" class="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-semibold rounded-xl flex items-center gap-1.5">
             <span class="material-symbols-outlined text-sm">logout</span>

@@ -93,7 +93,6 @@ let appState = {
   notifications: [],
   automationWorkflows: [],
   workflowLogs: [],
-  versionHistory: [],
   supportTickets: [],
   paymentGatewayLinks: null,
   gatewayOrder: null,
@@ -366,8 +365,76 @@ async function apiFetch(url, options = {}) {
       if (d && d.code === 'maintenance') showMaintenanceNotice(d.error);
     } catch (e) {}
   }
+  if (res.status === 403) {
+    try {
+      const d = await res.clone().json();
+      if (d && d.code === 'mfa_enrolment_required') openMfaEnrolment();
+    } catch (e) {}
+  }
   return res;
 }
+
+async function openMfaEnrolment() {
+  if (document.getElementById('mfa-enrol') || typeof showLightbox !== 'function') return;
+  const post = async (path, body) => {
+    const r = await fetch(getApiUrl(path), { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: getAuthHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.success) throw new Error((d && d.error) || 'Request failed.');
+    return d;
+  };
+  const input = 'w-full mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm';
+  const btn = 'px-4 py-2 rounded-xl bg-violet-600 text-white font-semibold text-sm disabled:opacity-60';
+  showLightbox({
+    title: 'Set up two-step verification',
+    type: 'info',
+    html: `
+      <div id="mfa-enrol" class="space-y-3 text-left text-sm">
+        <p class="text-slate-600">Your role requires an authenticator app (such as Google Authenticator, Microsoft Authenticator or 1Password) before you can continue.</p>
+        <form id="mfa-enrol-step1" class="space-y-2">
+          <label for="mfa-enrol-password" class="font-semibold text-slate-700">Confirm your password</label>
+          <input id="mfa-enrol-password" type="password" autocomplete="current-password" class="${input}" required />
+          <div class="flex justify-between items-center gap-2 pt-1">
+            <button type="button" id="mfa-enrol-signout" class="text-slate-500 text-sm underline">Sign out</button>
+            <button type="submit" class="${btn}">Continue</button>
+          </div>
+        </form>
+        <form id="mfa-enrol-step2" class="space-y-2 hidden">
+          <p class="text-slate-600">Add this key to your authenticator app, then enter the 6-digit code it shows.</p>
+          <code id="mfa-enrol-secret" class="block select-all break-all rounded-lg bg-slate-100 px-3 py-2 font-mono text-[13px] tracking-wider"></code>
+          <a id="mfa-enrol-link" class="inline-block text-violet-700 text-sm underline" href="#">Open in an authenticator app on this device</a>
+          <label for="mfa-enrol-code" class="block font-semibold text-slate-700 pt-1">Verification code</label>
+          <input id="mfa-enrol-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" class="${input} tracking-[0.3em]" required />
+          <div class="flex justify-end pt-1"><button type="submit" class="${btn}">Verify and continue</button></div>
+        </form>
+        <p id="mfa-enrol-error" role="alert" class="text-red-600 text-sm"></p>
+      </div>`
+  });
+  const err = (m) => { const el = document.getElementById('mfa-enrol-error'); if (el) el.textContent = m || ''; };
+  document.getElementById('mfa-enrol-signout')?.addEventListener('click', () => { closeLightbox?.(); window.triggerLogout(false); });
+  document.getElementById('mfa-enrol-step1')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const b = ev.submitter; if (b) b.disabled = true; err('');
+    try {
+      const d = await post('/api/account/mfa/setup', { password: document.getElementById('mfa-enrol-password').value });
+      document.getElementById('mfa-enrol-secret').textContent = String(d.secret || '').replace(/(.{4})/g, '$1 ').trim();
+      document.getElementById('mfa-enrol-link').href = d.otpauthUrl || '#';
+      document.getElementById('mfa-enrol-step1').classList.add('hidden');
+      document.getElementById('mfa-enrol-step2').classList.remove('hidden');
+      document.getElementById('mfa-enrol-code').focus();
+    } catch (e2) { err(e2.message); } finally { if (b) b.disabled = false; }
+  });
+  document.getElementById('mfa-enrol-step2')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const b = ev.submitter; if (b) b.disabled = true; err('');
+    try {
+      await post('/api/account/mfa/enable', { mfaCode: document.getElementById('mfa-enrol-code').value.replace(/\s+/g, '') });
+      showToast('Two-step verification is active.');
+      location.reload();
+    } catch (e2) { err(e2.message); if (b) b.disabled = false; }
+  });
+  document.getElementById('mfa-enrol-password')?.focus();
+}
+window.openMfaEnrolment = openMfaEnrolment;
 
 let _maintenanceNoticeAt = 0;
 function showMaintenanceNotice(message) {
@@ -401,6 +468,7 @@ async function fetchWithRetry(url, options = {}, retries = 2, delay = 400) {
       return { data: null, error: 'Session expired. Redirecting to sign in…', status: 401 };
     }
     const data = await response.json().catch(() => null);
+    if (response.status === 403 && data && data.code === 'mfa_enrolment_required') openMfaEnrolment();
     if (!response.ok) {
       const httpErr = new Error((data && data.error) || `HTTP ${response.status}`);
       httpErr.httpStatus = response.status;
@@ -1249,7 +1317,7 @@ function isTabAllowedForRole(tabId, role, adminSec = null) {
     if (tabId === 'admin-dashboard' || tabId === 'enquiries' || tabId === 'forms' || tabId === 'pt' || tabId === 'bmi' || tabId === 'enterprise') return true;
     if (tabId === 'admin-settings') {
       // Core Branding & Config is ROOT-only. Authorised Administrator/pricing managers can manage Platform Pricing.
-      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'versions', 'deployment', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data', 'alerts'];
+      const rootOnlySecs = ['institutions', 'oidc', 'ecosystem-id', 'deployment', 'payments', 'students', 'fees', 'security', 'danger', 'bug-tracker', 'demo-data', 'alerts'];
       if (adminSec === 'pricing' && canManagePlatformPricing()) return true;
       return !adminSec || !rootOnlySecs.includes(adminSec);
     }
@@ -3222,6 +3290,19 @@ function setupUserProfileModal() {
     if (!appState.currentUser) return;
     const newName = document.getElementById('prof-input-name').value.trim();
     const newEmail = document.getElementById('prof-input-email').value.trim();
+    const tzSel = document.getElementById('prof-input-timezone');
+    const newTz = tzSel ? tzSel.value : '';
+    if (tzSel && newTz !== (appState.currentUser.timezonePreference || '')) {
+      const tzRes = await apiFetch('/api/account/timezone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timezone: newTz || null }) });
+      const tzData = await tzRes.json().catch(() => ({}));
+      if (!tzRes.ok || !tzData.success) {
+        showLightbox({ title: 'Time zone not saved', message: tzData.error || 'Could not update the time zone.', type: 'error' });
+        return;
+      }
+      appState.currentUser.timezonePreference = tzData.timezonePreference || null;
+      appState.currentUser.timezone = tzData.timezone;
+      appState.currentUser.timezoneSource = tzData.timezoneSource;
+    }
     const res = await apiFetch('/api/staff', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -3258,7 +3339,31 @@ function openUserProfileModal() {
     nameInput.title = isReservedAccount ? 'Built-in account names are permanent.' : '';
   }
   document.getElementById('prof-input-email').value = user.email || '';
+  populateProfileTimezone(user);
   pushModalStack('user-profile-modal');
+}
+
+function populateProfileTimezone(user) {
+  const sel = document.getElementById('prof-input-timezone');
+  if (!sel) return;
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch (_) {}
+  const pref = user.timezonePreference || '';
+  if (pref && !zones.includes(pref)) zones.push(pref);
+  const inherited = user.timezoneSource === 'user' ? '' : (user.timezone || 'UTC');
+  const followLabel = inherited ? `Follow branch / organisation (${inherited})` : 'Follow branch / organisation';
+  sel.innerHTML = `<option value="">${escHtml(followLabel)}</option>` + zones.map(z => `<option value="${escHtml(z)}">${escHtml(z.replace(/_/g, ' '))}</option>`).join('');
+  sel.value = pref;
+  const hint = document.getElementById('prof-tz-hint');
+  if (hint) hint.textContent = `Dates and times are shown in ${user.timezone || 'UTC'}.`;
+  const device = oxyfitBrowserTimezone();
+  const suggest = document.getElementById('prof-tz-suggest');
+  if (suggest) {
+    const show = !!device && device !== (user.timezone || '') && zones.includes(device);
+    suggest.classList.toggle('hidden', !show);
+    suggest.textContent = show ? `This device is set to ${device.replace(/_/g, ' ')}. Use it?` : '';
+    suggest.onclick = () => { sel.value = device; suggest.classList.add('hidden'); };
+  }
 }
 
 function handleManagerUserManagementClick() {
@@ -3493,7 +3598,6 @@ function applyLoadedData(data) {
   if (data.notifications) appState.notifications = data.notifications;
   if (data.automationWorkflows) appState.automationWorkflows = data.automationWorkflows;
   if (data.workflowLogs) appState.workflowLogs = data.workflowLogs;
-  if (data.versionHistory) appState.versionHistory = data.versionHistory;
   if (data.version) {
     const cleanVer = String(data.version).replace(/^v/i, '');
     appState.config.appVersion = 'v' + cleanVer;
@@ -4130,7 +4234,6 @@ function switchAdminSection(secName, pushHistory = true) {
   if (secName === 'templates') renderMessageTemplates();
   if (secName === 'notifications') loadNotificationsCenter();
   if (secName === 'workflows') renderWorkflowsSection();
-  if (secName === 'versions') renderVersionsSection();
   if (secName === 'deployment') loadDeploymentSection();
   if (secName === 'emails') loadAdminEmailLogs();
   if (secName === 'exports') renderExportsCenter();
@@ -4163,7 +4266,6 @@ async function renderAllViews() {
     safe(renderExportsCenter);
     safe(renderMessageTemplates);
     safe(renderWorkflowsSection);
-    safe(renderVersionsSection);
     if (appState.activeTab === 'admin-settings') {
       if (appState.activeAdminSec === 'rbac') loadRbacPolicyPage();
       if (appState.activeAdminSec === 'emails') loadAdminEmailLogs();
@@ -4416,12 +4518,27 @@ function renderDashboard() {
 // ==========================================
 // ATTENDANCE (STUDENT & STAFF)
 // ==========================================
+function oxyfitBrowserTimezone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; }
+}
+
+/** Effective zone from the server (user, then branch, then organisation); the browser zone is only a fallback. */
+function oxyfitUserTimezone() {
+  const tz = appState.currentUser?.timezone || '';
+  if (tz) {
+    try { new Intl.DateTimeFormat('en', { timeZone: tz }); return tz; } catch (_) {}
+  }
+  return oxyfitBrowserTimezone() || 'UTC';
+}
+window.oxyfitUserTimezone = oxyfitUserTimezone;
+
 function getTodayDateStr() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: oxyfitUserTimezone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  } catch (_) {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
 }
 
 function isValidYmdDate(v) {
@@ -4448,11 +4565,23 @@ function formatMoney(amount) {
 
 function formatDate(value) {
   if (!value) return '';
-  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? `${value}T00:00:00` : value);
+  const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+  const d = new Date(calendarDate ? `${value}T00:00:00Z` : value);
   if (Number.isNaN(d.getTime())) return String(value);
   const locale = appState.config?.locale || 'en-IN';
-  try { return d.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' }); } catch (_) { return d.toDateString(); }
+  // A calendar date has no zone; an instant is shown on the user's effective zone.
+  const timeZone = calendarDate ? 'UTC' : oxyfitUserTimezone();
+  try { return d.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric', timeZone }); } catch (_) { return d.toDateString(); }
 }
+
+function formatDateTime(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const locale = appState.config?.locale || 'en-IN';
+  try { return d.toLocaleString(locale, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: oxyfitUserTimezone() }); } catch (_) { return d.toString(); }
+}
+window.formatDateTime = formatDateTime;
 
 function orgMonthlyFee() {
   return parseFloat(appState.config?.monthlyFee) || 0;
@@ -5881,7 +6010,7 @@ function renderFinancialRows(tbody, rows, pg, totals) {
       <td class="py-3.5 px-6 text-slate-500">${formatMoney(Number(f.origAmount || f.amount || 0))}</td>
       <td class="py-3.5 px-6 text-red-600 font-bold">- ${formatMoney(Number(f.discount || 0))}</td>
       <td class="py-3.5 px-6 font-extrabold text-emerald-700">${formatMoney(Number(f.finalPaid ?? f.amount ?? 0))}</td>
-      <td class="py-3.5 px-6"><span class="status-badge status-paid">${escHtml(f.status || 'Paid')}</span></td>
+      <td class="py-3.5 px-6"><span class="status-badge status-paid">${escHtml(f.status || 'Paid')}</span>${Number(f.refundedAmount || 0) > 0 ? `<span class="block mt-1 text-[11px] font-semibold text-amber-700">${f.refundStatus === 'full' ? 'Refunded' : 'Part refunded'} ${formatMoney(Number(f.refundedAmount))}</span>` : ''}</td>
       <td class="py-3.5 px-6 text-right oxy-row-actions-cell" onclick="event.stopPropagation()">
         ${oxyfitRowActionsHtml([{ icon: 'receipt_long', label: 'View Receipt', onclick: `openReceiptModal('${escHtmlJs(f.id)}')` }])}
       </td>
@@ -6597,6 +6726,13 @@ const branchGstFields = (branch = {}) => [
   { name: 'invoiceAddress', label: 'Address printed on invoices (blank uses the branch address)', type: 'textarea', value: branch.invoiceAddress || '' }
 ];
 
+const branchTimezoneField = (branch = {}) => {
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch (_) {}
+  if (branch.timezone && !zones.includes(branch.timezone)) zones.push(branch.timezone);
+  return { name: 'timezone', label: 'Time zone (blank follows the organisation)', type: 'select', value: branch.timezone || '', options: [{ value: '', label: 'Follow organisation' }, ...zones.map(z => ({ value: z, label: z.replace(/_/g, ' ') }))] };
+};
+
 const BRANCH_IDCARD_BRANDING_FIELDS = [
   { name: 'email', label: 'Branch Contact Email (shown on ID card)', type: 'email' },
   { name: 'logoUrl', label: 'Branch Logo URL / Path (shown on ID card)', type: 'url' },
@@ -6616,6 +6752,7 @@ window.openAddBranchModal = async function () {
       { name: 'state', label: 'State' },
       { name: 'address', label: 'Address' },
       { name: 'phone', label: 'Phone' },
+      branchTimezoneField(),
       ...branchGstFields(),
       ...BRANCH_IDCARD_BRANDING_FIELDS
     ]
@@ -6641,6 +6778,7 @@ window.openEditBranchModal = async function (branchId) {
       { name: 'state', label: 'State', value: branch.state || '' },
       { name: 'address', label: 'Address', value: branch.address || '' },
       { name: 'phone', label: 'Phone', value: branch.phone || '' },
+      branchTimezoneField(branch),
       ...branchGstFields(branch),
       { name: 'email', label: 'Branch Contact Email (shown on ID card)', type: 'email', value: branch.email || '' },
       { name: 'logoUrl', label: 'Branch Logo URL / Path (shown on ID card)', type: 'url', value: branch.logoUrl || '' },
@@ -6759,6 +6897,7 @@ window.openAddRootBranchModal = async function () {
       { name: 'state', label: 'State' },
       { name: 'address', label: 'Address' },
       { name: 'phone', label: 'Phone' },
+      branchTimezoneField(),
       ...branchGstFields(),
       ...BRANCH_IDCARD_BRANDING_FIELDS
     ]
@@ -6798,6 +6937,7 @@ window.openEditRootBranchModal = async function (branchId) {
       { name: 'state', label: 'State', value: branch.state || '' },
       { name: 'address', label: 'Address', value: branch.address || '' },
       { name: 'phone', label: 'Phone', value: branch.phone || '' },
+      branchTimezoneField(branch),
       ...branchGstFields(branch),
       { name: 'email', label: 'Branch Contact Email (shown on ID card)', type: 'email', value: branch.email || '' },
       { name: 'logoUrl', label: 'Branch Logo URL / Path (shown on ID card)', type: 'url', value: branch.logoUrl || '' },
@@ -9489,45 +9629,6 @@ function setupTemplatesNotificationsWorkflowsHandlers() {
     } else showToast(data.error || 'Failed to save workflow.');
   });
 
-  document.getElementById('version-release-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const bumpType = document.getElementById('ver-bump-type').value;
-    const ok = await showCustomConfirm({
-      title: 'Publish New Platform Release',
-      message: `Increment platform version (${bumpType}) and publish release notes across all tenants?`,
-      confirmText: 'Publish Release',
-      type: 'warning'
-    });
-    if (!ok) return;
-    const res = await apiFetch('/api/admin/versions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        bumpType,
-        title: document.getElementById('ver-release-title').value.trim(),
-        notes: document.getElementById('ver-release-notes').value.trim()
-      })
-    });
-    const data = await res.json();
-    if (res.ok && data.success) {
-      e.target.reset();
-      if (data.version) {
-        window.activeServerVersion = String(data.version).replace(/^v/i, '');
-        appState.config.appVersion = `v${window.activeServerVersion}`;
-      }
-      await loadDatabase();
-      await renderVersionsSection();
-      updateDynamicBrandingUI();
-      triggerSystemUpdateSnackbar({
-        version: data.version,
-        releaseTitle: data.releaseTitle || `Release v${data.version}`,
-        updates: Array.isArray(data.updates) ? data.updates : []
-      });
-      showLightbox({ title: `Released v${data.version}`, message: data.message, type: 'success' });
-    } else {
-      showLightbox({ title: 'Release Error', message: data.error || 'Failed to publish release.', type: 'error' });
-    }
-  });
 }
 
 window.appendTemplateVar = function (token) {
@@ -9731,55 +9832,6 @@ window.runScheduledWorkflowsNow = async function () {
   renderWorkflowsSection();
   showToast(data.message || 'Scheduled workflows executed.');
 };
-
-function computeNextSemanticVersion(currentVer, bumpType = 'patch') {
-  const parts = String(currentVer || '0.0.0').replace(/^v/i, '').trim().split('.').map(n => parseInt(n, 10) || 0);
-  while (parts.length < 3) parts.push(0);
-  let [major, minor, patch] = parts;
-  if (bumpType === 'major') {
-    major += 1; minor = 0; patch = 0;
-  } else if (bumpType === 'minor') {
-    minor += 1; patch = 0;
-    if (minor >= 10) { minor = 0; major += 1; }
-  } else {
-    patch += 1;
-    if (patch >= 10) {
-      patch = 0;
-      minor += 1;
-      if (minor >= 10) { minor = 0; major += 1; }
-    }
-  }
-  return `${major}.${minor}.${patch}`;
-}
-
-async function renderVersionsSection() {
-  if (!document.getElementById('version-history-table-body')) return;
-  const res = await apiFetch('/api/admin/versions');
-  const data = await res.json().catch(() => ({}));
-  const cur = String(data.currentVersion || appState.config.appVersion || window.activeServerVersion || '0.0.0').replace(/^v/i, '').trim() || '0.0.0';
-  if (data.currentVersion) {
-    const latest = String(data.currentVersion).replace(/^v/i, '').trim();
-    const changed = appState.config.appVersion !== `v${latest}`;
-    appState.config.appVersion = `v${latest}`;
-    window.activeServerVersion = latest;
-    if (data.buildId) window.activeServerBuildId = data.buildId;
-    if (changed) updateDynamicBrandingUI();
-  }
-  const sel = document.getElementById('ver-bump-type');
-  if (sel) {
-    sel.innerHTML = `
-      <option value="patch">Patch Auto Rollover (v${escHtml(cur)} &rarr; v${escHtml(computeNextSemanticVersion(cur, 'patch'))})</option>
-      <option value="minor">Minor Rollover (v${escHtml(cur)} &rarr; v${escHtml(computeNextSemanticVersion(cur, 'minor'))})</option>
-      <option value="major">Major Release (v${escHtml(cur)} &rarr; v${escHtml(computeNextSemanticVersion(cur, 'major'))})</option>
-    `;
-  }
-  const list = data.history || appState.versionHistory || [];
-  const tbody = document.getElementById('version-history-table-body');
-  if (tbody) {
-    tbody.innerHTML = list.length === 0 ? `<tr><td colspan="4" class="py-4 text-center text-slate-400">No release history.</td></tr>` :
-      list.map(v => `<tr><td class="py-2.5 px-4 font-mono font-bold text-red-600">v${escHtml(v.version)}</td><td class="py-2.5 px-4"><strong>${escHtml(v.title)}</strong><div class="text-[11px] text-slate-500 whitespace-pre-line">${escHtml(v.notes || '')}</div></td><td class="py-2.5 px-4 font-mono">${escHtml(v.releasedBy)}</td><td class="py-2.5 px-4 text-right font-mono text-[10px]">${escHtml(v.releasedAt)}</td></tr>`).join('');
-  }
-}
 
 async function loadAdminEmailLogs() {
   const res = await apiFetch('/api/emails/logs');
@@ -10583,14 +10635,42 @@ function refreshNewStudentBranchOptions() {
   }
 }
 
+function openAddStudentModal(enquiry = null) {
+  const form = document.getElementById('add-student-form');
+  if (!form) return;
+  if (enquiry || form.dataset.enquiryId) form.reset();
+  delete form.dataset.enquiryId;
+  refreshNewStudentBranchOptions();
+  populateSalespersonSelect('new-student-salesperson');
+  populateRegistrationPlans();
+  const joinInput = document.getElementById('new-student-join-date');
+  if (joinInput && !joinInput.value) joinInput.value = getTodayDateStr();
+  if (enquiry) {
+    form.dataset.enquiryId = enquiry.id;
+    const parts = String(enquiry.name || '').trim().split(/\s+/);
+    const set = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
+    set('new-student-first-name', parts[0] || '');
+    set('new-student-last-name', parts.slice(1).join(' '));
+    set('new-student-contact-phone', enquiry.phone || '');
+    set('new-student-contact-email', enquiry.email || '');
+    const branchSel = document.getElementById('new-student-branch');
+    if (branchSel && Array.from(branchSel.options).some(o => o.value === enquiry.branchId)) branchSel.value = enquiry.branchId;
+    const sp = document.getElementById('new-student-salesperson');
+    if (sp && enquiry.currentOwnerId && Array.from(sp.options).some(o => o.value === enquiry.currentOwnerId)) sp.value = enquiry.currentOwnerId;
+  }
+  if (typeof window.updateRegCalc === 'function') window.updateRegCalc();
+  pushModalStack('add-student-modal');
+}
+
+window.openMemberFromEnquiry = async function (id) {
+  const { data, error } = await fetchWithRetry(`/api/enquiries/${encodeURIComponent(id)}`);
+  if (error || !data?.success || !data.enquiry) { showToast(error || data?.error || 'Could not load the enquiry', 'error'); return; }
+  closeLightbox?.();
+  openAddStudentModal(data.enquiry);
+};
+
 function setupFormsAndCalculators() {
-  document.querySelectorAll('.open-add-student-modal').forEach(b => b.addEventListener('click', () => {
-    refreshNewStudentBranchOptions();
-    populateSalespersonSelect('new-student-salesperson');
-    populateRegistrationPlans();
-    if (typeof window.updateRegCalc === 'function') window.updateRegCalc();
-    pushModalStack('add-student-modal');
-  }));
+  document.querySelectorAll('.open-add-student-modal').forEach(b => b.addEventListener('click', () => openAddStudentModal()));
   document.getElementById('close-add-student-modal')?.addEventListener('click', () => closeSpecificModal('add-student-modal'));
   document.querySelectorAll('.open-record-payment-modal').forEach(b => b.addEventListener('click', () => { populatePaymentStudentDropdown(); pushModalStack('record-payment-modal'); }));
   document.getElementById('close-record-payment-modal')?.addEventListener('click', () => closeSpecificModal('record-payment-modal'));
@@ -10669,6 +10749,7 @@ function setupFormsAndCalculators() {
         referredByName: document.getElementById('new-student-referrer-name')?.value.trim() || '',
         referredByPhone: document.getElementById('new-student-referrer-phone')?.value.trim() || '',
         salespersonId: document.getElementById('new-student-salesperson')?.value || '',
+        ...(e.target.dataset.enquiryId ? { enquiryId: e.target.dataset.enquiryId } : {}),
         consentWhatsapp: !!document.getElementById('new-student-consent-whatsapp')?.checked,
         consentMarketing: !!document.getElementById('new-student-consent-marketing')?.checked
       })
@@ -10677,6 +10758,9 @@ function setupFormsAndCalculators() {
     if (res.ok && data.success) {
       closeSpecificModal('add-student-modal');
       e.target.reset();
+      const fromEnquiry = !!e.target.dataset.enquiryId;
+      delete e.target.dataset.enquiryId;
+      if (fromEnquiry && typeof loadEnquiries === 'function') loadEnquiries().catch(() => {});
       const newAdmInput = document.getElementById('new-student-join-date');
       if (newAdmInput) newAdmInput.value = getTodayDateStr();
       currentPhotoBase64 = '';
@@ -12156,6 +12240,7 @@ async function loadSecurityPolicySection() {
     setChk('sec-root-req-special', p.rootRequireSpecial !== false);
     setChk('sec-mfa-global', !!p.mfaEnabledGlobally);
     setChk('sec-root-mfa-required', !!p.rootMfaRequired);
+    setChk('sec-privileged-mfa-required', !!p.privilegedMfaRequired);
     const st = document.getElementById('sec-mfa-status');
     if (st) st.textContent = data.rootMfa?.enabled
       ? `Status: enabled${data.rootMfa.enabledAt ? ' since ' + data.rootMfa.enabledAt : ''}`
@@ -12189,6 +12274,7 @@ function setupSecurityPolicyHandlers() {
       rootRequireSpecial: !!document.getElementById('sec-root-req-special')?.checked,
       mfaEnabledGlobally: !!document.getElementById('sec-mfa-global')?.checked,
       rootMfaRequired: !!document.getElementById('sec-root-mfa-required')?.checked,
+      privilegedMfaRequired: !!document.getElementById('sec-privileged-mfa-required')?.checked,
     };
     const res = await apiFetch('/api/admin/security-policy', {
       method: 'POST',
@@ -15335,6 +15421,7 @@ function renderEnquiriesTable() {
   }
   const canEdit = canUserAccessModule('enquiries', 'edit');
   const canConvert = canUserAccessModule('enquiries', 'approve') && isMartialArtsCategory() && isModuleEnabled('admissions');
+  const canMakeMember = !canConvert && canUserAccessModule('students', 'create') && (canEdit || canUserAccessModule('enquiries', 'approve'));
   const canLose = canUserAccessModule('enquiries', 'reject');
   body.innerHTML = rows.map(r => `
     <tr class="hover:bg-slate-50 cursor-pointer" onclick="openEnquiryDetail('${escHtmlJs(r.id)}')">
@@ -15350,6 +15437,7 @@ function renderEnquiriesTable() {
           { icon: 'visibility', label: 'Open', onclick: `openEnquiryDetail('${escHtmlJs(r.id)}')` },
           ...(canEdit ? [{ icon: 'event', label: 'Follow-up', onclick: `openEnquiryDetail('${escHtmlJs(r.id)}')` }] : []),
           ...(canConvert && r.status !== 'converted' ? [{ icon: 'how_to_reg', label: 'Convert', onclick: `convertEnquiry('${escHtmlJs(r.id)}')` }] : []),
+          ...(canMakeMember && !r.convertedStudentId && r.status !== 'lost' ? [{ icon: 'person_add', label: 'Create member', onclick: `openMemberFromEnquiry('${escHtmlJs(r.id)}')` }] : []),
           ...(canLose && r.status !== 'lost' ? [{ icon: 'cancel', label: 'Mark Lost', onclick: `loseEnquiry('${escHtmlJs(r.id)}')`, danger: true }] : [])
         ])}
       </td>
@@ -15366,6 +15454,7 @@ async function openEnquiryDetail(id) {
   const acts = data.activities || [];
   const canEdit = canUserAccessModule('enquiries', 'edit');
   const canConvert = canUserAccessModule('enquiries', 'approve') && isMartialArtsCategory() && isModuleEnabled('admissions');
+  const canMakeMember = !canConvert && canUserAccessModule('students', 'create') && (canEdit || canUserAccessModule('enquiries', 'approve'));
   const canLose = canUserAccessModule('enquiries', 'reject');
   const statusOpts = Object.entries(ENQUIRY_STATUS_LABELS).map(([k, v]) =>
     `<option value="${k}" ${e.status === k ? 'selected' : ''}>${v}</option>`).join('');
@@ -15402,6 +15491,7 @@ async function openEnquiryDetail(id) {
         <div class="flex flex-wrap gap-2 justify-end pt-2 border-t border-slate-100">
           ${canEdit ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-violet-600 text-white font-semibold" onclick="saveEnquiryFollowUp('${escHtmlJs(e.id)}')">Save Follow-up</button>` : ''}
           ${canConvert && e.status !== 'converted' ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold" onclick="convertEnquiry('${escHtmlJs(e.id)}')">Convert to ${escHtml(tTerm('admission', 'Admission'))}</button>` : ''}
+          ${canMakeMember && !e.convertedStudentId && e.status !== 'lost' ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold" onclick="openMemberFromEnquiry('${escHtmlJs(e.id)}')">Create ${escHtml(tTerm('student', 'Member').toLowerCase())}</button>` : ''}
           ${canLose && e.status !== 'lost' ? `<button type="button" class="px-3 py-1.5 rounded-xl bg-slate-700 text-white font-semibold" onclick="loseEnquiry('${escHtmlJs(e.id)}')">Mark Lost</button>` : ''}
         </div>
       </div>`
@@ -16248,7 +16338,7 @@ function deploymentRenderState(data) {
   const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
   const banner = document.getElementById('deploy-state-banner');
   if (banner) {
-    const bad = ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_failed'].includes(inst.state);
+    const bad = ['ambiguous', 'installation_incomplete', 'recovery_required', 'upgrade_failed', 'version_mismatch'].includes(inst.state);
     const warn = ['upgrade_in_progress', 'upgrade_available', 'not_installed'].includes(inst.state);
     banner.className = 'p-3.5 rounded-xl border text-xs ' + (bad
       ? 'border-red-200 bg-red-50 text-red-900'
@@ -16469,6 +16559,7 @@ async function loadDeploymentSection() {
     oxyDeploymentState.data = data;
     deploymentRenderState(data);
     if (oxyDeploymentState.preview) deploymentRenderPreview(oxyDeploymentState.preview);
+    deploymentLoadVersionStatus();
     const note = document.getElementById('deploy-upload-note');
     if (note && data.limits) {
       note.textContent = `Upload limit: ${Number(data.limits.maxUploadMb || 0)} MB. The archive is stored outside the webroot and validated for unsafe paths, hidden files, executables, protected files, version metadata and runtime compatibility before preview.`;
@@ -16478,6 +16569,42 @@ async function loadDeploymentSection() {
   }
 }
 window.loadDeploymentSection = loadDeploymentSection;
+
+async function deploymentLoadVersionStatus() {
+  const statusEl = document.getElementById('deploy-version-status');
+  const upBody = document.getElementById('deploy-upgrade-history-body');
+  const relBody = document.getElementById('deploy-release-notes-body');
+  if (!statusEl) return;
+  const res = await apiFetch('/api/admin/versions').catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok || !data.success || !data.platform) {
+    statusEl.className = 'p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-900';
+    statusEl.textContent = data.error || 'Unable to load version status.';
+    return;
+  }
+  const p = data.platform;
+  const tone = p.compatible ? (p.state === 'current' ? 'emerald' : 'amber') : 'red';
+  statusEl.className = `p-3 rounded-xl border text-xs border-${tone}-200 bg-${tone}-50 text-${tone}-900`;
+  const facts = [
+    ['Application', p.appVersion ? 'v' + p.appVersion : '—'],
+    ['Installed (database)', p.installedVersion ? 'v' + p.installedVersion : 'Not recorded'],
+    ['Ecosystem release', p.ecosystemRelease || '—'],
+    ['Schema', p.recordedSchemaVersion ? `${p.recordedSchemaVersion} (expected ${p.expectedSchemaVersion || '—'})` : `Not registry-managed (expected ${p.expectedSchemaVersion || '—'})`],
+    ['Build', p.buildId || '—']
+  ];
+  statusEl.innerHTML = `<strong class="block text-sm mb-1">${deploymentEsc(String(p.state || '').replace(/_/g, ' '))}</strong><span class="block mb-2">${deploymentEsc(p.message || '')}${p.metadataInSync ? '' : ' Release metadata does not match version.txt.'}</span>`
+    + `<div class="grid grid-cols-2 sm:grid-cols-5 gap-2">${facts.map(([k, v]) => `<div><span class="block text-[10px] uppercase opacity-70">${deploymentEsc(k)}</span><span class="font-mono">${deploymentEsc(v)}</span></div>`).join('')}</div>`;
+  const ups = Array.isArray(data.upgrades) ? data.upgrades : [];
+  if (upBody) {
+    upBody.innerHTML = ups.length ? ups.map(u => `<tr><td class="py-2 px-3 font-mono">${u.fromVersion ? 'v' + deploymentEsc(u.fromVersion) + ' → ' : ''}v${deploymentEsc(u.toVersion || '')}</td><td class="py-2 px-3">${deploymentEsc(String(u.method || '').replace(/_/g, ' '))}</td><td class="py-2 px-3">${deploymentEsc(String(u.status || '').replace(/_/g, ' '))}</td><td class="py-2 px-3 text-right font-mono text-[10px]">${deploymentEsc(deploymentFmtDate(u.recordedAt))}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="py-4 text-center text-slate-400">No upgrades recorded yet.</td></tr>';
+  }
+  const rel = Array.isArray(data.history) ? data.history : [];
+  if (relBody) {
+    relBody.innerHTML = rel.length ? rel.map(v => `<tr><td class="py-2 px-3 font-mono font-bold">v${deploymentEsc(v.version)}</td><td class="py-2 px-3"><strong>${deploymentEsc(v.title)}</strong>${v.notes ? `<div class="text-[11px] text-slate-500 whitespace-pre-line">${deploymentEsc(v.notes)}</div>` : ''}</td><td class="py-2 px-3 text-right font-mono text-[10px]">${deploymentEsc(deploymentFmtDate(v.releasedAt))}</td></tr>`).join('')
+      : '<tr><td colspan="3" class="py-4 text-center text-slate-400">No release history recorded.</td></tr>';
+  }
+}
 
 async function deploymentAskPassword(title, message, confirmText) {
   const res = await showLightbox({

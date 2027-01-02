@@ -13,10 +13,11 @@ function oxyfitIsLoopbackHost(?string $host): bool {
         return false;
     }
     // Strip port
-    if (strpos($host, ':') !== false && strpos($host, ']') === false) {
+    if (substr_count($host, ':') === 1) {
         $host = explode(':', $host, 2)[0];
+    } elseif (preg_match('/^\[([^\]]+)\](?::\d+)?$/', $host, $m)) {
+        $host = $m[1];
     }
-    $host = trim($host, '[]');
     if (in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
         return true;
     }
@@ -25,6 +26,30 @@ function oxyfitIsLoopbackHost(?string $host): bool {
         return true;
     }
     return false;
+}
+
+function oxyfitForwardingHeadersAreLoopbackOnly(): bool {
+    $addresses = [];
+    foreach (['HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP', 'HTTP_CF_CONNECTING_IP', 'HTTP_TRUE_CLIENT_IP'] as $h) {
+        foreach (explode(',', (string)($_SERVER[$h] ?? '')) as $part) {
+            if (trim($part) !== '') $addresses[] = trim($part);
+        }
+    }
+    $forwarded = (string)($_SERVER['HTTP_FORWARDED'] ?? '');
+    if ($forwarded !== '') {
+        if (!preg_match_all('/\bfor=("?)\[?([^;,"\]]+)\]?\1/i', $forwarded, $m)) return false;
+        foreach ($m[2] as $a) $addresses[] = $a;
+        if (preg_match_all('/\bhost=("?)([^;,"]+)\1/i', $forwarded, $hm)) {
+            foreach ($hm[2] as $fh) if (!oxyfitIsLoopbackHost($fh)) return false;
+        }
+    }
+    foreach ($addresses as $a) {
+        if (!oxyfitIsLoopbackHost($a)) return false;
+    }
+    foreach (explode(',', (string)($_SERVER['HTTP_X_FORWARDED_HOST'] ?? '')) as $fh) {
+        if (trim($fh) !== '' && !oxyfitIsLoopbackHost(trim($fh))) return false;
+    }
+    return true;
 }
 
 /**
@@ -38,12 +63,12 @@ function oxyfitIsLocalDevelopmentEnvironment(): bool {
         return false;
     }
 
-    // Behind a same-host reverse proxy REMOTE_ADDR is loopback and Host is client-controlled,
-    // so any forwarding header means the real client may be remote.
-    foreach (['HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP', 'HTTP_FORWARDED', 'HTTP_X_FORWARDED_HOST', 'HTTP_CF_CONNECTING_IP', 'HTTP_TRUE_CLIENT_IP'] as $proxyHeader) {
-        if (!empty($_SERVER[$proxyHeader])) {
-            return false;
-        }
+    // Behind a same-host reverse proxy REMOTE_ADDR is loopback and Host is client-controlled, so a
+    // forwarding header naming any non-loopback client or host means the real client may be remote.
+    // Chains that only name loopback (local proxies, dev tooling, browser extensions) stay local;
+    // a remote client cannot produce one because the proxy appends the address it actually saw.
+    if (!oxyfitForwardingHeadersAreLoopbackOnly()) {
+        return false;
     }
 
     $httpHost = (string)($_SERVER['HTTP_HOST'] ?? '');

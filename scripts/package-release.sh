@@ -73,6 +73,7 @@ rsync -a \
   --exclude='config/installed.lock' \
   --exclude='config/local_dev_password.txt' \
   --exclude='config/deployment.lock' \
+  --exclude='config/.build_id.cache' \
   --exclude='config/.bootstrap_credentials.json' \
   --exclude='.bootstrap_credentials.json' \
   "$ROOT"/ "$TMP/core"/
@@ -87,6 +88,7 @@ rm -f \
   "$TMP/core/config/installed.lock" \
   "$TMP/core/config/local_dev_password.txt" \
   "$TMP/core/config/.bootstrap_credentials.json" \
+  "$TMP/core/config/.build_id.cache" \
   "$TMP/core/.bootstrap_credentials.json"
 
 if [ -d "$TMP/core/uploads" ]; then
