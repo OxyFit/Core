@@ -10,6 +10,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/password_hashing.php';
+require_once __DIR__ . '/localhost_dev.php';
 
 function oxyfitDefaultPasswordPolicy(): array {
     return [
@@ -197,6 +198,15 @@ function oxyfitVerifyStoredPassword(string $plain, string $stored): bool {
 function validatePasswordAgainstPolicy(string $password, array $opts = [], ?PDO $db = null): array {
     // An explicit policy (the installer, before any database exists) avoids opening a connection.
     $policy = (isset($opts['policy']) && is_array($opts['policy'])) ? $opts['policy'] : getPasswordPolicy($db);
+    if (!function_exists('oxyfitRelaxedLocalAuth')) {
+        require_once __DIR__ . '/localhost_dev.php';
+    }
+    if (oxyfitRelaxedLocalAuth()) {
+        $min = OXYFIT_RELAXED_LOCAL_MIN_LENGTH;
+        return strlen($password) < $min
+            ? ['valid' => false, 'error' => "Password must be at least {$min} characters long.", 'policy' => $policy]
+            : ['valid' => true, 'error' => null, 'policy' => $policy];
+    }
     $forRoot = !empty($opts['forRoot']);
     $minLen = $forRoot ? (int)$policy['rootMinLength'] : (int)$policy['minLength'];
     $requireSpecial = $forRoot ? !empty($policy['rootRequireSpecial']) : !empty($policy['requireSpecial']);
@@ -252,6 +262,9 @@ function oxyfitPasswordHistoryLimit(array $policy, bool $forRoot): int {
 }
 
 function assertPasswordNotInHistory(PDO $db, string $userId, string $plainPassword, bool $forRoot = false): ?string {
+    if (function_exists('oxyfitRelaxedLocalAuth') && oxyfitRelaxedLocalAuth()) {
+        return null;
+    }
     $policy = getPasswordPolicy($db);
     $limit = oxyfitPasswordHistoryLimit($policy, $forRoot);
     if ($limit <= 0 || $userId === '') {
@@ -493,6 +506,7 @@ function oxyfitPrivilegedMfaTier(array $user): ?string {
 function oxyfitMfaMandatoryFor(array $user, ?PDO $db = null): bool {
     $tier = oxyfitPrivilegedMfaTier($user);
     if ($tier === null) return false;
+    if (function_exists('oxyfitRelaxedLocalAuth') && oxyfitRelaxedLocalAuth()) return false;
     $policy = getPasswordPolicy($db);
     return $tier === 'root' ? !empty($policy['rootMfaRequired']) : !empty($policy['privilegedMfaRequired']);
 }
@@ -515,6 +529,10 @@ function oxyfitEnforceMfaEnrolmentGate(): void {
 }
 
 function oxyfitUserRequiresMfa(array $user, ?PDO $db = null): bool {
+    if (function_exists('oxyfitRelaxedLocalAuth') && oxyfitRelaxedLocalAuth()
+        && in_array(strtolower((string)($user['username'] ?? '')), ['root', 'admin'], true)) {
+        return false;
+    }
     $policy = getPasswordPolicy($db);
     $enabled = !empty($user['mfaEnabled']) && trim((string)($user['mfaSecret'] ?? '')) !== '';
     if (!$enabled) {

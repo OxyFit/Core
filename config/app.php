@@ -33,7 +33,8 @@ define('APP_VERSION', $appVersion);
 // Used for cache busting and client reload detection only (never for key material).
 $oxyBuildFiles = ['version.txt', 'index.php', 'app.js', 'styles.css', 'assets/app-shell.js', 'assets/app-shell.css',
     'assets/enterprise.js', 'assets/enterprise-modules.js', 'assets/enterprise-operations.js',
-    'assets/notifications-centre.js', 'assets/enterprise.css', 'assets/oxyfit-tokens.css', 'assets/oxyfit-glass.css'];
+    'assets/notifications-centre.js', 'assets/enterprise.css', 'assets/oxyfit-tokens.css', 'assets/oxyfit-glass.css',
+    'assets/vendor/tailwind-app.css', 'assets/oxyfit-analytics.js', 'assets/vendor/qrcode.min.js'];
 $oxyBuildSig = APP_VERSION;
 foreach ($oxyBuildFiles as $oxyRel) {
     $oxyPath = __DIR__ . '/../' . $oxyRel;

@@ -3,6 +3,26 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [2.4.2] — 2027-01-02 (ecosystem 2027.01.02)
+
+### Localhost sign-in and asset caching
+- **Localhost sign-in:**
+  - On a confirmed localhost request (`127.0.0.1`, `localhost` or `::1`, with no remote forwarding header), root and admin sign in without a multi-factor step, even when the stored policy requires one.
+  - New passwords there need only 6 characters, with no complexity, history or development-password rules.
+  - The shared switch is `oxyfitRelaxedLocalAuth()` in `includes/localhost_dev.php`.
+  - LAN addresses, custom hostnames, `OXYFIT_ENV=production`/`staging` and the test suites keep the full policy.
+  - Accounts other than root and admin that enrolled multi-factor are still asked for it.
+  - The relaxation is applied when a password is checked, not in `getPasswordPolicy()`, so saving the password policy on localhost cannot store the relaxed rules.
+  - No password is written into the source code; root and admin still use the git-ignored `config/local_dev_password.txt`.
+- **Password forms:** the change-password and reset forms now check for 6 characters instead of 8. The server remains authoritative and still enforces the full policy off localhost.
+- **Asset caching:**
+  - `assets/vendor/tailwind-app.css`, `assets/oxyfit-analytics.js` and `assets/vendor/qrcode.min.js` are loaded with the build's `?v=` parameter and cached as immutable, but they did not feed the build identifier.
+  - After one of them changed, returning browsers kept the old copy for up to a year.
+  - They are now part of `$oxyBuildFiles` in `config/app.php`.
+- **Tests:**
+  - new `tests/test_relaxed_local_auth.php` (16 checks): localhost, a LAN address, a forwarded remote client, production, staging, the test environment and the stored policy;
+  - new `tests/test_asset_cache_busting.php`: every `?v=` asset in `index.php` must feed the build identifier.
+
 ## [2.4.1] — 2027-01-02 (ecosystem 2027.01.02)
 
 ### Light-only interface and configured deployment host resolution

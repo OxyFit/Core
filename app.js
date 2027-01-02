@@ -2540,8 +2540,8 @@ function setupPasswordResetHandlers() {
       if (errEl) { errEl.textContent = 'Reset token is missing. Please open the link from your email again.'; errEl.classList.remove('hidden'); }
       return;
     }
-    if (newPass.length < 8) {
-      if (errEl) { errEl.textContent = 'Password must be at least 8 characters long.'; errEl.classList.remove('hidden'); }
+    if (newPass.length < 6) {
+      if (errEl) { errEl.textContent = 'Password must be at least 6 characters long.'; errEl.classList.remove('hidden'); }
       return;
     }
     if (newPass !== confirmPass) {
@@ -3259,8 +3259,8 @@ function setupResetPasswordModal() {
       showLightbox({ title: 'Password Mismatch', message: 'New password and confirmation do not match.', type: 'warning' });
       return;
     }
-    if (newPass.length < 8) {
-      showLightbox({ title: 'Weak Password', message: 'Password must be at least 8 characters long.', type: 'warning' });
+    if (newPass.length < 6) {
+      showLightbox({ title: 'Weak Password', message: 'Password must be at least 6 characters long.', type: 'warning' });
       return;
     }
     const res = await apiFetch('/api/auth/change-password', {

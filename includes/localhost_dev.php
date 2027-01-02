@@ -95,6 +95,22 @@ function oxyfitIsLocalDevelopmentEnvironment(): bool {
 }
 
 /**
+ * Relaxed sign-in rules for confirmed localhost development only: a 6-character minimum with no
+ * complexity, history or development-password rules, and no multi-factor step for the built-in
+ * root/admin accounts. Never applies off loopback, under OXYFIT_ENV=production/staging, or to the
+ * test suites (OXYFIT_ENV=test), which keep the real policy.
+ */
+function oxyfitRelaxedLocalAuth(): bool {
+    $env = strtolower(trim((string)(getenv('OXYFIT_ENV') ?: ($_ENV['OXYFIT_ENV'] ?? ''))));
+    if (in_array($env, ['test', 'testing', 'ci'], true)) {
+        return false;
+    }
+    return oxyfitIsLocalDevelopmentEnvironment();
+}
+
+const OXYFIT_RELAXED_LOCAL_MIN_LENGTH = 6;
+
+/**
  * Local-only bootstrap passwords. Read from environment variables or the gitignored
  * config/local_dev_password.txt so plaintext never ships in the repository or release packages.
  * Supported file formats:

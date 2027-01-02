@@ -3,6 +3,16 @@
   "note": "Append-only release history. Newest first. Maintained by scripts/bump-version.js.",
   "releases": [
     {
+      "version": "2.4.2",
+      "releasedAt": "2027-01-02T16:34:53Z",
+      "title": "Localhost sign-in and asset caching",
+      "updates": [
+        "On localhost only, root and admin sign in without multi-factor and passwords need only 6 characters; LAN addresses, custom hostnames, production and staging keep the full policy",
+        "Saving the password policy on localhost cannot persist the relaxed rules",
+        "Compiled styles, the analytics script and the QR library now change the build id, so returning browsers no longer keep stale copies for a year"
+      ]
+    },
+    {
       "version": "2.4.1",
       "releasedAt": "2027-01-02T13:48:00Z",
       "title": "Light-only interface and configured deployment host resolution",
