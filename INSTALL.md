@@ -21,7 +21,7 @@ No Docker, Redis, Node.js, or Supervisor is required for core operation.
 5. Complete the single-page first-run configuration and click **Install & Finish**:
    - Environment check (PHP/extensions, writable directories) with the permission fixer
    - Database connection test (MySQL or SQLite) — first-time installation is allowed only against an empty database
-   - **Application Configuration** — title/subtitle, timezone, **Application Base URL** (auto-detected from the current domain and prefilled; a production FQDN is required — if the detected/entered host is not a valid production FQDN, tick **Is this a demo?** to install only at exactly `https://demo.oxyfit.app`) and optional branding (logo / icon / login background)
+   - **Application Configuration** — title/subtitle, timezone, **Application Base URL** (auto-detected from the current domain and prefilled; a production FQDN or a concrete public tenant subdomain `https://<subdomain>.oxyfit.app` with HTTPS only is required — if the detected/entered host is not valid, tick **Is this a demo?** to install only at exactly `https://demo.oxyfit.app`) and optional branding (logo / icon / login background)
    - Optional demo data import
    - Review summary and **Install & Finish**
 

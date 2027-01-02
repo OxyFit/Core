@@ -3,6 +3,13 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [Unreleased] — Hosting, setup and demo sign-in fixes
+
+- **Public website 500:** `public/_layout.php` now loads the self-contained `public/_analytics.php` helper (mirrored from `config/analytics.php`) so standalone `www.oxyfit.org` deployments no longer depend on the workspace `config/` directory; GTM container isolation is unchanged (`GTM-PRNT6C8R` public only).
+- **Setup public tenant subdomains:** Application Base URL (Production FQDN) accepts concrete one-label HTTPS public tenant subdomains `https://<subdomain>.oxyfit.app` (for example `https://studio.oxyfit.app`) in both server validation (`oxyfitValidateSetupHost()`) and the setup wizard JS, and binds the default organisation through `oxyfitPersistDefaultTenantHost()`. Apex, nested, non-HTTPS, malformed, literal `*`, unrelated and reserved-label hosts (`www`, `docs`, `legal`, `app`, `api`, `admin`, `static`, `cdn`, `mail`) remain rejected; `demo.oxyfit.app` still requires the explicit **Is this a demo?** confirmation.
+- **Demo provisioning sign-in:** `scripts/setup_demo_tenant.php` always prints generated passwords when accounts are created or reset, applies explicitly supplied `OXYFIT_DEMO_*_PASSWORD` values to existing accounts on idempotent re-runs (clearing lockout state, no `--force` required), preserves existing passwords when neither env passwords nor `--force` are supplied, and makes `--show` print the full account status table.
+- **Tests:** new `tests/test_demo_provisioning.php` (generated-password visibility, env-password rotation, lockout reset, real `/api/login` on `demo.oxyfit.app`); expanded `tests/test_gtm.php` (standalone public deployment without workspace `config/`), `tests/run_tests.php` and `tests/test_setup_install.php` (tenant subdomain acceptance/rejection and persistence).
+
 ## [2.2.0] — 2027-01-02 (ecosystem 2027.01.02)
 
 ### Platform repair, workflow integration, mandatory MFA and UI modernisation

@@ -4,7 +4,9 @@
  *
  * Creates or updates the isolated demo organisation, its branches, demo accounts,
  * default branding and the controlled demo dataset. Re-running is idempotent:
- * existing users keep their passwords unless --force and password env values are supplied.
+ * existing users keep their passwords unless an explicit OXYFIT_DEMO_*_PASSWORD
+ * value is supplied (which updates the account) or --force resets them. Generated
+ * passwords are always printed when created or reset so the operator can sign in.
  *
  * Usage:
  *   OXYFIT_DEMO_ADMIN_PASSWORD='...' \
@@ -20,7 +22,7 @@
  * Options:
  *   --force     Reset demo account passwords from env values (or freshly generated)
  *   --no-data   Skip importing/restoring the demo dataset
- *   --show      Print account usernames and whether each password was created/reset
+ *   --show      Print the full account table including unchanged accounts and env passwords
  */
 
 if (php_sapi_name() !== 'cli') {
@@ -30,6 +32,10 @@ if (php_sapi_name() !== 'cli') {
 
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/demo_data.php';
+// Load auth/security policy and schema helpers before any CLI output so session
+// ini settings in config/app.php are applied before headers are sent.
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/enterprise_schema.php';
 
 $db = getDB();
 if (!$db) {
@@ -149,8 +155,6 @@ $accountDefs = [
     ['username' => 'demo.coach', 'name' => 'Demo Fitness Coach', 'role' => 'custom_fitness_coach', 'designation' => 'Fitness Coach', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq'], 'env' => 'OXYFIT_DEMO_COACH_PASSWORD'],
     ['username' => 'demo.accounts', 'name' => 'Demo Accounts', 'role' => 'custom_accounts_finance', 'designation' => 'Accounts and Finance', 'branchId' => 'demo_hq', 'branchIds' => ['demo_hq', 'demo_kora'], 'env' => 'OXYFIT_DEMO_ACCOUNTS_PASSWORD'],
 ];
-require_once __DIR__ . '/../includes/auth.php';
-require_once __DIR__ . '/../includes/enterprise_schema.php';
 oxyfitSeedRoleTemplates($db, $demoId);
 
 $demoStudentId = '';
@@ -170,26 +174,28 @@ $stDemoStudent->execute([$demoId]);
 $demoStudentId = (string)($stDemoStudent->fetchColumn() ?: '');
 
 $createdCredentials = [];
+$generatedCredentials = [];
 foreach ($accountDefs as $def) {
-    $stmt = $db->prepare("SELECT id, username FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1");
+    $stmt = $db->prepare("SELECT id, username, password FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1");
     $stmt->execute([$def['username']]);
     $existing = $stmt->fetch();
     $envPass = getenv($def['env']);
     $envPass = ($envPass !== false && trim((string)$envPass) !== '') ? trim((string)$envPass) : '';
     $userId = $existing ? (string)$existing['id'] : 'demo_' . preg_replace('/[^a-z0-9]/', '', $def['username']);
-    $hash = oxyfitHashPassword($envPass !== '' ? $envPass : bin2hex(random_bytes(18)));
     $branchIds = $def['branchIds'] ?? ($def['role'] === 'member' ? ['demo_hq'] : ['demo_hq', 'demo_kora']);
     $permissions = '[]';
+    $generatePlain = static function (): string {
+        // Generate once and print; only a hash is stored.
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+        $plain = '';
+        for ($i = 0; $i < 16; $i++) $plain .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        return $plain;
+    };
 
     if (!$existing) {
-        $plain = $envPass !== '' ? $envPass : null;
-        if ($plain === null) {
-            // Generate once and print; only a bcrypt hash is stored.
-            $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
-            $plain = '';
-            for ($i = 0; $i < 16; $i++) $plain .= $alphabet[random_int(0, strlen($alphabet) - 1)];
-            $hash = oxyfitHashPassword($plain);
-        }
+        $generated = $envPass === '';
+        $plain = $generated ? $generatePlain() : $envPass;
+        $hash = oxyfitHashPassword($plain);
         $db->prepare("INSERT INTO users (id, institutionId, username, password, name, email, phone, role, branchId, branchIdsJson, designation, department, joiningDate, status, createdAt, updatedAt, permissions, isSystemReserved, mustChangePassword, linkedStudentId, approvalStatus, staffId) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'Demo', ?, 'active', ?, ?, ?, 0, 0, ?, 'approved', NULL)")
             ->execute([
                 $userId, $demoId, $def['username'], $hash, $def['name'],
@@ -198,7 +204,9 @@ foreach ($accountDefs as $def) {
                 $def['designation'], date('Y-m-d'), $now, $now, $permissions,
                 $def['role'] === 'member' && $demoStudentId !== '' ? $demoStudentId : null,
             ]);
-        $createdCredentials[$def['username']] = ['role' => $def['role'], 'password' => $plain, 'status' => 'created'];
+        $status = $generated ? 'created (generated password)' : 'created (environment password)';
+        $createdCredentials[$def['username']] = ['role' => $def['role'], 'password' => $plain, 'status' => $status, 'generated' => $generated];
+        if ($generated) $generatedCredentials[$def['username']] = $plain;
     } else {
         $updates = "institutionId = ?, name = ?, role = ?, branchId = ?, branchIdsJson = ?, designation = ?, status = 'active', mustChangePassword = 0, approvalStatus = 'approved', updatedAt = ?";
         $params = [$demoId, $def['name'], $def['role'], $def['branchId'], json_encode($branchIds), $def['designation'], $now];
@@ -206,22 +214,35 @@ foreach ($accountDefs as $def) {
             $updates .= ", linkedStudentId = ?";
             $params[] = $demoStudentId;
         }
+        $plain = null;
+        $generated = false;
+        $status = 'existing (unchanged)';
         if ($force) {
-            $plain = $envPass !== '' ? $envPass : null;
-            if ($plain === null) {
-                $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
-                $plain = '';
-                for ($i = 0; $i < 16; $i++) $plain .= $alphabet[random_int(0, strlen($alphabet) - 1)];
-            }
-            $updates .= ", password = ?, passwordChangedAt = ?";
+            $generated = $envPass === '';
+            $plain = $generated ? $generatePlain() : $envPass;
+            $updates .= ", password = ?, passwordChangedAt = ?, lockedUntil = NULL, failedLoginCount = 0";
             $params[] = oxyfitHashPassword($plain);
             $params[] = $now;
-            $createdCredentials[$def['username']] = ['role' => $def['role'], 'password' => $plain, 'status' => 'password reset'];
-        } else {
-            $createdCredentials[$def['username']] = ['role' => $def['role'], 'password' => null, 'status' => 'existing (unchanged)'];
+            $status = $generated ? 'password reset (generated)' : 'password reset (environment)';
+            if ($generated) $generatedCredentials[$def['username']] = $plain;
+        } elseif ($envPass !== '') {
+            // An explicitly supplied environment password is authoritative for the demo
+            // accounts even on an idempotent re-run, so deployments can rotate/repair
+            // credentials without remembering --force.
+            $plain = $envPass;
+            if (!oxyfitVerifyStoredPassword($envPass, (string)($existing['password'] ?? ''))) {
+                $updates .= ", password = ?, passwordChangedAt = ?, lockedUntil = NULL, failedLoginCount = 0";
+                $params[] = oxyfitHashPassword($envPass);
+                $params[] = $now;
+                $status = 'password updated (environment)';
+            } else {
+                $updates .= ", lockedUntil = NULL, failedLoginCount = 0";
+                $status = 'existing (environment password verified)';
+            }
         }
         $params[] = $userId;
         $db->prepare("UPDATE users SET {$updates} WHERE id = ?")->execute($params);
+        $createdCredentials[$def['username']] = ['role' => $def['role'], 'password' => $plain, 'status' => $status, 'generated' => $generated];
     }
 
     // Explicit branch memberships for branch-scoped queries.
@@ -238,7 +259,15 @@ foreach ($accountDefs as $def) {
 }
 
 echo "Demo accounts ready.\n";
+if ($generatedCredentials) {
+    echo "Generated demo credentials (store them now; only hashes are kept in the database):\n";
+    foreach ($generatedCredentials as $username => $plain) {
+        $role = $createdCredentials[$username]['role'] ?? '';
+        echo "  {$username} [{$role}] — password: {$plain}\n";
+    }
+}
 if ($show) {
+    echo "Demo account status:\n";
     foreach ($createdCredentials as $username => $info) {
         $line = "  {$username} [{$info['role']}] — {$info['status']}";
         if ($info['password'] !== null) $line .= " — password: {$info['password']}";

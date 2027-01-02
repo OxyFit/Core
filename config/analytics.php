@@ -23,7 +23,7 @@ if (!function_exists('oxyfitAnalyticsConfig')) {
     function oxyfitAnalyticsConfig(): array
     {
         if (!function_exists('oxyfitDomainConfig')) {
-            foreach ([__DIR__ . '/_domains.php', __DIR__ . '/../public/_domains.php'] as $f) {
+            foreach ([__DIR__ . '/_domains.php', __DIR__ . '/../config/_domains.php', __DIR__ . '/../public/_domains.php'] as $f) {
                 if (is_file($f)) { require_once $f; break; }
             }
         }

@@ -1880,7 +1880,9 @@ function oxyfitPersistDefaultTenantHost(?PDO $db, string $requestHost = '', stri
     if (!$isDemoHost) {
         $class = oxyfitDomainClassifyHost($host);
         $kind = (string)($class['kind'] ?? 'unknown');
-        if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app', 'tenant_candidate'], true)) {
+        // tenant_candidate is allowed here only because oxyfitValidateSetupHost()
+        // already accepted a concrete public tenant subdomain (https://<tenant>.oxyfit.app).
+        if (in_array($kind, ['public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app'], true)) {
             return '';
         }
     }

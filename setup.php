@@ -2489,7 +2489,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="md:col-span-2">
                       <label for="reset-app-url" class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL</label>
                       <input type="url" id="reset-app-url" name="reset_app_url" value="" placeholder="<?= htmlspecialchars($detectedAppBaseUrl ?: 'https://app.yourcompany.com') ?>" class="w-full font-mono" />
-                      <p class="text-[11px] text-slate-500 mt-1">Leave blank to preserve the currently configured base URL. Production FQDN validation applies; localhost, IPs and reserved hosts are rejected.</p>
+                      <p class="text-[11px] text-slate-500 mt-1">Leave blank to preserve the currently configured base URL. Production FQDN validation applies; public tenant subdomains under <span class="font-mono">https://&lt;subdomain&gt;.oxyfit.app</span> (HTTPS only) are accepted; localhost, IPs, apex/nested and reserved hosts are rejected.</p>
                       <label class="mt-2 inline-flex items-start gap-2 p-2.5 rounded-[10px] bg-amber-50 border border-amber-200 cursor-pointer">
                         <input type="checkbox" id="reset-is-demo" name="reset_is_demo" value="1" class="mt-0.5 text-red-600" onchange="ecoResetDemoToggle()" />
                         <span class="text-amber-950"><strong>Is this a demo?</strong> Tick only for https://demo.oxyfit.app (locks the URL to exactly that address).</span>
@@ -3143,13 +3143,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <div class="md:col-span-2">
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Application Base URL (Production FQDN) <span class="text-red-600">*</span></label>
                 <input type="url" name="app_url" id="app_url" value="<?= htmlspecialchars($appBaseUrl) ?>" placeholder="https://app.yourcompany.com" class="w-full font-mono"<?= $isDemoSetup ? ' readonly' : '' ?> />
-                <p class="text-[11px] text-slate-500 mt-1">Auto-detected from the current address and prefilled. Use the explicit production FQDN where this installation will run. Used to bind the default organisation and for links in emails and cron. Localhost, IP addresses and reserved OxyFit platform hosts are rejected unless this is the demo workspace confirmed below.</p>
+                <p class="text-[11px] text-slate-500 mt-1">Auto-detected from the current address and prefilled. Use the explicit production FQDN where this installation will run, including any public tenant subdomain under <span class="font-mono">https://&lt;subdomain&gt;.oxyfit.app</span> (HTTPS only). Used to bind the default organisation and for links in emails and cron. Localhost, IP addresses, the <span class="font-mono">oxyfit.app</span> apex, nested hosts and reserved OxyFit platform hosts (www, docs, legal, app, api, admin, static, cdn, mail) are rejected unless this is the demo workspace confirmed below.</p>
                 <div id="app-url-detected-note" class="text-[11px] mt-2 text-slate-600"></div>
                 <label id="demo-url-option" class="mt-3 flex items-start gap-3 p-3.5 rounded-[12px] bg-amber-50 border border-amber-200 cursor-pointer text-xs<?= $showDemoOption ? '' : ' hidden' ?>">
                   <input type="checkbox" name="is_demo" value="1" id="is_demo" class="mt-0.5 text-red-600"<?= $isDemoSetup ? ' checked' : '' ?> />
                   <div>
                     <strong class="block text-amber-950">Is this a demo?</strong>
-                    <span class="block text-amber-800 text-[11px] mt-1">Tick only when this installation is the OxyFit demo workspace hosted at <span class="font-mono">https://demo.oxyfit.app</span>. This locks the Application Base URL to exactly <span class="font-mono">https://demo.oxyfit.app</span>. Otherwise leave unticked and enter your own production FQDN.</span>
+                    <span class="block text-amber-800 text-[11px] mt-1">Tick only when this installation is the OxyFit demo workspace hosted at <span class="font-mono">https://demo.oxyfit.app</span>. This locks the Application Base URL to exactly <span class="font-mono">https://demo.oxyfit.app</span>. Otherwise leave unticked and enter your own production FQDN or a public tenant subdomain such as <span class="font-mono">https://studio.oxyfit.app</span>.</span>
                   </div>
                 </label>
               </div>
@@ -3420,7 +3420,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(host)) return 'Enter a valid production FQDN with a public domain suffix (for example app.yourcompany.com).';
       const tld = host.split('.').pop();
       if (['localhost','local','localdomain','test','invalid','example','internal','lan','home','arpa','onion'].includes(tld)) return 'Local, test and reserved domains cannot be used. Enter a production FQDN.';
-      if (host === 'oxyfit.app' || host === 'oxyfit.org' || /\.oxyfit\.(app|org)$/.test(host)) return 'Reserved OxyFit platform hosts cannot be used for a new installation. Enter your own production FQDN.';
+      // Public tenant subdomains under https://*.oxyfit.app are valid application base URLs.
+      let isOxyfitPublicSubdomain = false;
+      if (host.endsWith('.oxyfit.app')) {
+        const label = host.slice(0, -'.oxyfit.app'.length);
+        if (label && !label.includes('.')) {
+          if (['www','docs','legal','app','api','admin','static','cdn','mail'].includes(label)) return 'Reserved OxyFit platform hosts (www, docs, legal, app, api, admin, static, cdn, mail) cannot be used for a new installation. Enter your own production FQDN or a public tenant subdomain such as https://studio.oxyfit.app.';
+          if (parsed.protocol !== 'https:') return 'OxyFit public tenant subdomains (https://*.oxyfit.app) require HTTPS. Enter https://' + host + '.';
+          isOxyfitPublicSubdomain = true;
+        }
+      }
+      if (!isOxyfitPublicSubdomain && (host === 'oxyfit.app' || host === 'oxyfit.org' || /\.oxyfit\.(app|org)$/.test(host))) return 'Reserved OxyFit platform hosts cannot be used for a new installation. Enter your own production FQDN or a public tenant subdomain such as https://studio.oxyfit.app.';
       if (['demo','www','docs','legal','app','api','admin','static','cdn','mail'].includes(host.split('.')[0]) && host.split('.').length <= 2) return 'Reserved host labels cannot be used. Enter a production FQDN such as app.yourcompany.com.';
       return '';
     }
