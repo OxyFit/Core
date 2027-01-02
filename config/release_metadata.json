@@ -1,20 +1,20 @@
 {
   "project": "OxyFit Core",
   "repository": "https://github.com/OxyFit/Core",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "ecosystemRelease": "2027.01.02",
   "releaseDate": "2027-01-02",
   "status": "Current",
   "compatibility": {
-    "core": "2.2.0",
+    "core": "2.3.0",
     "public": "2.1.0",
     "docs": "2.1.0",
     "legalSite": "2.1.0",
     "legalPolicy": "2.1.0"
   },
   "previousRelease": {
-    "version": "2.1.0",
-    "ecosystemRelease": "2026.12.27",
-    "releaseDate": "2026-12-27"
+    "version": "2.2.0",
+    "ecosystemRelease": "2027.01.02",
+    "releaseDate": "2027-01-02"
   }
 }

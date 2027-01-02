@@ -62,9 +62,6 @@ function isCustomRoleKey($role) {
     return preg_match(OXYFIT_CUSTOM_ROLE_PATTERN, $r) === 1;
 }
 
-function isPlatformRoleKey($role) {
-    return normalizeRoleKey($role) === OXYFIT_PLATFORM_ROLE;
-}
 
 /**
  * Role key for data-scoping rules. A custom role built on Staff, Front Desk or Member is limited to

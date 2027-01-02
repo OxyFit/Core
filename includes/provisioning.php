@@ -123,8 +123,9 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
         }
     } else {
         // Normalize reserved root attributes permanently: username root, full name ROOT.
-        $pdo->prepare("UPDATE users SET username = ?, name = ?, role = 'root', isSystemReserved = 1, staffId = NULL, status = 'active', updatedAt = ? WHERE id = ?")
-            ->execute([$rootIdentity['username'], $rootIdentity['name'], $now, $existingRoot['id']]);
+        $pdo->prepare("UPDATE users SET username = ?, name = ?, role = 'root', isSystemReserved = 1, staffId = NULL, status = 'active', updatedAt = ? WHERE id = ?
+            AND (COALESCE(username, '') <> ? OR COALESCE(name, '') <> ? OR COALESCE(role, '') <> 'root' OR COALESCE(isSystemReserved, 0) <> 1 OR staffId IS NOT NULL OR COALESCE(status, '') <> 'active')")
+            ->execute([$rootIdentity['username'], $rootIdentity['name'], $now, $existingRoot['id'], $rootIdentity['username'], $rootIdentity['name']]);
         $pdo->prepare("UPDATE users SET designation = 'Platform Owner' WHERE id = ? AND designation = 'Core Platform Administrator'")->execute([$existingRoot['id']]);
         if ($forceReset && $suppliedRootPass !== null) {
             $rootEmailUpd = array_key_exists('rootEmail', $opts) ? trim((string)$opts['rootEmail']) : (string)($existingRoot['email'] ?? $rootIdentity['email']);
@@ -179,8 +180,9 @@ function ensureReservedAccounts(PDO $pdo, array $opts = []) {
             logAudit('security', 'local_dev_account_created', 'user', $adminIdentity['id'], 'Localhost ADMIN account created with default password (must change on login).', ['status' => 'success'], ['id' => $adminIdentity['id'], 'username' => $adminIdentity['username'], 'role' => 'admin', 'name' => $adminName]);
         }
     } else {
-        $pdo->prepare("UPDATE users SET username = ?, name = ?, institutionId = 'inst_default', role = 'admin', isSystemReserved = 1, staffId = NULL, status = 'active', updatedAt = ? WHERE id = ?")
-            ->execute([$adminIdentity['username'], $adminIdentity['name'], $now, $existingAdmin['id']]);
+        $pdo->prepare("UPDATE users SET username = ?, name = ?, institutionId = 'inst_default', role = 'admin', isSystemReserved = 1, staffId = NULL, status = 'active', updatedAt = ? WHERE id = ?
+            AND (COALESCE(username, '') <> ? OR COALESCE(name, '') <> ? OR COALESCE(institutionId, '') <> 'inst_default' OR COALESCE(role, '') <> 'admin' OR COALESCE(isSystemReserved, 0) <> 1 OR staffId IS NOT NULL OR COALESCE(status, '') <> 'active')")
+            ->execute([$adminIdentity['username'], $adminIdentity['name'], $now, $existingAdmin['id'], $adminIdentity['username'], $adminIdentity['name']]);
         if ($forceReset && $suppliedAdminPass !== null) {
             $admEmailUpd = array_key_exists('adminEmail', $opts) ? trim((string)$opts['adminEmail']) : (string)($existingAdmin['email'] ?? $adminIdentity['email']);
             $pdo->prepare("UPDATE users SET username = ?, password = ?, email = ?, name = ?, mustChangePassword = ?, status = 'active', updatedAt = ? WHERE id = ?")

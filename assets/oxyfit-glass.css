@@ -1,0 +1,151 @@
+/*
+ * OxyFit glass layer for the Core application. Loaded after app-shell.css; uses tokens from oxyfit-tokens.css.
+ * Glass is for chrome and overview surfaces only. Tables, forms, inputs and money stay on solid white so
+ * dense business data keeps full contrast. Every translucent rule has a solid fallback (no backdrop-filter
+ * support, prefers-reduced-transparency, forced colours).
+ */
+
+/* ---------- Layered workspace backdrop ---------- */
+html, body, #app-wrapper {
+  background: var(--oxy-app-backdrop);
+  background-attachment: fixed;
+}
+#app-main-scroll { background: transparent; }
+
+/* ---------- Chrome: header and sidebar ---------- */
+.oxy-app-header,
+#app-wrapper .oxy-mobile-header.bg-white {
+  background: var(--oxy-glass-bg-strong) !important;
+  -webkit-backdrop-filter: blur(var(--oxy-glass-blur-strong)) saturate(var(--oxy-glass-saturate));
+  backdrop-filter: blur(var(--oxy-glass-blur-strong)) saturate(var(--oxy-glass-saturate));
+  border-bottom: 1px solid var(--oxy-glass-border) !important;
+  box-shadow: var(--oxy-glass-highlight);
+}
+#desktop-sidebar,
+#desktop-sidebar[data-rail="1"] .oxy-sidebar-inner {
+  background: var(--oxy-glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--oxy-glass-blur-strong)) saturate(var(--oxy-glass-saturate));
+  backdrop-filter: blur(var(--oxy-glass-blur-strong)) saturate(var(--oxy-glass-saturate));
+  border-right-color: var(--oxy-glass-border);
+}
+#desktop-sidebar[data-rail="1"] { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+#desktop-sidebar[data-rail="1"][data-open="1"] .oxy-sidebar-inner { box-shadow: var(--oxy-elev-3); }
+#desktop-sidebar .sidebar-header,
+#desktop-sidebar #sidebar-report-bug-btn { border-color: var(--oxy-glass-border); }
+#desktop-sidebar .oxy-nav-items a[data-tab]:hover { background: rgba(255, 255, 255, 0.7) !important; border-color: var(--oxy-glass-border-strong); }
+#desktop-sidebar .oxy-nav-items a[data-tab] > .sidebar-nav-icon,
+#desktop-sidebar .oxy-nav-items a[data-tab] > .w-5 { background: rgba(241, 245, 249, 0.85); }
+#desktop-sidebar .oxy-nav-items a[data-tab].sidebar-nav-active > .sidebar-nav-icon,
+#desktop-sidebar .oxy-nav-items a[data-tab].sidebar-nav-active > .w-5 {
+  background: var(--oxy-gradient-accent) !important;
+  box-shadow: 0 6px 14px -8px rgba(218, 9, 45, 0.7);
+}
+
+/* Header controls sit on glass; keep them crisp and equal height. */
+.oxy-header-icon-btn,
+.oxy-profile-btn { background: rgba(255, 255, 255, 0.78); border-color: var(--oxy-glass-border-strong); }
+.oxy-branch-control .oxy-branch-switcher { background-color: rgba(255, 255, 255, 0.78) !important; border-color: var(--oxy-glass-border-strong) !important; }
+
+/* ---------- Overview surfaces: role home, KPI cards, quick actions ---------- */
+.oxy-kpi,
+.oxy-card,
+.oxy-actions {
+  background: var(--oxy-glass-bg);
+  -webkit-backdrop-filter: blur(var(--oxy-glass-blur)) saturate(var(--oxy-glass-saturate));
+  backdrop-filter: blur(var(--oxy-glass-blur)) saturate(var(--oxy-glass-saturate));
+  border-color: var(--oxy-glass-border);
+  box-shadow: var(--oxy-glass-highlight), var(--oxy-elev-1);
+}
+.oxy-kpi { position: relative; overflow: hidden; transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+.oxy-kpi::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background: var(--oxy-gradient-hairline); opacity: 0; transition: opacity 140ms ease;
+}
+button.oxy-kpi:hover { border-color: var(--oxy-glass-border-strong); box-shadow: var(--oxy-glass-highlight), var(--oxy-elev-2); transform: translateY(-1px); }
+button.oxy-kpi:hover::before, button.oxy-kpi:focus-visible::before { opacity: 1; }
+.oxy-kpi.is-static:hover { transform: none; box-shadow: var(--oxy-glass-highlight), var(--oxy-elev-1); border-color: var(--oxy-glass-border); }
+.oxy-kpi-value { letter-spacing: -0.02em; color: var(--oxy-text-strong); }
+.oxy-kpi-icon { box-shadow: inset 0 0 0 1px rgba(15, 23, 43, 0.04); }
+.oxy-action { background: rgba(255, 255, 255, 0.7); border-color: var(--oxy-glass-border-strong); }
+.oxy-home-alerts { box-shadow: var(--oxy-elev-1); }
+.oxy-home-head h2 { color: var(--oxy-text-strong); }
+
+/* ---------- Floating layers: popovers, menus, search results, modals ---------- */
+.oxy-popover,
+.oxy-profile-dropdown,
+.oxy-header-search #global-search-results-dropdown,
+#mobile-search-dropdown {
+  background: rgba(255, 255, 255, 0.95) !important;
+  -webkit-backdrop-filter: blur(var(--oxy-glass-blur-strong)) saturate(var(--oxy-glass-saturate));
+  backdrop-filter: blur(var(--oxy-glass-blur-strong)) saturate(var(--oxy-glass-saturate));
+  border-color: var(--oxy-glass-border-strong) !important;
+  box-shadow: var(--oxy-elev-3) !important;
+}
+.oxy-modal-backdrop {
+  background: rgba(15, 23, 43, 0.38);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.oxy-modal { background: var(--oxy-glass-solid); border: 1px solid var(--oxy-glass-border); box-shadow: var(--oxy-elev-3); }
+
+/* ---------- Dense business surfaces stay solid ---------- */
+.oxy-table-wrap,
+.oxy-card .oxy-table,
+#app-main-scroll table,
+#app-main-scroll .table-scroll-container,
+#app-main-scroll form,
+#app-main-scroll input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+#app-main-scroll select,
+#app-main-scroll textarea {
+  background-color: var(--oxy-glass-solid);
+}
+.oxy-card:has(.oxy-table) { background: var(--oxy-glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* Legacy white panels in module views: solid for readability, aligned to the glass border and elevation. */
+#app-main-scroll .bg-white.border,
+#app-main-scroll .bg-white.shadow-sm {
+  border-color: var(--oxy-glass-border-strong);
+  box-shadow: var(--oxy-elev-1);
+}
+
+/* ---------- Focus ---------- */
+.oxy-kpi:focus-visible,
+.oxy-action:focus-visible,
+.oxy-card-link:focus-visible,
+.oxy-header-icon-btn:focus-visible,
+.oxy-profile-btn:focus-visible,
+.oxy-sidebar-pin:focus-visible { outline: 2px solid var(--oxy-brand); outline-offset: 2px; box-shadow: var(--oxy-focus-glow); }
+
+/* ---------- Fallbacks ---------- */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .oxy-app-header, .oxy-mobile-header, #desktop-sidebar, #desktop-sidebar[data-rail="1"] .oxy-sidebar-inner,
+  .oxy-kpi, .oxy-card, .oxy-actions { background: var(--oxy-glass-solid) !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .oxy-app-header, .oxy-mobile-header, #desktop-sidebar, #desktop-sidebar[data-rail="1"] .oxy-sidebar-inner,
+  .oxy-kpi, .oxy-card, .oxy-actions, .oxy-popover, .oxy-profile-dropdown,
+  .oxy-header-search #global-search-results-dropdown, #mobile-search-dropdown {
+    background: var(--oxy-glass-solid) !important;
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+  .oxy-modal-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(15, 23, 43, 0.55); }
+}
+@media (forced-colors: active) {
+  .oxy-app-header, .oxy-mobile-header, #desktop-sidebar, .oxy-kpi, .oxy-card, .oxy-actions,
+  .oxy-popover, .oxy-profile-dropdown, .oxy-modal {
+    background: Canvas !important; border: 1px solid CanvasText !important;
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important; box-shadow: none !important;
+  }
+  .oxy-kpi::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oxy-kpi, .oxy-kpi::before { transition: none; }
+  button.oxy-kpi:hover { transform: none; }
+}
+/* Phones: blur is costly on low-end GPUs; keep translucency, drop the blur on large repeated cards. */
+@media (max-width: 767px) {
+  .oxy-kpi, .oxy-card, .oxy-actions {
+    background: var(--oxy-glass-bg-strong);
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}

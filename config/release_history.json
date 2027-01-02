@@ -3,6 +3,18 @@
   "note": "Append-only release history. Newest first. Maintained by scripts/bump-version.js.",
   "releases": [
     {
+      "version": "2.3.0",
+      "releasedAt": "2027-01-02T08:07:15Z",
+      "title": "Deep clean, database integrity and glass design system",
+      "updates": [
+        "Glass design layer on brand tokens with solid dense surfaces and accessibility fallbacks",
+        "31 tenant hot-path indexes through the existing schema sync; read-only integrity report",
+        "Actions no longer report success when the server refused; no fabricated HQ branch or 100% email rate",
+        "Verified-unused PHP and JavaScript helpers removed",
+        "Branded emails no longer block on DNS for footer and legal links"
+      ]
+    },
+    {
       "version": "2.2.0",
       "releasedAt": "2027-01-01T20:52:28Z",
       "title": "OxyFit 2.2 — Six-step setup, versioning, linked enquiry-to-member workflow, mandatory MFA for administrators, navigation rail, role dashboards and timezones",

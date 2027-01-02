@@ -103,6 +103,18 @@ Status values: **FIXED AND VERIFIED**, **FIXED — VERIFICATION PENDING**, **IDE
 ### WF-14 — Payroll does not import CRM commission (GAP 11)
 - **Status:** IDENTIFIED — NOT FIXED — commission exists in `crm_conversions` and sales dashboards only.
 
+### WF-15 — A committed PT booking could return HTTP 500 (Core 2.3.0)
+- **Status:** FIXED AND VERIFIED
+- **Problem:** in the five-way concurrent booking check, the one booking that won committed its session (exactly one session existed) but returned 500. The client therefore saw five failures and might retry.
+- **Root cause:** after the commit, the booking sends the member a branded notification email. Rendering it validated the footer and legal links with a live IPv6 DNS lookup (`dns_get_record`, no timeout). On a slow resolver this exceeded PHP's 30-second limit. The same failure reproduced on unchanged 2.2.0 code, so it was triggered by the network, not by a code change in this pass.
+- **Implementation:** see `docs/SECURITY_AUDIT_REPORT.md` SEC-31. Render-time link checks no longer resolve DNS, and outbound checks cache resolution per host.
+- **Tests:** `test_workflow_integration.php`, "five concurrent bookings on a one-session invoice: one succeeds, four are refused" and "no PHP errors in the server log", now pass.
+
+### WF-16 — Forms could submit a branch that does not exist (Core 2.3.0)
+- **Status:** FIXED AND VERIFIED
+- **Problem:** 22 enterprise forms defaulted the branch to a literal `HQ` when the user was on "All branches". For a tenant with no branch coded `HQ`, the form submitted a branch that does not exist. Whether each endpoint rejected or stored that value was not audited one by one; the client no longer sends it.
+- **Implementation:** the default is now the active branch, otherwise the tenant's first real branch. An empty list shows "No branches available". See `docs/DEEP_CLEAN_REPORT.md` DC-06.
+
 ## 3. Verification
 
 `tests/test_workflow_integration.php` (42 checks) runs a real server with several PHP workers against the synthetic demo tenant and uses parallel HTTP requests for the race conditions. It runs on SQLite, MySQL 8 and MariaDB 10.6 as part of `tests/run_all.sh`. The existing suites that cover these areas (`test_enterprise`, `test_refunds`, `test_fitness_platform`, `test_core_platform`, `test_branch_scope`, `run_tests.php`) pass unchanged.

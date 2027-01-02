@@ -3,6 +3,42 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [2.3.0] — 2027-01-02 (ecosystem 2027.01.02)
+
+### Deep clean, database integrity and glass design system
+Also ships the hosting, setup and demo sign-in fixes listed in the next section.
+
+- **Design:** glass layer (`assets/oxyfit-glass.css`) on new brand tokens in `assets/oxyfit-tokens.css`:
+  - glass header, sidebar, KPI cards, quick actions and popovers over a tinted workspace;
+  - tables, forms, inputs, money and modals stay solid;
+  - red stays an accent;
+  - fallbacks for no `backdrop-filter`, `prefers-reduced-transparency`, forced colours and reduced motion;
+  - no blur on phone cards.
+
+  Older rules that forced the header and sidebar to solid white now defer to the layer. See `docs/GLASSMORPHISM_DESIGN_SYSTEM.md`.
+- **Layout:** the role home no longer scrolls sideways at 390px, 360px and 1600px. The hidden chart data table now sits inside a wrapper, the alert grid tracks can shrink, and list meta truncates.
+- **Database:** 31 tenant and date indexes (audit, activity, notifications, expenses, salaries, ledger, receipts, payment orders, admissions, tickets, schedules, PT, belt exams, customer invoices, jobs, email and WhatsApp logs, sessions) through the existing idempotent schema sync.
+  - Read-only integrity report: `tools/db/integrity_report.php` and `includes/services/db_integrity.php`.
+  - Reserved-account and email-identity normalisation no longer re-stamps `updatedAt` on unchanged rows.
+  - See `docs/DATABASE_INTEGRITY_REPORT.md`.
+- **Honest UI:** these actions now show an error toast instead of success when the server refuses:
+  - switching institution context;
+  - marking logs read;
+  - running workflows;
+  - saving log retention;
+  - sending a receipt email;
+  - deciding a partial payment.
+
+  The email success rate shows `—` with no emails instead of 100%. Enterprise forms no longer invent an `HQ` branch. Browser-only attendance entries are no longer mixed into the server activity log.
+- **Clean-up:** removed 8 unused PHP helpers and 15 unused JavaScript functions, each verified with repository-wide searches. See `docs/DEEP_CLEAN_REPORT.md`.
+- **Reliability:** branded emails (for example PT booking notifications) no longer run DNS lookups for footer, support, privacy and terms links. An IPv6 lookup with no timeout could exceed PHP's execution limit and turn a committed booking into a 500. Outbound URL checks cache resolution per host for the rest of the request.
+- **Tests:**
+  - new `tests/test_db_integrity.php`: SQLite, MySQL 8 and MariaDB 10.6, plus a full upgrade on a copy of the workspace database;
+  - new `tests/glass_visual_qa.mjs`: 5 roles at 8 viewports;
+  - new SSRF regression checks in `tests/test_hardening_regressions.php`;
+  - `tests/test_deployment_engine.php` builds its hypothetical "newer" packages as 8.x, so they no longer collide with the real 2.3.0 release history;
+  - `tests/ecosystem_ui_flow.mjs` expects the Docs version badge to match `version.txt` instead of a fixed `v2.1.0`.
+
 ## [Unreleased] — Hosting, setup and demo sign-in fixes
 
 - **Public website 500:** `public/_layout.php` now loads the self-contained `public/_analytics.php` helper (mirrored from `config/analytics.php`) so standalone `www.oxyfit.org` deployments no longer depend on the workspace `config/` directory; GTM container isolation is unchanged (`GTM-PRNT6C8R` public only).

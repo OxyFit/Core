@@ -111,7 +111,3 @@ function oxyfitLocalToUtc(string $localDateTime, string $tz): array {
     ];
 }
 
-/** Today's date for a user in their effective zone. */
-function oxyfitTodayFor(?PDO $db, array $user = [], ?string $branchId = null): string {
-    return oxyfitLocalDate(oxyfitResolveTimezone($db, $user, $branchId)['timezone']);
-}

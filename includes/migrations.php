@@ -760,8 +760,59 @@ function oxyfitMigrateAddPerformanceIndexes(PDO $pdo, string $driver): void {
         ['member_bmi_record_audit', 'idx_bmi_audit_record', ['institutionId', 'recordId', 'createdAt'], false],
         ['member_bmi_goals', 'idx_bmi_goals_member', ['institutionId', 'studentId', 'status'], false],
     ];
+    oxyfitEnsureIndexes($pdo, $driver, $indexes);
+}
+
+/**
+ * Tenant/date composites for the busiest list, feed and history queries (audit, activity, finance,
+ * payments, tickets, admissions, schedules, messaging logs). Additive only; see
+ * docs/DATABASE_INTEGRITY_REPORT.md for the query each one serves and the manual reverse procedure.
+ */
+function oxyfitTenantHotPathIndexes(): array {
+    return [
+        ['audit_logs', 'idx_audit_logs_inst_created', ['institutionId', 'createdAt'], false],
+        ['audit_logs', 'idx_audit_logs_inst_module', ['institutionId', 'module', 'createdAt'], false],
+        ['activity_logs', 'idx_activity_logs_inst', ['institutionId', 'branchId'], false],
+        ['notifications', 'idx_notifications_inst_created', ['institutionId', 'createdAt'], false],
+        ['expenses', 'idx_expenses_scope_date', ['institutionId', 'branchId', 'date'], false],
+        ['staff_salaries', 'idx_staff_salaries_scope_created', ['institutionId', 'branchId', 'createdAt'], false],
+        ['staff_salaries', 'idx_staff_salaries_invoice', ['institutionId', 'invoiceId'], false],
+        ['financial_ledger', 'idx_financial_ledger_scope_date', ['institutionId', 'branchId', 'txnDate'], false],
+        ['financials', 'idx_financials_student', ['institutionId', 'studentId', 'createdAt'], false],
+        ['payment_orders', 'idx_payment_orders_student', ['institutionId', 'studentId', 'createdAt'], false],
+        ['payment_orders', 'idx_payment_orders_txnref', ['institutionId', 'transactionRef'], false],
+        ['payment_orders', 'idx_payment_orders_status', ['institutionId', 'status', 'createdAt'], false],
+        ['pending_admissions', 'idx_pending_admissions_scope', ['institutionId', 'branchId', 'createdAt'], false],
+        ['pending_admissions', 'idx_pending_admissions_status', ['institutionId', 'status'], false],
+        ['support_tickets', 'idx_support_tickets_inst_created', ['institutionId', 'createdAt'], false],
+        ['support_tickets', 'idx_support_tickets_user', ['institutionId', 'userId', 'createdAt'], false],
+        ['support_tickets', 'idx_support_tickets_student', ['institutionId', 'studentId'], false],
+        ['training_schedules', 'idx_training_schedules_scope', ['institutionId', 'branchId'], false],
+        ['pt_sessions', 'idx_pt_sessions_assignment', ['institutionId', 'assignmentId'], false],
+        ['pt_sessions', 'idx_pt_sessions_branch_date', ['institutionId', 'branchId', 'sessionDate'], false],
+        ['batch_members', 'idx_batch_members_student', ['institutionId', 'studentId'], false],
+        ['belt_exams', 'idx_belt_exams_student', ['institutionId', 'studentId', 'createdAt'], false],
+        ['belt_exams', 'idx_belt_exams_status', ['institutionId', 'status', 'createdAt'], false],
+        ['customer_invoices', 'idx_customer_invoices_scope', ['institutionId', 'branchId', 'createdAt'], false],
+        ['customer_invoices', 'idx_customer_invoices_customer', ['institutionId', 'customerId'], false],
+        ['job_queue', 'idx_job_queue_inst_status', ['institutionId', 'status', 'createdAt'], false],
+        ['email_logs', 'idx_email_logs_inst_time', ['institutionId', 'timestamp'], false],
+        ['whatsapp_logs', 'idx_whatsapp_logs_inst_created', ['institutionId', 'createdAt'], false],
+        ['users', 'idx_users_staff', ['institutionId', 'staffId'], false],
+        ['sessions', 'idx_sessions_expires', ['expiresAt'], false],
+        ['enquiry_activities', 'idx_enquiry_activities_inst_created', ['institutionId', 'createdAt'], false],
+    ];
+}
+
+/**
+ * Idempotent index ensure for SQLite, MySQL 8 and MariaDB. Skips tables or columns that do not exist
+ * in this installation. Returns the [table, name] pairs that could not be created.
+ */
+function oxyfitEnsureIndexes(PDO $pdo, string $driver, array $indexes): array {
+    $failed = [];
     foreach ($indexes as [$table, $name, $cols, $unique]) {
         try {
+            if (!oxyfitIndexColumnsPresent($pdo, $driver, $table, $cols)) continue;
             $exists = false;
             if ($driver === 'sqlite') {
                 $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?");
@@ -781,9 +832,46 @@ function oxyfitMigrateAddPerformanceIndexes(PDO $pdo, string $driver): void {
                 }
             }
         } catch (Throwable $e) {
+            $failed[] = [$table, $name];
             error_log("[Migration Index {$table}.{$name}] " . $e->getMessage());
         }
     }
+    return $failed;
+}
+
+function oxyfitIndexColumnsPresent(PDO $pdo, string $driver, string $table, array $cols): bool {
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) return false;
+    try {
+        if ($driver === 'sqlite') {
+            $have = array_column($pdo->query("PRAGMA table_info(`{$table}`)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+        } else {
+            $stmt = $pdo->prepare('SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?');
+            $stmt->execute([$table]);
+            $have = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        }
+    } catch (Throwable $e) {
+        return false;
+    }
+    return $have && !array_diff($cols, $have);
+}
+
+/** Every declared index on this installation that should exist but does not. */
+function oxyfitMissingIndexes(PDO $pdo, string $driver, array $indexes): array {
+    $missing = [];
+    foreach ($indexes as [$table, $name, $cols]) {
+        if (!oxyfitIndexColumnsPresent($pdo, $driver, $table, $cols)) continue;
+        if ($driver === 'sqlite') {
+            $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?");
+            $stmt->execute([$name, $table]);
+            $ok = (bool)$stmt->fetchColumn();
+        } else {
+            $stmt = $pdo->prepare("SHOW INDEX FROM `{$table}` WHERE Key_name = ?");
+            $stmt->execute([$name]);
+            $ok = (bool)$stmt->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$ok) $missing[] = "{$table}.{$name}";
+    }
+    return $missing;
 }
 
 /**
@@ -1005,14 +1093,14 @@ function seedDefaultSystemData(PDO $pdo) {
             $identities = oxyfitDomainConfig()['emailIdentities'] ?? [];
             $stmtE = $pdo->prepare("SELECT id FROM email_identities WHERE address = ? LIMIT 1");
             $insE = $pdo->prepare("INSERT INTO email_identities (id, address, purpose, description, isActive, updatedAt) VALUES (?, ?, ?, ?, 1, ?)");
-            $updE = $pdo->prepare("UPDATE email_identities SET purpose = ?, description = ?, isActive = 1, updatedAt = ? WHERE address = ?");
+            $updE = $pdo->prepare("UPDATE email_identities SET purpose = ?, description = ?, isActive = 1, updatedAt = ? WHERE address = ? AND (COALESCE(purpose, '') <> ? OR COALESCE(description, '') <> ? OR COALESCE(isActive, 0) <> 1)");
             foreach ($identities as $ident) {
                 $addr = strtolower(trim((string)($ident['address'] ?? '')));
                 if (!filter_var($addr, FILTER_VALIDATE_EMAIL)) continue;
                 $purpose = (string)($ident['purpose'] ?? '');
                 $stmtE->execute([$addr]);
                 if ($stmtE->fetchColumn()) {
-                    $updE->execute([$purpose, $purpose, $nowSeed, $addr]);
+                    $updE->execute([$purpose, $purpose, $nowSeed, $addr, $purpose, $purpose]);
                 } else {
                     $insE->execute(['eml_' . substr(hash('sha256', $addr), 0, 12), $addr, $purpose, $purpose, $nowSeed]);
                 }
@@ -1753,6 +1841,9 @@ function seedDefaultSystemData(PDO $pdo) {
             oxyfitEnterpriseMigrate($pdo);
         }
     }
+
+    // 13. Tenant hot-path indexes, after enterprise tables exist.
+    oxyfitEnsureIndexes($pdo, $driver, oxyfitTenantHotPathIndexes());
 }
 
 function importLegacyJsonIntoSql(PDO $pdo, array $raw) {

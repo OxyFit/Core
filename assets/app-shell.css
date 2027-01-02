@@ -6,7 +6,7 @@
 #desktop-sidebar {
   width: 264px; min-width: 264px; height: 100dvh; flex-shrink: 0;
   display: flex; flex-direction: column; overflow: hidden;
-  background: #fff; border-right: 1px solid #e2e8f0; box-shadow: none;
+  background: var(--oxy-glass-bg-strong, #fff); border-right: 1px solid #e2e8f0; box-shadow: none;
 }
 #desktop-sidebar .oxy-sidebar-inner { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 #desktop-sidebar .sidebar-header { height: var(--oxy-header-h, 58px); box-sizing: border-box; padding: 0 0.9rem; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; display: flex; align-items: center; }
@@ -115,7 +115,7 @@
 
 .oxy-mobile-header { height: var(--oxy-header-h, 58px) !important; box-sizing: border-box; }
 /* ---------- Header: search left; branch, notifications, help, profile right. No title, no breadcrumbs. ---------- */
-.oxy-app-header { background: #fff !important; height: var(--oxy-header-h, 58px) !important; box-sizing: border-box; border-bottom: 1px solid #e2e8f0; position: relative; z-index: 50; overflow: visible !important; }
+.oxy-app-header { background: var(--oxy-glass-bg-strong, #fff) !important; height: var(--oxy-header-h, 58px) !important; box-sizing: border-box; border-bottom: 1px solid #e2e8f0; position: relative; z-index: 50; overflow: visible !important; }
 .oxy-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; height: 100%; padding: 0 1rem 0 1.1rem; min-width: 0; }
 @media (min-width: 1440px) { .oxy-header-inner { padding: 0 1.35rem 0 1.25rem; } }
 .oxy-header-left { display: flex; align-items: center; min-width: 0; flex: 1 1 auto; }
@@ -287,9 +287,9 @@ kbd { display: inline-block; min-width: 1.3em; padding: 0 0.3em; border: 1px sol
 .oxy-home-alerts-head { display: flex; align-items: center; gap: 0.4rem; font-size: 12px; color: #92400e; margin-bottom: 0.4rem; }
 .oxy-home-alerts-head .material-symbols-outlined { font-size: 17px; color: #d97706; }
 .oxy-home-alerts-head span { margin-left: auto; font-size: 11px; font-weight: 600; color: #b45309; }
-.oxy-home-alert-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.4rem; }
+.oxy-home-alert-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 0.4rem; }
 .oxy-home-alert {
-  position: relative; display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.5rem 0.55rem; text-align: left;
+  position: relative; display: flex; align-items: center; gap: 0.5rem; width: 100%; min-width: 0; padding: 0.5rem 0.55rem; text-align: left;
   background: #fff; border: 1px solid #fde68a; border-radius: var(--oxy-radius-md, 8px); color: #78350f; cursor: pointer;
   transition: border-color .12s ease, box-shadow .12s ease;
 }
@@ -348,7 +348,7 @@ kbd { display: inline-block; min-width: 1.3em; padding: 0 0.3em; border: 1px sol
 .oxy-list-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.45rem 0.4rem; border-radius: var(--oxy-radius-sm, 6px); text-align: left; font-size: 12px; }
 button.oxy-list-row:hover { background: var(--oxy-surface-2, #f8fafc); }
 .oxy-list-title { font-weight: 600; color: var(--oxy-ink, #0f172a); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.oxy-list-meta { color: var(--oxy-muted, #64748b); font-size: 11px; white-space: nowrap; }
+.oxy-list-meta { color: var(--oxy-muted, #64748b); font-size: 11px; white-space: nowrap; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .oxy-list-empty { display: flex; align-items: center; gap: 0.4rem; color: var(--oxy-muted, #64748b); font-size: 12px; padding: 0.5rem 0.4rem; }
 .oxy-list-empty .material-symbols-outlined { font-size: 17px; color: var(--oxy-success, #10b981); }
 .oxy-bars { display: flex; align-items: flex-end; gap: 0.45rem; height: 150px; padding-top: 1.1rem; }
@@ -373,7 +373,7 @@ button.oxy-list-row:hover { background: var(--oxy-surface-2, #f8fafc); }
   .oxy-kpi-value { font-size: 1.25rem; }
   .oxy-home-cols { grid-template-columns: 1fr; }
   .oxy-action { flex: 1 1 calc(50% - 0.5rem); justify-content: center; }
-  .oxy-home-alert-list { grid-template-columns: 1fr; }
+  .oxy-home-alert-list { grid-template-columns: minmax(0, 1fr); }
 }
 
 .oxy-kpi.is-text .oxy-kpi-value { font-size: 1.2rem; line-height: 1.3; }

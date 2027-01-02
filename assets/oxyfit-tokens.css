@@ -83,6 +83,30 @@
   /* Responsive content widths */
   --oxy-content-max: 1280px;
   --oxy-prose-max: 820px;
+
+  /* Glass system (Core application). Dense surfaces (tables, forms, money) use --oxy-glass-solid. */
+  --oxy-glass-bg: rgba(255, 255, 255, 0.74);
+  --oxy-glass-bg-strong: rgba(255, 255, 255, 0.9);
+  --oxy-glass-solid: #FFFFFF;
+  --oxy-glass-border: rgba(15, 23, 43, 0.08);
+  --oxy-glass-border-strong: rgba(15, 23, 43, 0.13);
+  --oxy-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --oxy-glass-blur: 14px;
+  --oxy-glass-blur-strong: 20px;
+  --oxy-glass-saturate: 150%;
+  --oxy-elev-1: 0 1px 2px rgba(15, 23, 43, 0.04), 0 10px 24px -18px rgba(15, 23, 43, 0.2);
+  --oxy-elev-2: 0 2px 6px rgba(15, 23, 43, 0.05), 0 24px 48px -28px rgba(15, 23, 43, 0.3);
+  --oxy-elev-3: 0 30px 60px -30px rgba(15, 23, 43, 0.38);
+  --oxy-focus-glow: 0 0 0 3px rgba(218, 9, 45, 0.18), 0 0 0 7px rgba(218, 9, 45, 0.06);
+  --oxy-gradient-accent: linear-gradient(135deg, #DA092D 0%, #F0435F 100%);
+  --oxy-gradient-hairline: linear-gradient(90deg, rgba(218, 9, 45, 0) 0%, rgba(218, 9, 45, 0.45) 50%, rgba(218, 9, 45, 0) 100%);
+  --oxy-app-backdrop:
+    radial-gradient(1100px 560px at 100% -8%, rgba(218, 9, 45, 0.07), rgba(218, 9, 45, 0) 62%),
+    radial-gradient(900px 520px at -8% 108%, rgba(29, 78, 216, 0.05), rgba(29, 78, 216, 0) 60%),
+    linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
+  --oxy-text-strong: #0F172B;
+  --oxy-text: #334155;
+  --oxy-text-muted: #64748B;
 }
 
 /* Shared base conventions used where products opt into them. */

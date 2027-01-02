@@ -93,6 +93,8 @@ if ($isDemoHost) {
   <link href="assets/app-shell.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
   <!-- Compiled Tailwind (tools/frontend). Loaded last to keep the cascade of the former Play CDN, which appended its styles after these sheets. -->
   <link href="assets/vendor/tailwind-app.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
+  <!-- Glass layer after Tailwind so its targeted shell/overview rules are not reset by utility classes. -->
+  <link href="assets/oxyfit-glass.css?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>" rel="stylesheet" />
 
   <!-- Vendored libraries (pinned versions and SRI hashes in assets/vendor/manifest.json) -->
   <script src="assets/vendor/qrcode.min.js?v=<?= htmlspecialchars(APP_VERSION . '_' . SERVER_BUILD_ID) ?>"></script>
@@ -3822,7 +3824,7 @@ if ($isDemoHost) {
               <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-lg"><div class="text-[11px] font-bold text-slate-500 uppercase">Total</div><div class="text-xl font-extrabold text-slate-900 mt-1" id="email-stat-total">0</div></div>
               <div class="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg"><div class="text-[11px] font-bold text-emerald-700 uppercase">Sent</div><div class="text-xl font-extrabold text-emerald-700 mt-1" id="email-stat-sent">0</div></div>
               <div class="p-3.5 bg-red-50 border border-red-200 rounded-lg"><div class="text-[11px] font-bold text-red-700 uppercase">Failed</div><div class="text-xl font-extrabold text-red-700 mt-1" id="email-stat-failed">0</div></div>
-              <div class="p-3.5 bg-blue-50 border border-blue-200 rounded-lg"><div class="text-[11px] font-bold text-blue-700 uppercase">Success Rate</div><div class="text-xl font-extrabold text-blue-700 mt-1" id="email-stat-rate">100%</div></div>
+              <div class="p-3.5 bg-blue-50 border border-blue-200 rounded-lg"><div class="text-[11px] font-bold text-blue-700 uppercase">Success Rate</div><div class="text-xl font-extrabold text-blue-700 mt-1" id="email-stat-rate">—</div></div>
             </div>
 
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

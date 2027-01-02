@@ -1,16 +1,12 @@
 {
-  "version": "2.2.0",
-  "releasedAt": "2027-01-01T20:52:28Z",
-  "title": "OxyFit 2.2 — Six-step setup, versioning, linked enquiry-to-member workflow, mandatory MFA for administrators, navigation rail, role dashboards and timezones",
+  "version": "2.3.0",
+  "releasedAt": "2027-01-02T08:07:15Z",
+  "title": "Deep clean, database integrity and glass design system",
   "updates": [
-    "Six-step setup wizard with inline validation, password confirmation and a post-install verification checklist",
-    "Four separate version identifiers (application, ecosystem release, build id, schema) with recorded upgrades, refused downgrades and a ROOT version panel",
-    "Development-password refusal fixed for genuine local requests and replaced with audited shell recovery on servers",
-    "Enquiries turn into members in one linked, race-safe step; admissions link the member back to the enquiry; the salesperson defaults to the lead owner",
-    "Refunds are recorded on the receipt (partial or full) and revenue drops by exactly the refund",
-    "Customer invoice void, adjust, approve and cancel enforce the invoice branch; PT bookings can no longer overdraw a package; lost enquiries are audited",
-    "MFA is mandatory for ROOT, tenant administrators and global managers outside local development, with compulsory enrolment and audited shell recovery",
-    "Icon rail sidebar that expands on hover or focus and can be pinned; one role-specific home per role; animated rainbow search border; aligned header heights",
-    "Timezones resolve user, then branch, then tenant, validated against IANA with DST-safe conversion; the browser zone is only offered as a suggestion"
+    "Glass design layer on brand tokens with solid dense surfaces and accessibility fallbacks",
+    "31 tenant hot-path indexes through the existing schema sync; read-only integrity report",
+    "Actions no longer report success when the server refused; no fabricated HQ branch or 100% email rate",
+    "Verified-unused PHP and JavaScript helpers removed",
+    "Branded emails no longer block on DNS for footer and legal links"
   ]
 }

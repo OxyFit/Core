@@ -1014,9 +1014,6 @@ function oxyfitRowActionsHtml(items) {
   return `<span class="oxy-rec-actions" data-rec-actions="${escHtml(JSON.stringify(data))}"></span>`;
 }
 
-window.closeAllOxyRowActions = function () {
-  document.querySelectorAll('tr.oxy-row-highlight').forEach(el => el.classList.remove('oxy-row-highlight'));
-};
 
 function oxyRecCellIsBare(td) {
   if (!td) return true;
@@ -1448,13 +1445,18 @@ function populateContextSwitchers() {
 }
 
 window.switchInstitutionContext = async function (instId) {
-  appState.activeInstitutionId = instId;
-  appState.activeBranchId = 'all';
-  await apiFetch('/api/auth/switch-branch', {
+  const res = await apiFetch('/api/auth/switch-branch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ institutionId: instId, branchId: 'all' })
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    showToast(err.error || 'Could not switch institution context.', 'error');
+    return;
+  }
+  appState.activeInstitutionId = instId;
+  appState.activeBranchId = 'all';
   await loadDatabase();
   await renderAllViews();
   showToast(`Switched institution context.`);
@@ -1499,21 +1501,11 @@ window.switchBranchContext = async function (branchId) {
 // ==========================================
 // ACTIVITY LOGS & MODALS
 // ==========================================
-function logActivity(title, subtitle, type = 'system') {
-  appState.activityLogs.unshift({
-    id: Date.now(),
-    title,
-    subtitle: subtitle || `${appState.currentUser ? appState.currentUser.username : 'system'} • ${new Date().toLocaleTimeString()}`,
-    timestamp: new Date().toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }),
-    type,
-    isRead: false
-  });
-  if (appState.activityLogs.length > 200) appState.activityLogs = appState.activityLogs.slice(0, 200);
-}
-
 async function markAllLogsAsRead() {
+  let res = null;
+  try { res = await apiFetch('/api/logs/mark-all-read', { method: 'POST' }); } catch (e) {}
+  if (!res || !res.ok) { showToast('Could not mark logs as read. Please try again.', 'error'); return; }
   (appState.activityLogs || []).forEach(l => l.isRead = true);
-  try { await apiFetch('/api/logs/mark-all-read', { method: 'POST' }); } catch (e) {}
   renderActivityLogsList();
   renderAdminDashboard();
   renderDashboard();
@@ -1548,19 +1540,6 @@ function pushModalStack(modalEl) {
   document.body.style.overflow = 'hidden';
 }
 
-function popModalStack() {
-  if (activeModalStack.length === 0) {
-    closeTopmostModal();
-    return null;
-  }
-  const topModal = activeModalStack.pop();
-  if (topModal) {
-    topModal.classList.add('hidden');
-    topModal.style.zIndex = '';
-  }
-  if (activeModalStack.length === 0) document.body.style.overflow = '';
-  return topModal;
-}
 
 function closeSpecificModal(modalEl) {
   if (!modalEl) return;
@@ -1574,7 +1553,6 @@ function closeSpecificModal(modalEl) {
   if (activeModalStack.length === 0) document.body.style.overflow = '';
 }
 window.pushModalStack = pushModalStack;
-window.popModalStack = popModalStack;
 window.closeSpecificModal = closeSpecificModal;
 
 function getVisibleModal() {
@@ -4574,14 +4552,6 @@ function formatDate(value) {
   try { return d.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric', timeZone }); } catch (_) { return d.toDateString(); }
 }
 
-function formatDateTime(value) {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value);
-  const locale = appState.config?.locale || 'en-IN';
-  try { return d.toLocaleString(locale, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: oxyfitUserTimezone() }); } catch (_) { return d.toString(); }
-}
-window.formatDateTime = formatDateTime;
 
 function orgMonthlyFee() {
   return parseFloat(appState.config?.monthlyFee) || 0;
@@ -4749,7 +4719,6 @@ window.setStudentStatus = async function (idStr, status, targetDate) {
     }).catch(() => {});
   }
 
-  logActivity(`Attendance Marked (${dateStr}): ${student.name}`, `${student.studentId} -> ${status.toUpperCase()}`, 'attendance');
   renderAllViews();
   showToast(`Marked ${student.name} as ${status.toUpperCase()} for ${dateStr}.`);
 };
@@ -5624,11 +5593,6 @@ function getInstitutionBranding(institutionId, branchId) {
   };
 }
 
-function getBranchLabel(branchId) {
-  const code = branchId || oxyfitDefaultBranchId();
-  const br = findBranchRecord(code);
-  return br && br.name ? `${br.name} (${br.code || code})` : code;
-}
 
 function getIdCardEntry(recordId, cardType = 'student') {
   if (recordId === 'self') return appState.memberIdCardItem || null;
@@ -6304,8 +6268,9 @@ async function shareReceiptEmail(inv) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ invoiceId: inv.invoiceId || inv.id, studentEmail: email, studentName: inv.studentName, invoiceObj: inv })
   });
-  const data = await res.json();
-  showToast(data.message || data.error || 'Receipt email processed.');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showToast(data.error || 'Receipt email failed.', 'error'); return; }
+  showToast(data.message || 'Receipt email sent.');
 }
 
 // ==========================================
@@ -7084,25 +7049,6 @@ window.openAssignInstitutionAdminModal = async function (institutionId) {
   }
 };
 
-window.openAddInstitutionModal = async function () {
-  const resPrompt = await showCustomPrompt({
-    title: 'Create New SaaS Institution',
-    message: 'Create a separate organisation with its own branches and staff',
-    confirmText: 'Create Institution',
-    fields: [
-      { name: 'name', label: 'Organization Name', required: true },
-      { name: 'code', label: 'Short Code (e.g. KMP)', required: true },
-      { name: 'email', label: 'Admin Email' },
-      { name: 'city', label: 'City' },
-      { name: 'plan', label: 'SaaS Plan', type: 'select', options: ['starter', 'pro', 'enterprise'], value: 'enterprise' }
-    ]
-  });
-  if (!resPrompt) return;
-  const res = await apiFetch('/api/institutions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(resPrompt) });
-  const data = await res.json();
-  if (res.ok && data.success) { appState.institutions = data.institutions; populateContextSwitchers(); renderInstitutions(); showToast('Institution created.'); }
-  else showToast(data.error || 'Error creating institution.');
-};
 
 window.deleteInstitution = async function (id) {
   const ok = await showCustomConfirm({ title: 'Delete Institution', message: 'Delete this institution tenant?', confirmText: 'Delete', type: 'warning' });
@@ -8515,7 +8461,6 @@ window.openStaffProfileModal = function (staffId) {
   document.getElementById('close-sp-modal').onclick = () => closeSpecificModal('staff-profile-modal');
   pushModalStack('staff-profile-modal');
 };
-window.closeStaffProfileModal = () => closeSpecificModal('staff-profile-modal');
 
 function getStaffSalaryRows(staff) {
   const keys = new Set([staff?.staffId, staff?.id, staff?.username].filter(Boolean).map(String));
@@ -8947,13 +8892,7 @@ async function loadRbacPolicyPage() {
   renderRbacPolicyMatrix();
 }
 
-window.createCustomRbacRole = async function () {
-  showLightbox({ title: 'Custom roles retired', message: 'OxyFit uses six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.', type: 'info' });
-};
 
-window.archiveCustomRbacRole = async function () {
-  showLightbox({ title: 'Custom roles retired', message: 'OxyFit uses six standard roles: Administrator, Global Manager, Branch Manager, Staff, Front Desk and Member.', type: 'info' });
-};
 
 function renderRbacPolicyMatrix() {
   const listEl = document.getElementById('rbac-full-permissions-list');
@@ -9139,9 +9078,6 @@ window.toggleRbacPermissionPill = async function (btnEl, scopeType, targetKey, m
   }
 };
 
-window.saveRbacPolicy = async function () {
-  showToast('Role permissions are saved automatically on click.');
-};
 
 window.rbacSelectAllForActiveRole = async function (enable) {
   const role = appState._activeRbacRole || getDefaultRbacRoleForEditor();
@@ -9827,7 +9763,8 @@ window.runScheduledWorkflowsNow = async function () {
   const ok = await showCustomConfirm({ title: 'Run Scheduled Workflows', message: 'Execute active workflow rules across permitted recipients now?', confirmText: 'Run Now', type: 'info' });
   if (!ok) return;
   const res = await apiFetch('/api/workflows/run', { method: 'POST' });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showToast(data.error || 'Scheduled workflows could not be run.', 'error'); return; }
   await loadDatabase();
   renderWorkflowsSection();
   showToast(data.message || 'Scheduled workflows executed.');
@@ -9842,7 +9779,7 @@ async function loadAdminEmailLogs() {
     document.getElementById('email-stat-total').textContent = s.total;
     document.getElementById('email-stat-sent').textContent = s.sent;
     document.getElementById('email-stat-failed').textContent = s.failed;
-    document.getElementById('email-stat-rate').textContent = (s.total > 0 ? Math.round((s.sent / s.total) * 100) : 100) + '%';
+    document.getElementById('email-stat-rate').textContent = s.total > 0 ? Math.round((s.sent / s.total) * 100) + '%' : '—';
     filterAdminEmailLogs();
   }
 }
@@ -10135,7 +10072,8 @@ window.saveLogRetentionPolicy = async function (pruneNow = false) {
     body: JSON.stringify({ retentionDays: days, pruneNow })
   });
   const data = await res.json().catch(() => ({}));
-  showToast(data.message || data.error || 'Retention policy updated.');
+  if (!res.ok) { showToast(data.error || 'Retention policy could not be updated.', 'error'); return; }
+  showToast(data.message || 'Retention policy updated.');
   if (pruneNow) loadSystemLogsTab(appState.activeLogsTab || 'overview');
 };
 
@@ -11649,9 +11587,6 @@ window.uploadSupportAttachment = function (ticketId, scope = 'ops') {
   input.click();
 };
 
-window.viewClosedSupportTicketModal = function (ticketId) {
-  return window.viewSupportTicketModal(ticketId);
-};
 
 window.escalateSupportTicket = async function (ticketId, scope = 'ops') {
   const t = (appState.supportTickets || []).find(x => String(x.id) === String(ticketId) || String(x.ticketId) === String(ticketId));
@@ -13199,8 +13134,9 @@ window.decidePartialRequest = async function (id, decision) {
       body: JSON.stringify({ id, decision, note: String(result.note || '').trim(), approvedAmount: parseFloat(result.approvedAmount || r.requestedAmount) || 0 })
     });
     const data = await res.json().catch(() => ({}));
-    showToast(data.message || data.error || 'Done.');
-    if (res.ok) loadAdminPartialRequests();
+    if (!res.ok) { showToast(data.error || 'The decision could not be saved.', 'error'); return; }
+    showToast(data.message || 'Decision saved.');
+    loadAdminPartialRequests();
   } catch (_) { showToast('Network error — please try again.'); }
 };
 
@@ -17057,7 +16993,6 @@ const oxyBmi = { records: [], series: [], summary: null, comparisons: { monthly:
 
 function platformEsc(v) { return escHtml(v === null || v === undefined ? '' : String(v)); }
 function platformDate(v) { return v ? String(v).slice(0, 10) : ''; }
-function platformMoney(v) { try { return formatMoney(Number(v || 0)); } catch (e) { return String(v ?? ''); } }
 
 async function platformApi(url, options = {}) {
   const opts = { ...options };
@@ -17071,11 +17006,6 @@ async function platformApi(url, options = {}) {
   return { res, data };
 }
 
-function renderPlatformError(target, data, fallback) {
-  const msg = (data && (data.error || (data.fieldErrors && Object.values(data.fieldErrors).join(' ')))) || fallback || 'Request failed.';
-  if (target) { target.textContent = msg; target.classList.remove('hidden'); }
-  return msg;
-}
 
 async function downloadPlatformFile(url, fallbackName) {
   try {

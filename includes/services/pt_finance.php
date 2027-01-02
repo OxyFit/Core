@@ -456,10 +456,6 @@ function oxyfitPtNextInvoiceNo(PDO $db, string $institutionId, string $prefix = 
     }
 }
 
-function oxyfitPtClientInvoiceDto(array $row): array {
-    $row['items'] = $row['items'] ?? [];
-    return $row;
-}
 
 function oxyfitPtCreateClientInvoice(PDO $db, array $body, array $user): array {
     if (!isRootUser($user) && !isTenantAdmin($user) && !oxyfitPtFinCan($user, 'pt_finance', 'create')) throw new RuntimeException('403 Forbidden. Missing permission to create PT client invoices.');

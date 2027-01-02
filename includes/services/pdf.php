@@ -907,16 +907,3 @@ function oxyfitPayslipTemplatePdf(array $data): string {
     return oxyfitPdfBuildBinary($pages, $logo);
 }
 
-function oxyfitOutputPdfDownload(string $filename, string $pdfBytes, bool $inline = false): void {
-    $safe = preg_replace('/[^A-Za-z0-9_.-]/', '_', $filename);
-    if ($safe === '' || !str_ends_with(strtolower($safe), '.pdf')) $safe .= '.pdf';
-    if (!headers_sent()) {
-        header('Content-Type: application/pdf');
-        header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . $safe . '"');
-        header('Content-Length: ' . strlen($pdfBytes));
-        header('X-Content-Type-Options: nosniff');
-        header('Cache-Control: private, no-store, max-age=0');
-    }
-    echo $pdfBytes;
-    exit;
-}

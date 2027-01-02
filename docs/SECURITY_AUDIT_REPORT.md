@@ -147,6 +147,35 @@ Values are identified by the first 12 hex characters of their SHA-256 only; they
 - **Problem:** an open single-row statement kept an SQLite read snapshot alive, so a later `BEGIN IMMEDIATE` failed instantly with "database is locked" (HTTP 500) under concurrency.
 - **Impact:** availability only, on SQLite (development and test engine). MySQL and MariaDB, the production engines, are not affected. Other routes with the same pattern have not been audited.
 
+## 6b. Deep clean pass (Core 2.3.0)
+
+### SEC-31 — DNS lookup with no timeout on a request path
+- **Status:** FIXED AND VERIFIED
+- **Problem:** `getSiteBrandingConfig()` re-validated the footer, support, privacy and terms links with `isSafeExternalHttpUrl()` every time a branded email was rendered. That function calls `dns_get_record(DNS_AAAA)`, which has no timeout. When the resolver stalled, a PT booking's notification email exceeded PHP's 30-second limit and returned HTTP 500 after the booking had already committed. `test_workflow_integration.php` reproduced this on the unchanged 2.2.0 code as well.
+- **Impact:** availability. A stalled resolver could turn successful requests that send a branded email into 500s, inviting retries.
+- **Root cause:** SSRF validation, which is only needed for URLs the server fetches, was applied with live DNS to links the server never fetches.
+- **Implementation:**
+  - `isSafeExternalHttpUrl($url, $requireHttps, $resolveDns = true)` and `sanitizeConfigUrl(..., $resolveDns = true)` can skip DNS resolution. Only the four render-time link checks in `getSiteBrandingConfig()` pass `false`. Those values were fully validated, with DNS, when saved, and they are only ever rendered as `href`s.
+  - With DNS skipped, the URL syntax, the scheme, `localhost`, `.local` and private, loopback, reserved or metadata IP literals are still refused.
+  - Every other caller (saving branding, logos and assets, OIDC, WhatsApp, webhooks, uploads by URL) keeps full DNS checks.
+  - Resolution is also cached per host for the rest of the request, so one request no longer repeats the same lookups.
+- **Tests:**
+  - `test_hardening_regressions.php`: without DNS, `127.0.0.1`, `10.0.0.5`, `169.254.169.254`, `[::1]`, `localhost`, `*.local`, `javascript:` and `ftp:` are rejected, https is still enforced when required, and `sanitizeConfigUrl` drops script and private-IP URLs;
+  - `test_workflow_integration.php`: 42 passed, 0 failed (previously 40/2);
+  - `run_tests.php`: the existing SSRF assertions pass.
+
+### SEC-32 — Read-only database integrity tool
+- **Status:** FIXED AND VERIFIED
+- **Control:** `tools/db/integrity_report.php` is CLI-only: it returns 404 outside the command line, and `tools/` is denied by `.htaccess`.
+  - SQLite files open with the read-only flag plus `PRAGMA query_only`; MySQL/MariaDB runs inside a `READ ONLY` transaction that is rolled back.
+  - Output lists row IDs and counts only, never row contents.
+  - Credentials come from the `DB_*` environment variables, never from arguments.
+- **Tests:** `test_db_integrity.php` confirms the report changes no table and the CLI leaves the database file byte-identical.
+
+### SEC-33 — UI reported success for refused server actions
+- **Status:** FIXED AND VERIFIED
+- **Problem:** six actions showed success without checking `res.ok`, including the ROOT institution-context switch, which changed the client's context even when the API refused. The server was always authoritative, so no authorization was bypassed, but the UI misrepresented refused actions. Details: `docs/DEEP_CLEAN_REPORT.md` DC-04.
+
 ## 7. Authorization, RBAC, tenant and branch isolation
 
 - Institution and branch always come from the server session (`getCurrentUser`, `oxyfitEffectiveBranchScope`); request-supplied `institutionId`, `X-Institution-Id`, `X-Branch-Id` and body role/permission fields are ignored or validated against the caller's scope.

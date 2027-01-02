@@ -418,7 +418,7 @@
       '<button type="button" class="oxy-kb-name" data-kb-open="' + H.esc(l.id) + '">' + H.esc(l.name || 'Unnamed lead') + '</button>' +
       '<div class="oxy-kb-meta">' + H.esc([l.phone, H.prettyLabel(l.source || '')].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="oxy-kb-meta"><span class="material-symbols-outlined">person</span>' + H.esc(l.currentOwnerName || l.assignedName || 'Unassigned') + (l.originalOwnerName && l.originalOwnerName !== (l.currentOwnerName || l.assignedName) ? ' <span class="text-slate-400">(orig. ' + H.esc(l.originalOwnerName) + ')</span>' : '') + '</div>' +
-      '<div class="oxy-kb-meta"><span class="material-symbols-outlined">store</span>' + H.esc(l.branchId || 'HQ') +
+      '<div class="oxy-kb-meta"><span class="material-symbols-outlined">store</span>' + H.esc(l.branchId || '—') +
         ' · <span class="material-symbols-outlined">history</span>' + H.esc(l.lastActivityAt ? 'Last activity ' + H.fmtDate(l.lastActivityAt) : 'No activity yet') + '</div>' +
       '<div class="oxy-kb-foot">' +
         '<span class="oxy-kb-fu' + (l.followupOverdue ? ' is-overdue' : '') + '"><span class="material-symbols-outlined">event</span>' + H.esc(l.nextFollowUpAt ? H.fmtDate(l.nextFollowUpAt) : 'No follow-up') + '</span>' +

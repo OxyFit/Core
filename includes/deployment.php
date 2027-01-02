@@ -233,24 +233,6 @@ function oxyfitDeploymentListFiles(string $root, array $excludeTopDirs = []): ar
     return $out;
 }
 
-function oxyfitDeploymentCountTree(string $dir): array {
-    $files = 0;
-    $bytes = 0;
-    if (!is_dir($dir)) return ['files' => 0, 'bytes' => 0];
-    $it = @new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
-        RecursiveIteratorIterator::LEAVES_ONLY
-    );
-    if ($it) {
-        foreach ($it as $item) {
-            if ($item->isFile() && !$item->isLink()) {
-                $files++;
-                $bytes += (int)$item->getSize();
-            }
-        }
-    }
-    return ['files' => $files, 'bytes' => $bytes];
-}
 
 function oxyfitDeploymentSha256File(string $path): string {
     return is_file($path) ? (string)hash_file('sha256', $path) : '';
@@ -1711,9 +1693,6 @@ function oxyfitDeploymentMaxUploadBytes(): int {
     return $mb * 1024 * 1024;
 }
 
-function oxyfitDeploymentAllowedArchiveExts(): array {
-    return ['php', 'css', 'js', 'json', 'html', 'htm', 'txt', 'md', 'markdown', 'sql', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'ico', 'woff', 'woff2', 'ttf', 'eot', 'map', 'xml', 'csv', 'pdf', 'htaccess', 'gitkeep', 'example'];
-}
 
 function oxyfitDeploymentForbiddenArchiveExts(): array {
     return ['sh', 'bash', 'zsh', 'bat', 'cmd', 'ps1', 'vbs', 'exe', 'dll', 'com', 'msi', 'msp', 'scr', 'so', 'dylib', 'bin', 'run', 'pl', 'pm', 'py', 'pyc', 'rb', 'jar', 'war', 'phar', 'cgi', 'asp', 'aspx', 'jsp', 'phtml', 'php3', 'php4', 'php5', 'php7', 'pht', 'shtml', 'zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'sqlite', 'db', 'env', 'pem', 'key', 'p12', 'pfx'];
@@ -4595,14 +4574,6 @@ function oxyfitDeploymentSchemaDiff(array $beforeCols, array $afterCols): array 
     ];
 }
 
-function oxyfitDeploymentWorkflowSteps(): array {
-    return [
-        'authorise' => 'Verify explicit administrator authorisation',
-        'backup' => 'Create and independently verify safety backup',
-        'migrate' => 'Apply non-destructive schema and migrations',
-        'verify' => 'Verify schema, health and protected files',
-    ];
-}
 
 function oxyfitDeploymentOverwriteRepair(array $opts = []): array {
     $root = oxyfitDeploymentRoot($opts);

@@ -3,7 +3,47 @@
 **Execution date:** 2027-01-02 (latest section); earlier sections keep their own dates  
 **Environment:** macOS local PHP CLI and PHP built-in server; each automated test uses an isolated throwaway SQLite database and temporary JSON path; headless Chrome uses an isolated temporary profile. No production data or workspace runtime database was modified.
 
-## 0-impl. Latest verification — release 2.2.0: setup, versioning, workflow integration, mandatory MFA, navigation and timezones (2027-01-02)
+## 0-deep. Latest verification — release 2.3.0: deep clean, database integrity and glass design system (2027-01-02)
+
+Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases, disposable MySQL 8.0.46 and MariaDB 10.6.28 Docker containers (started for the run and stopped afterwards), headless Chrome and Firefox. The engines ran one after another because `config/maintenance.json` is shared. No production host, production database or live provider was used.
+
+**PHP suites (`tests/run_all.sh`):**
+
+| Engine | Result |
+|---|---|
+| SQLite | 35 suites, **2,794 passed, 1 failed** in the chain run. The failure was fixed and that suite rerun (see below): **2,795 passed, 0 failed** |
+| MySQL 8.0.46 | **30 suites, 2,361 passed, 0 failed** (5 SQLite-fixture suites skipped by design) |
+| MariaDB 10.6.28 | **30 suites, 2,361 passed, 0 failed** (same 5 skipped) |
+
+- The SQLite failure was `test_deployment_engine.php` 246/1, "Auto-upgrade records platform version history automatically". Its hypothetical "newer" package was numbered 2.3.0, which is now the real release, so the upgrade correctly recorded the real 2.3.0 title from `config/release_history.json`. The fixture packages were renumbered to 8.3.0, 8.4.0 and 8.5.0 with no assertion removed or relaxed. The standalone rerun gave **247 passed, 0 failed**. The full SQLite chain was not rerun after this test-only change.
+- `test_db_integrity.php` (new): **26/26 on SQLite**, including a full upgrade through deployment entry 0002 of a scratch copy of the workspace database (10,231 rows and 176 tables, all preserved). **19/19 on MySQL and on MariaDB**; the copy-upgrade checks are SQLite-only.
+- `test_hardening_regressions.php`: 132/0, including 3 new checks that branding links skip DNS lookups.
+- `test_workflow_integration.php`: 42/0 on all three engines. Before the fix, the concurrent PT booking returned HTTP 500 because an IPv6 DNS lookup in branded email rendering had no timeout; this also reproduced on the previous commit.
+
+**Browser suites:**
+
+| Suite | Result |
+|---|---|
+| `glass_visual_qa.mjs` (new; ROOT, admin, front desk, trainer and member at 320, 360, 390, 768, 1024, 1280, 1440 and 1600px: glass fallbacks, solid data surfaces, contrast, no horizontal overflow) | 290/290 |
+| `test_navigation_ui.mjs` | 509/509 |
+| `browser_smoke.mjs` (Chrome) | 46/46 |
+| `ecosystem_visual_qa.mjs` | 36/36 |
+| `ecosystem_ui_flow.mjs` | 20/1 in the chain run. The test pinned the Docs badge to `v2.1.0`, but Docs inside Core shows `version.txt`; it now reads `version.txt`. Rerun: **21/21** |
+| `ui_audit.mjs` (12 roles × desktop, tablet and phone, every sidebar destination) | The chain's 30-minute timeout stopped it on the last role with 0 issues so far. Full rerun: **1,134 pages, 0 issues** |
+| `test_branch_ui.mjs` | 27/27 |
+| `alerts_browser_smoke.mjs` | 12/12 |
+| `setup_wizard_browser.mjs` | 22/22 |
+| `test_gtm_client.mjs` | 62/62 |
+| `cross_browser_smoke.mjs` with `BROWSER=firefox` | 14/14 |
+| Safari | **BLOCKED** (unchanged: needs "Allow Remote Automation" from the machine owner) |
+
+**Database tooling:** `tools/db/integrity_report.php` ran on a copy of the workspace database. The file hash was identical before and after. It reported 5 orphaned demo `batch_members` rows, 1 orphaned failed `payment_orders` row, 0 duplicate business keys, and 31 missing indexes (present after the schema sync). It changed nothing; see `docs/DATABASE_INTEGRITY_REPORT.md`.
+
+**Security checks:** `tools/security/secret_scan.py` found 0 findings that aren't allowlisted. Static checks report 0 open issues. `npm audit` reports 0 vulnerabilities in both packages.
+
+**Not verified in this pass:** Safari, physical devices, production hosts, live payment, SMTP, WhatsApp and OIDC providers, and a dark theme (not applicable: the application has no dark-theme architecture; see `docs/GLASSMORPHISM_DESIGN_SYSTEM.md`).
+
+## 0-impl. Verification — release 2.2.0: setup, versioning, workflow integration, mandatory MFA, navigation and timezones (2027-01-02)
 
 Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases, disposable MySQL 8.0 and MariaDB 10.6.28 Docker containers (started for each run and stopped afterwards), headless Chrome, Firefox through WebDriver BiDi. Synthetic accounts and data only; no production system or workspace runtime database was touched. The engines ran one after another on the final 2.2.0 code.
 

@@ -140,9 +140,6 @@
     return s.slice(0, 8) + '…';
   }
 
-  function htmlToTextSafe(s) {
-    return esc(s === null || s === undefined ? '' : s);
-  }
 
   function notify(msg, type) {
     var t = type === 'error' || type === 'success' || type === 'info' || type === 'warning' ? type : 'success';
@@ -281,27 +278,6 @@
     return !!document.getElementById('login-form') || !!document.getElementById('login-live-clock');
   }
 
-  function isLoginVisible() {
-    if (typeof hasServerDashboardShell === 'function' && hasServerDashboardShell()) {
-      // Authenticated shell is rendered; the login overlay is hidden. Only run login
-      // extras when the login form is actually displayed.
-      var overlay = document.getElementById('login-screen') || document.getElementById('login-container');
-      if (overlay) {
-        try {
-          var st = window.getComputedStyle(overlay);
-          if (st.display === 'none' || st.visibility === 'hidden') return false;
-        } catch (e) {}
-      }
-      var form = document.getElementById('login-form');
-      if (form) {
-        try {
-          var rect = form.getBoundingClientRect();
-          if (rect.width === 0 && rect.height === 0) return false;
-        } catch (e) {}
-      }
-    }
-    return loginShellPresent();
-  }
 
   function loadLoginSystemInfo() {
     if (ENT.login.sysInfoLoaded || ENT.login.sysInfoPromise) return ENT.login.sysInfoPromise || Promise.resolve();
@@ -931,7 +907,7 @@
       seen[code] = true;
       out.push({ value: code, label: (b.name || code) + (b.name && b.name !== code ? ' (' + code + ')' : '') });
     });
-    if (!out.length && !opts.all) out.push({ value: 'HQ', label: 'HQ' });
+    if (!out.length && !opts.all) out.push({ value: '', label: 'No branches available' });
     if (selectedVal && !seen[selectedVal] && selectedVal !== 'all') out.push({ value: selectedVal, label: selectedVal });
     return out;
   }
@@ -960,10 +936,6 @@
     return out;
   }
 
-  function refreshPreservingFilters() {
-    // Re-render the active section without losing filter inputs.
-    return loadSection(ENT.currentSection);
-  }
 
   /* =====================================================================
    * Workspace shell injection & navigation
@@ -1191,6 +1163,11 @@
       parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
     });
     return parts.length ? '?' + parts.join('&') : '';
+  }
+
+  function defaultFormBranch() {
+    var first = branchesList().find(function (b) { return b && (b.code || b.branchId || b.id); });
+    return activeBranchFilter() || (first ? (first.code || first.branchId || first.id) : '');
   }
 
   function activeBranchFilter() {
@@ -1819,7 +1796,7 @@
         field('Qualification', selectHtml('qualificationStatus', LEAD_QUAL, 'warm')) +
         field('Campaign', inputHtml('campaign', '')) +
         field('Tags (comma separated)', inputHtml('tags', '', { placeholder: 'hot, followup' })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         field('Notes', textareaHtml('notes', '', { rows: 2 }), true) +
         '<div class="flex items-end">' + checkboxHtml('confirmDuplicate', false, 'Create even if a duplicate is found') + '</div>' +
       '</div>',
@@ -2573,7 +2550,7 @@
         field('Team name *', inputHtml('name', '', { required: true })) +
         field('Code', inputHtml('code', '', { placeholder: 'e.g. NORTH-1' })) +
         field('Manager', selectHtml('managerUserId', userOptions('', { crmOnly: true, placeholder: 'Optional manager' }), '')) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         teamSettingsFields({}) +
       '</div>',
       submitText: 'Create team',
@@ -2735,7 +2712,7 @@
         field('Budget', inputHtml('budget', '', { type: 'number', min: 0, step: '0.01' })) +
         field('Start date', inputHtml('startDate', '', { type: 'date' })) +
         field('End date', inputHtml('endDate', '', { type: 'date' })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
       '</div>',
       submitText: 'Create campaign',
       onSubmit: function (vals) {
@@ -3628,7 +3605,7 @@
         ], 'package')) +
         field('Issue date *', inputHtml('issueDate', todayStr(), { type: 'date', required: true })) +
         field('Due date', inputHtml('dueDate', shiftDays(15), { type: 'date' })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         field('Currency', selectHtml('currency', ['INR', 'USD', 'AED', 'GBP', 'EUR'], 'INR')) +
         field('Coupon code', inputHtml('couponCode', '', { placeholder: 'Optional PT coupon' })) +
         field('Notes', textareaHtml('notes', '', { rows: 2 }), true) +
@@ -4072,7 +4049,7 @@
         field('Price *', inputHtml('price', '', { type: 'number', min: 0, step: '0.01', required: true })) +
         field('Validity (days)', inputHtml('validityDays', '90', { type: 'number', min: 1, step: 1 })) +
         field('Trainer (optional)', selectHtml('trainerId', userOptions('', { placeholder: 'Any trainer' }), '')) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
       '</div>',
       submitText: 'Create package',
       onSubmit: function (vals) {
@@ -4131,7 +4108,7 @@
         field('Monthly retainer', inputHtml('monthlyRetainer', '', { type: 'number', min: 0, step: '0.01' })) +
         field('Effective from', inputHtml('effectiveFrom', todayStr(), { type: 'date' })) +
         field('Effective to', inputHtml('effectiveTo', '', { type: 'date' })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
       '</div>',
       submitText: 'Create rate',
       onSubmit: function (vals) {
@@ -4207,7 +4184,7 @@
       wide: true,
       html: '<div class="oxy-form-grid">' +
         field('Trainer *', selectHtml('trainerId', userOptions('', { placeholder: 'Select trainer…' }), '', { required: true })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         field('Period start *', inputHtml('periodStart', todayStr().slice(0, 8) + '01', { type: 'date', required: true })) +
         field('Period end *', inputHtml('periodEnd', todayStr(), { type: 'date', required: true })) +
         field('Session rate override', inputHtml('sessionRate', '', { type: 'number', min: 0, step: '0.01', placeholder: 'Uses rate card when blank' })) +
@@ -4465,7 +4442,7 @@
         html: '<input type="hidden" name="existingUserId" value="' + esc(p.userId || userId || '') + '">' +
           '<div class="oxy-form-grid">' +
           field('Employee *', selectHtml('userId', userSel, userId || p.userId || '', { required: true })) +
-          field('Branch', selectHtml('branchId', branchOptions(p.branchId || activeBranchFilter() || 'HQ', { all: false }), p.branchId || activeBranchFilter() || 'HQ')) +
+          field('Branch', selectHtml('branchId', branchOptions(p.branchId || defaultFormBranch(), { all: false }), p.branchId || defaultFormBranch())) +
           field('Employee code', inputHtml('employeeCode', p.employeeCode || '')) +
           field('Designation', inputHtml('designation', p.designation || '')) +
           field('Department', inputHtml('department', p.department || '')) +
@@ -4894,7 +4871,7 @@
         field('Place of supply', selectHtml('placeOfSupply', (typeof GST_STATE_CODES !== 'undefined' ? GST_STATE_CODES : []).map(function (s) { return { value: s[0], label: s[0] + ' - ' + s[1] }; }), '', { placeholder: 'Automatic (customer GSTIN, else branch state)' })) +
         field('Invoice date *', inputHtml('invoiceDate', todayStr(), { type: 'date', required: true })) +
         field('Due date *', inputHtml('dueDate', shiftDays(7), { type: 'date', required: true })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         field('Legal entity', inputHtml('legalEntityId', 'default', { placeholder: 'Legal entity / company code' })) +
         field('Currency', selectHtml('currency', ['INR', 'USD', 'AED', 'GBP', 'EUR'], 'INR')) +
         field('Invoice prefix', inputHtml('prefix', 'INV')) +
@@ -5205,7 +5182,7 @@
     ]);
     if (assignments.length) {
       personalHtml += tableHtml(['Location', 'Branch', 'Max radius', 'Login enforcement', 'Sales-op enforcement'], assignments.map(function (a) {
-        return [esc(a.locationName || a.locationId), esc(a.branchId || 'HQ'), esc(a.maxRadiusMeters || 2000) + ' m', a.enforceLogin ? 'Yes' : 'No', a.enforceSalesOps ? 'Yes' : 'No'];
+        return [esc(a.locationName || a.locationId), esc(a.branchId || '—'), esc(a.maxRadiusMeters || 2000) + ' m', a.enforceLogin ? 'Yes' : 'No', a.enforceSalesOps ? 'Yes' : 'No'];
       }));
     }
     if (restricted && !consent) {
@@ -5362,7 +5339,7 @@
       subtitle: 'Radius must be between 50 and 2000 metres (the maximum permitted salesperson geofence is 2 km).',
       html: '<div class="oxy-form-grid">' +
         field('Location name *', inputHtml('name', '', { required: true, placeholder: 'e.g. OxyFit Koramangala' })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         field('Latitude *', inputHtml('latitude', '', { type: 'number', step: '0.000001', min: '-90', max: '90', required: true, placeholder: '12.935192' })) +
         field('Longitude *', inputHtml('longitude', '', { type: 'number', step: '0.000001', min: '-180', max: '180', required: true, placeholder: '77.624480' })) +
         field('Radius (metres)', inputHtml('radiusMeters', '2000', { type: 'number', min: 50, max: 2000, step: 1 })) +
@@ -5432,7 +5409,7 @@
       html: '<div class="oxy-form-grid">' +
         field('User *', selectHtml('userId', userOptions('', { placeholder: 'Select staff/sales user…' }), '', { required: true })) +
         field('Authorised location *', selectHtml('locationId', activeLocs.map(function (l) { return { value: l.id, label: l.name + ' (' + l.branchId + ')' }; }), '', { required: true })) +
-        field('Branch', selectHtml('branchId', branchOptions(activeBranchFilter() || 'HQ', { all: false }), activeBranchFilter() || 'HQ')) +
+        field('Branch', selectHtml('branchId', branchOptions(defaultFormBranch(), { all: false }), defaultFormBranch())) +
         field('Maximum radius (metres)', inputHtml('maxRadiusMeters', '2000', { type: 'number', min: 50, max: 2000, step: 1 })) +
         '<div class="flex items-end">' + checkboxHtml('enforceLogin', true, 'Enforce at login') + '</div>' +
         '<div class="flex items-end">' + checkboxHtml('enforceSalesOps', true, 'Enforce on sensitive sales operations') + '</div>' +

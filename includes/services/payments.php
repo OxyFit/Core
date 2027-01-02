@@ -319,9 +319,6 @@ function paymentProviderPublicInfo(string $siteUrl) {
 // EXTENDED PAYMENT GATEWAY SETTINGS
 // ==========================================================================
 
-function providerCredentialReady(string $provider, array $creds): bool {
-    return in_array($provider, OXYFIT_GATEWAY_PROVIDERS, true) && oxyfitGatewayRequiredPresent($provider, $creds);
-}
 
 /** Gateways whose hosted checkout offers Indian net banking. */
 const OXYFIT_NETBANKING_GATEWAYS = ['razorpay', 'cashfree', 'billdesk', 'paytm'];

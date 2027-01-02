@@ -8,9 +8,9 @@
   --oxyfit-red-hover: #a80722;
   --oxyfit-dark: #0F172B;
   --surface: #f8fafc;
-  --border-light: rgba(226, 232, 240, 0.9);
-  --glass-bg: rgba(255, 255, 255, 0.88);
-  --glass-card-bg: rgba(255, 255, 255, 0.92);
+  --border-light: var(--oxy-glass-border-strong, rgba(226, 232, 240, 0.9));
+  --glass-bg: var(--oxy-glass-bg-strong, rgba(255, 255, 255, 0.88));
+  --glass-card-bg: var(--oxy-glass-bg-strong, rgba(255, 255, 255, 0.92));
   --radius-form: 10px;
   --radius-standard: 10px;
 }
@@ -147,10 +147,8 @@ h1, h2, h3, h4, strong, b {
   font-weight: 400;
 }
 
-/* Calm solid surfaces (no heavy glassmorphism) */
+/* Solid surfaces. Header and sidebar glass is owned by assets/oxyfit-glass.css. */
 .glass-surface,
-#desktop-sidebar,
-#app-main-column > header,
 #mobile-bottom-nav {
   background-color: #ffffff !important;
   backdrop-filter: none !important;

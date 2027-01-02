@@ -865,8 +865,10 @@ function logAudit($module, $action, $entityType, $entityId, $summary, $details =
     }
 }
 
-// Validate External HTTP/HTTPS URL Strictly (blocks SSRF against private/loopback/link-local IPs)
-function isSafeExternalHttpUrl($url, $requireHttps = false) {
+// Validate External HTTP/HTTPS URL Strictly (blocks SSRF against private/loopback/link-local IPs).
+// $resolveDns = false is only for links the server never fetches (rendered hrefs that were fully validated
+// when saved): it keeps the syntax, scheme, localhost and IP-literal checks but skips DNS, which has no timeout.
+function isSafeExternalHttpUrl($url, $requireHttps = false, $resolveDns = true) {
     $url = trim((string)$url);
     if ($url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
         return false;
@@ -880,9 +882,16 @@ function isSafeExternalHttpUrl($url, $requireHttps = false) {
     if ($host === '' || $host === 'localhost' || substr($host, -6) === '.local') {
         return false;
     }
+    // One resolution per host per request: branded emails validate the same footer/support/privacy/terms
+    // host several times, and uncached AAAA lookups can take seconds each.
+    static $resolved = [];
     $ips = [];
     if (filter_var($host, FILTER_VALIDATE_IP)) {
         $ips[] = $host;
+    } elseif (!$resolveDns) {
+        return true;
+    } elseif (isset($resolved[$host])) {
+        $ips = $resolved[$host];
     } else {
         // Resolve IPv4 + IPv6
         $v4 = @gethostbyname($host);
@@ -895,6 +904,7 @@ function isSafeExternalHttpUrl($url, $requireHttps = false) {
                 }
             }
         }
+        if (count($resolved) < 64) $resolved[$host] = $ips;
     }
     if (empty($ips)) return false;
     foreach ($ips as $ip) {
@@ -906,14 +916,14 @@ function isSafeExternalHttpUrl($url, $requireHttps = false) {
 }
 
 // Validate URL fields for branding/config (allow safe same-site relative paths or http(s) URLs)
-function sanitizeConfigUrl($url, $allowRelative = true) {
+function sanitizeConfigUrl($url, $allowRelative = true, $resolveDns = true) {
     $url = trim((string)$url);
     if ($url === '') return '';
     if (strlen($url) > 2048) return '';
     if ($allowRelative && strpos($url, '//') !== 0 && strpos($url, '..') === false && preg_match('/^(\/[A-Za-z0-9._~\-\/% ]*|assets\/[A-Za-z0-9._~\-\/% ]*|uploads\/[A-Za-z0-9._~\-\/% ]*)$/', $url)) {
         return $url;
     }
-    if (isSafeExternalHttpUrl($url, false)) {
+    if (isSafeExternalHttpUrl($url, false, $resolveDns)) {
         return $url;
     }
     return '';
@@ -2273,11 +2283,12 @@ function getSiteBrandingConfig(?PDO $db = null, $institutionId = 'inst_default',
     $productBase = $domainCfg['publicUrl'];
     $footerText = oxyfitSafeText($pick('footerText', 'footerText', 'OxyFit'), 200);
     $footerLinkRaw = $pick('footerLink', 'footerLink', $productBase);
-    $footerLink = sanitizeConfigUrl($footerLinkRaw);
+    // Footer/support/legal values are rendered links only, validated with DNS when saved.
+    $footerLink = sanitizeConfigUrl($footerLinkRaw, true, false);
     if ($footerLink === '') $footerLink = $productBase;
-    $supportUrl = sanitizeConfigUrl($pick('supportUrl', '', $productBase . '/support'));
-    $privacyUrl = sanitizeConfigUrl($pick('privacyUrl', '', $productBase . '/privacy'));
-    $termsUrl = sanitizeConfigUrl($pick('termsUrl', '', $productBase . '/terms'));
+    $supportUrl = sanitizeConfigUrl($pick('supportUrl', '', $productBase . '/support'), true, false);
+    $privacyUrl = sanitizeConfigUrl($pick('privacyUrl', '', $productBase . '/privacy'), true, false);
+    $termsUrl = sanitizeConfigUrl($pick('termsUrl', '', $productBase . '/terms'), true, false);
     $loginBackground = sanitizeConfigUrl($pick('loginBackgroundUrl', 'loginBackgroundUrl', 'assets/brandkit/backgrounds/Oxyfit-Studio.png'));
     $legalContent = (string)($effectiveCfg['legalContent'] ?? '');
     if (mb_strlen($legalContent) > 20000) {

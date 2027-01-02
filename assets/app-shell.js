@@ -963,8 +963,8 @@
       return '<div class="oxy-bar" title="' + esc(p.date + ': ' + fmt(p.value)) + '"><span class="oxy-bar-val">' + esc(fmt(p.value)) + '</span>' +
         '<span class="oxy-bar-fill' + (Number(p.value) ? '' : ' is-zero') + '" style="height:' + pct + '%"></span><span class="oxy-bar-label">' + esc(p.label) + '</span></div>';
     }).join('');
-    var table = '<table class="oxy-sr-only"><caption>' + esc(t.title) + '</caption><tr><th>Date</th><th>Value</th></tr>' +
-      t.points.map(function (p) { return '<tr><td>' + esc(p.date) + '</td><td>' + esc(fmt(p.value)) + '</td></tr>'; }).join('') + '</table>';
+    var table = '<div class="oxy-sr-only"><table><caption>' + esc(t.title) + '</caption><tr><th>Date</th><th>Value</th></tr>' +
+      t.points.map(function (p) { return '<tr><td>' + esc(p.date) + '</td><td>' + esc(fmt(p.value)) + '</td></tr>'; }).join('') + '</table></div>';
     return '<div class="oxy-card oxy-trend"><div class="oxy-card-head">' + icon('bar_chart') + '<h3>' + esc(t.title) + '</h3><span class="oxy-card-meta">Total ' + esc(fmt(total)) + '</span></div>' +
       '<div class="oxy-bars" aria-hidden="true">' + bars + '</div>' + table + '</div>';
   }
