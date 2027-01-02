@@ -41,7 +41,7 @@ Environment: macOS PHP 8.6.0, Node 26.15.1, isolated SQLite databases, disposabl
 
 **Security checks:** `tools/security/secret_scan.py` found 0 findings that aren't allowlisted. Static checks report 0 open issues. `npm audit` reports 0 vulnerabilities in both packages.
 
-**Not verified in this pass:** Safari, physical devices, production hosts, live payment, SMTP, WhatsApp and OIDC providers, and a dark theme (not applicable: the application has no dark-theme architecture; see `docs/GLASSMORPHISM_DESIGN_SYSTEM.md`).
+**Not verified in this pass:** Safari, physical devices, production hosts, live payment, SMTP, WhatsApp and OIDC providers. Dark mode is intentionally not supported: the interface is light-only.
 
 ## 0-impl. Verification — release 2.2.0: setup, versioning, workflow integration, mandatory MFA, navigation and timezones (2027-01-02)
 

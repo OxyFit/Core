@@ -1,7 +1,7 @@
 # End-to-End Test Report
 
 **Date:** 2027-01-02
-**Release:** Core 2.4.0
+**Release:** Core 2.4.1
 **Environment:** local development only.
 - PHP 8.6 CLI and built-in server;
 - SQLite 3.54;
@@ -34,13 +34,14 @@ New or changed suites in this release:
 | Suite | SQLite | MySQL 8 | MariaDB 10.6 | Covers |
 |---|---|---|---|---|
 | `test_sqlite_concurrency.php` | 11/0 | 1/0 (SQLite-only checks skipped) | 1/0 | single-row cursors release the snapshot; a control without the fix fails; migration under concurrent commits makes 0 stale writes; the migration lock is exclusive and is released |
-| `test_dark_theme.php` | 8/0 | 8/0 | 8/0 | scoping, System rules, generator freshness, server rendering of the cookie, hostile cookie values |
+| `test_dark_theme.php` | 6/0 | not re-run | not re-run | light-only interface: no dark stylesheet/generator/controls/cookie/OS-preference rules; stored and hostile cookies are ignored |
 | `test_db_accounts.php` | 1/0 (server checks skipped) | 11/0 | 11/0 | least-privilege account: can read, write and migrate; cannot read `mysql.user`, create databases or create users; failed verification leaves no account |
 | `test_setup_mysql_account.php` | skipped (MySQL only) | 9/0 | 9/0 | a real wizard install stores `oxyfit_app_…`; the administrator password appears nowhere; sign-in works |
 | `test_setup_wizard_e2e.php` | 33/0 | — | — | no ROOT password field; posted ROOT values ignored; credential handling |
 | `test_setup_install.php` | 66/0 | — | — | the ROOT password from the environment is never repeated in the credentials download (JSON and TXT) |
+| `test_setup_recovery.php` | 60/0 | — | — | safe repair also binds a blank default tenant host from the persisted Application Base URL |
 | `test_deployment_engine.php` | 249/0 | — | — | the clean reset refuses a weak supplied password |
-| `run_tests.php` | 378/0 | 378/0 | 378/0 | release pins for 2.4.0, the previous release 2.3.0 and the Docs compatibility row |
+| `run_tests.php` | 380/0 | not re-run | not re-run | release pins for 2.4.1, configured deployment origin resolution/binding and HTTP host-policy regressions |
 
 ## 2. Browser suites
 
@@ -48,9 +49,9 @@ All browser suites ran in headless Chrome unless noted. Each starts its own PHP 
 
 | Suite | Result | Covers |
 |---|---|---|
-| `browser_smoke.mjs` | 50/0 | sign-in submitted before the form token loads; QR, screenshot and PDF libraries load on demand with integrity hashes; the theme toggle, dark rendering after a reload, System and Light from the profile menu; compact rail |
+| `browser_smoke.mjs` | 49/0 | sign-in submitted before the form token loads; QR, screenshot and PDF libraries load on demand with integrity hashes; light-only interface has no theme controls or dark stylesheet and a dark theme cookie cannot change it; compact rail |
 | `test_navigation_ui.mjs` | 533/0 | 12 roles: rail by default, keyboard focus expands it over the content with labels, it returns to the rail when focus leaves; header with no title or breadcrumbs, search left, actions right; RBAC-filtered navigation; independent scrolling at desktop, tablet and phone sizes |
-| `glass_visual_qa.mjs` | 455/0 | 5 roles at 8 viewports (1920×1080, 1600×900, 1440×900, 1366×768, 1024×768, 768×1024, 390×844, 360×800) in light and dark; System follows the device preference; no overflow; KPI contrast of at least 4.5:1 in dark; solid tables and inputs |
+| `glass_visual_qa.mjs` | 290/0 | 5 roles at 8 viewports (1920×1080, 1600×900, 1440×900, 1366×768, 1024×768, 768×1024, 390×844, 360×800) in the light-only interface; no overflow; KPI contrast of at least 4.5:1; solid tables and inputs; reduced-transparency and reduced-motion fallbacks |
 | `ui_audit.mjs` | 1,134 pages, 0 issues | 12 roles × desktop, tablet and phone, every sidebar destination: horizontal overflow, whole-page scrolling, header structure, overlapping or off-screen buttons, JavaScript errors |
 | `ecosystem_visual_qa.mjs` | 36/0 | 64px rail with the popover beside it; ecosystem layouts |
 | `setup_wizard_browser.mjs` | 23/0 | ROOT-less wizard, end to end to sign-in |
@@ -85,7 +86,7 @@ The probe and stress scripts are kept outside the repository because they need t
 | `test_setup_install.php` | asserts the ROOT password from the environment is *not* in the credentials download | 2.4.0 stops repeating operator-held secrets. The old check required the opposite. |
 | `test_setup_wizard_e2e.php`, `setup_wizard_browser.mjs` | assert there is no ROOT password field | The wizard requirement changed. |
 | `test_deployment_engine.php` | reset passwords meet the policy; a weak one is refused | The clean reset now enforces the policy. |
-| `glass_visual_qa.mjs` | adds a dark pass and a System check | New feature. |
+| `test_dark_theme.php`, `browser_smoke.mjs`, `glass_visual_qa.mjs` | assert the light-only interface and that stored/hostile theme cookies and OS preference cannot switch it | The requirement is to keep the default appearance light only; theme switching, dark styles and the generated dark layer were removed. |
 
 No check was removed to make a run pass.
 
@@ -94,7 +95,7 @@ No check was removed to make a run pass.
 | Area | Status | Reason |
 |---|---|---|
 | Safari | BLOCKED | `safaridriver` automation is not enabled on this machine |
-| Dark theme in Firefox | IDENTIFIED — NOT FIXED | the Firefox suite covers layout and function only |
+| Dark theme | NOT APPLICABLE | the interface is intentionally light-only |
 | Email delivery (password-reset links, alerts) | BLOCKED | no SMTP credentials are configured; sending is covered only up to the queue |
 | Payment gateways | BLOCKED | no provider credentials; webhook signature handling is covered by existing suites |
 | Production or staging | NOT APPLICABLE | no deployment was made, as required |

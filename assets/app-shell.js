@@ -1129,44 +1129,8 @@
     if (mob) mob.setAttribute('placeholder', 'Search…');
   }
 
-  /* Appearance: light, dark or system. Stored in a cookie so the server renders <html data-theme> and the
-   * page never flashes the other theme; the header button flips between light and dark. */
-  var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
-  function themeChoice() {
-    var t = document.documentElement.getAttribute('data-theme');
-    return t === 'dark' || t === 'system' ? t : 'light';
-  }
-  function themeIsDark() { var t = themeChoice(); return t === 'dark' || (t === 'system' && darkQuery.matches); }
-  function syncThemeControls() {
-    var dark = themeIsDark(), choice = themeChoice();
-    var label = dark ? 'Switch to light theme' : 'Switch to dark theme';
-    $$('[data-theme-toggle]').forEach(function (b) {
-      b.setAttribute('aria-label', label);
-      b.title = label;
-      var ic = b.querySelector('.material-symbols-outlined');
-      if (ic) ic.textContent = dark ? 'light_mode' : 'dark_mode';
-    });
-    $$('[data-theme-choice]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-theme-choice') === choice ? 'true' : 'false'); });
-  }
-  function setTheme(choice) {
-    document.documentElement.setAttribute('data-theme', choice);
-    document.cookie = 'oxyfit_theme=' + choice + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
-    syncThemeControls();
-  }
-  function setupTheme() {
-    $$('[data-theme-toggle]').forEach(function (b) {
-      b.addEventListener('click', function (e) { e.preventDefault(); setTheme(themeIsDark() ? 'light' : 'dark'); });
-    });
-    $$('[data-theme-choice]').forEach(function (b) {
-      b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); setTheme(b.getAttribute('data-theme-choice')); });
-    });
-    if (darkQuery.addEventListener) darkQuery.addEventListener('change', syncThemeControls); else if (darkQuery.addListener) darkQuery.addListener(syncThemeControls);
-    syncThemeControls();
-  }
-
   function init() {
     if (!document.getElementById('app-wrapper')) return;
-    setupTheme();
     setupHeader();
     setupRail();
     wrap('applyRolePermissions', function () { organizeSidebar(); onRoleChange(); });

@@ -488,6 +488,14 @@ function setup_safe_repair_database(PDO $pdo, array $actor, string $runId): arra
                 'changes' => $diff,
             ];
         }
+        $boundDefaultHost = '';
+        try {
+            if (function_exists('oxyfitRepairConfiguredDefaultHost')) {
+                $boundDefaultHost = oxyfitRepairConfiguredDefaultHost($pdo);
+            }
+        } catch (Throwable $hostErr) {
+            error_log('[Setup Safe Repair Host] ' . $hostErr->getMessage());
+        }
         try {
             $releaseMeta = oxyfitDeploymentReadReleaseMeta(__DIR__);
             if (!empty($releaseMeta['appVersion'])) {
@@ -513,6 +521,7 @@ function setup_safe_repair_database(PDO $pdo, array $actor, string $runId): arra
                 'addedTables' => $diff['addedTables'],
                 'removedTables' => $diff['removedTables'],
                 'addedColumns' => $diff['addedColumns'],
+                'defaultTenantHost' => $boundDefaultHost,
             ],
             'migrationsApplied' => $migrationApplied,
             'tableCountBefore' => (int)($beforeSchema['tableCount'] ?? 0),
@@ -1459,9 +1468,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'repair_existing') {
     $postPublic = setupPublicState($postState, 0);
     $addedT = (array)($repair['changes']['addedTables'] ?? []);
     $addedC = (array)($repair['changes']['addedColumns'] ?? []);
+    $boundDefaultHost = (string)($repair['changes']['defaultTenantHost'] ?? '');
     setup_action_json([
         'success' => true,
-        'message' => 'Existing database safely repaired. Added ' . count($addedT) . ' missing table(s) and ' . count($addedC) . ' missing column(s); applied ' . count((array)($repair['migrationsApplied'] ?? [])) . ' migration(s). Existing customer data, configuration and uploads were preserved. Verified pre-repair backup: ' . (string)($repair['backupId'] ?? ''),
+        'message' => 'Existing database safely repaired. Added ' . count($addedT) . ' missing table(s) and ' . count($addedC) . ' missing column(s); applied ' . count((array)($repair['migrationsApplied'] ?? [])) . ' migration(s).' . ($boundDefaultHost !== '' ? ' Bound default tenant host to ' . $boundDefaultHost . '.' : '') . ' Existing customer data, configuration and uploads were preserved. Verified pre-repair backup: ' . (string)($repair['backupId'] ?? ''),
         'backupId' => (string)($repair['backupId'] ?? ''),
         'changes' => $repair['changes'] ?? [],
         'migrationsApplied' => $repair['migrationsApplied'] ?? [],

@@ -162,9 +162,9 @@ The first removal attempt was reviewed as a dry run before it was applied. `clos
 - **Design:** `assets/oxyfit-tokens.css`, `assets/oxyfit-glass.css` (new), `styles.css`, `assets/app-shell.css`, `index.php`, `config/app.php`
 - **Tests:** `tests/test_db_integrity.php` (new), `tests/glass_visual_qa.mjs` (new)
 
-## 7. Core 2.4.0 pass
+## 7. Core 2.4.0–2.4.1 pass
 
-No files were deleted in this pass. Every removal below replaces behaviour that the 2.4.0 requirements made obsolete, and each one was checked with repository-wide searches.
+No files were deleted in the 2.4.0 pass. In 2.4.1, `assets/oxyfit-dark.css` and `tools/frontend/dark-theme.mjs` were deleted when the light-only requirement removed theme switching. Every removal below replaces behaviour that the requirements made obsolete, and each one was checked with repository-wide searches.
 
 ### DC-13 — Platform ROOT password step in the setup wizard
 - **Status:** FIXED AND VERIFIED
@@ -206,4 +206,4 @@ No files were deleted in this pass. Every removal below replaces behaviour that 
 ### DC-16 — Identified and kept
 - **Status:** IDENTIFIED — NOT FIXED
 - The findings in sections 4 and 5 (DC-07 to DC-12) are unchanged. They remain owner decisions or have been confirmed as false positives.
-- `assets/oxyfit-dark.css` is generated. It must be rebuilt with `npm run build:css` in `tools/frontend` whenever a source stylesheet changes. `tests/test_dark_theme.php` fails when it is stale.
+- The Core interface is light-only; `tests/test_dark_theme.php` confirms no dark stylesheet, theme switcher, theme cookie handling or OS-preference switching is shipped.

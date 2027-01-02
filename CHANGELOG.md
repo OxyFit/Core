@@ -3,6 +3,20 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [2.4.1] — 2027-01-02 (ecosystem 2027.01.02)
+
+### Light-only interface and configured deployment host resolution
+- **Light-only interface:** the Core interface always renders `<html class="light" data-theme="light">`.
+  - The Light, Dark and System switcher (header and profile menu), stored `oxyfit_theme` cookie handling, dark stylesheet and generated dark layer are removed.
+  - `assets/oxyfit-dark.css` and `tools/frontend/dark-theme.mjs` are removed and the dark build hook is gone.
+  - A stale `oxyfit_theme` cookie or device dark preference cannot change the theme, and hostile cookie values are never reflected into the page.
+  - Brand dark logo assets and the `--oxy-brand-dark` ink token are unchanged brand assets.
+- **Configured deployment host resolution:** an existing installation with a blank default tenant mapping (`inst_default.domain`) now resolves the explicitly configured deployment origin (`appBaseUrl`, or canonical `OXYFIT_SITE_URL` / `APP_URL`) and safely binds that host on demand instead of returning `400 — Unrecognized host`.
+  - The request `HTTP_HOST` is never used as a configured origin, a non-empty default mapping is never overwritten, and another active tenant's domain or platform label is never displaced.
+  - **Safe Repair existing database** binds a blank default host from the persisted Application Base URL and reports it in `changes.defaultTenantHost`.
+  - Malformed, credentialed, reserved, unrelated and unconfigured hosts remain rejected with `400`; `demo.oxyfit.app` is still exclusive to the provisioned demo tenant or an exact persisted `https://demo.oxyfit.app` demo setup.
+- **Tests:** light-only and hostile-cookie checks in `tests/test_dark_theme.php`, `tests/browser_smoke.mjs` and `tests/glass_visual_qa.mjs`; configured-origin resolution/binding, tenant-conflict and HTTP host-policy regressions in `tests/run_tests.php` and `tests/test_setup_recovery.php`.
+
 ## [2.4.0] — 2027-01-02 (ecosystem 2027.01.02)
 
 ### Installation, authentication, performance and dark theme
@@ -31,6 +45,7 @@ Compatibility details are published at https://docs.oxyfit.org/release-compatibi
   - The sidebar starts as a compact icon rail at every width. It expands over the content on hover or keyboard focus, and the menu button pins it.
   - New Light, Dark and System appearance. It is chosen from a header toggle (desktop and mobile) and the profile menu, stored in a cookie, and rendered on `<html data-theme>` by the server, so the page never flashes the other theme.
   - `assets/oxyfit-dark.css` is generated from the existing stylesheets by `tools/frontend/dark-theme.mjs`. Brand red, saturated fills, the printable ID card and email previews are unchanged.
+  - Superseded in 2.4.1: the interface is now light-only and the dark theme was removed.
 - **Tests:**
   - new `tests/test_setup_mysql_account.php` and `tests/test_db_accounts.php` (MySQL 8 and MariaDB 10.6);
   - new `tests/test_sqlite_concurrency.php`;

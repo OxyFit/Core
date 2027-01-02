@@ -3,6 +3,16 @@
   "note": "Append-only release history. Newest first. Maintained by scripts/bump-version.js.",
   "releases": [
     {
+      "version": "2.4.1",
+      "releasedAt": "2027-01-02T13:48:00Z",
+      "title": "Light-only interface and configured deployment host resolution",
+      "updates": [
+        "Core interface is light-only: no Light, Dark or System switcher, stored appearance cookie, dark stylesheet or OS-preference switching remains; stale and hostile theme cookies cannot change the rendered light theme",
+        "Host policy resolves the explicitly configured deployment origin (appBaseUrl or canonical OXYFIT_SITE_URL / APP_URL) for a blank default tenant mapping and safe repair binds it, without trusting HTTP_HOST, overwriting a non-empty mapping, displacing another tenant or weakening demo.oxyfit.app exclusivity",
+        "Malformed, reserved and unconfigured hosts remain rejected with 400 Unrecognized host"
+      ]
+    },
+    {
       "version": "2.4.0",
       "releasedAt": "2027-01-02T11:52:05Z",
       "title": "Installation, authentication, performance and dark theme",

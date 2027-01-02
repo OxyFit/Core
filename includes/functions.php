@@ -1851,6 +1851,169 @@ function oxyfitNormalizeRequestHost($host = null) {
     return rtrim($hostOnly, '.');
 }
 
+/**
+ * Extract a strict hostname from an explicitly configured deployment origin
+ * (persisted appBaseUrl or canonical OXYFIT_SITE_URL / APP_URL). Returns '' for
+ * malformed, credentialed, query/fragment-bearing or non-HTTP(S) URLs. This
+ * never reads the request Host header.
+ */
+function oxyfitConfiguredHostFromUrl(string $url): string {
+    $raw = trim($url);
+    if ($raw === '' || strpos($raw, '://') === false) return '';
+    $parts = @parse_url($raw);
+    if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) return '';
+    $scheme = strtolower((string)$parts['scheme']);
+    if ($scheme !== 'http' && $scheme !== 'https') return '';
+    if (isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) return '';
+    if (isset($parts['port']) && ((int)$parts['port'] < 1 || (int)$parts['port'] > 65535)) return '';
+    return oxyfitNormalizeRequestHost((string)$parts['host']);
+}
+
+/**
+ * Explicitly configured deployment origins: canonical OXYFIT_SITE_URL / APP_URL
+ * environment values plus the persisted Application Base URL (appBaseUrl).
+ */
+function oxyfitConfiguredDeploymentOrigins(?PDO $db = null): array {
+    $urls = [];
+    foreach (['OXYFIT_SITE_URL', 'APP_URL'] as $envKey) {
+        $envUrl = getenv($envKey);
+        if ($envUrl !== false && trim((string)$envUrl) !== '') {
+            $urls[] = trim((string)$envUrl);
+        }
+    }
+    $db = $db ?: (function_exists('getDB') ? getDB() : null);
+    if ($db instanceof PDO) {
+        try {
+            $val = $db->query("SELECT `value` FROM config WHERE `key` = 'appBaseUrl' LIMIT 1")->fetchColumn();
+            if (is_string($val) && trim($val) !== '') $urls[] = trim($val);
+        } catch (Throwable $e) {}
+    }
+    return array_values(array_unique($urls));
+}
+
+/** Hostnames derived from the explicitly configured deployment origins. */
+function oxyfitConfiguredDeploymentHosts(?PDO $db = null): array {
+    $hosts = [];
+    foreach (oxyfitConfiguredDeploymentOrigins($db) as $url) {
+        $host = oxyfitConfiguredHostFromUrl($url);
+        if ($host !== '') $hosts[$host] = true;
+    }
+    return array_keys($hosts);
+}
+
+/**
+ * Whether an explicitly configured deployment origin is exactly the canonical
+ * HTTPS demo origin. This is the persisted evidence of an explicitly confirmed
+ * "Is this a demo?" setup; a bare host match is never enough for demo.oxyfit.app.
+ */
+function oxyfitConfiguredDemoOrigin(?PDO $db = null): bool {
+    $domain = oxyfitDomainConfig();
+    $demoHost = strtolower((string)($domain['demoHost'] ?? 'demo.oxyfit.app'));
+    if ($demoHost === '') return false;
+    $db = $db ?: (function_exists('getDB') ? getDB() : null);
+    if (!$db instanceof PDO) return false;
+    try {
+        $val = $db->query("SELECT `value` FROM config WHERE `key` = 'appBaseUrl' LIMIT 1")->fetchColumn();
+    } catch (Throwable $e) {
+        return false;
+    }
+    if (!is_string($val) || trim($val) === '') return false;
+    $parts = @parse_url(trim($val));
+    if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) return false;
+    if (strtolower((string)$parts['scheme']) !== 'https') return false;
+    if (isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['query']) || isset($parts['fragment'])) return false;
+    if (strtolower((string)$parts['host']) !== $demoHost) return false;
+    $path = (string)($parts['path'] ?? '');
+    if ($path !== '' && $path !== '/') return false;
+    return true;
+}
+
+/**
+ * Resolve the active default tenant for an explicitly configured deployment host
+ * when its domain mapping is blank or already equal. A blank default domain is
+ * safely bound to that configured host. Non-default mappings, inactive accounts
+ * and reserved hosts are never touched; demo.oxyfit.app requires allowDemo plus
+ * an exact configured demo origin.
+ */
+function oxyfitResolveConfiguredDefaultTenantHost(?PDO $db, string $host, bool $allowDemo = false): ?string {
+    if (!$db instanceof PDO) return null;
+    $host = oxyfitNormalizeRequestHost($host);
+    if ($host === '') return null;
+    $domain = oxyfitDomainConfig();
+    $demoHost = strtolower((string)($domain['demoHost'] ?? 'demo.oxyfit.app'));
+    if ($host === $demoHost && !$allowDemo) return null;
+    $class = oxyfitDomainClassifyHost($host);
+    $kind = (string)($class['kind'] ?? 'unknown');
+    if (in_array($kind, ['local', 'public', 'public_legacy', 'docs', 'docs_legacy', 'legal', 'app'], true)) return null;
+    try {
+        $stmt = $db->prepare("SELECT id, domain FROM institutions WHERE id = 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' LIMIT 1");
+        $stmt->execute();
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) return null;
+        $bound = strtolower(trim((string)($row['domain'] ?? '')));
+        if ($bound === $host) return 'inst_default';
+        if ($bound !== '') return null;
+        // Never bind the default tenant to a host already owned by another
+        // active tenant (exact domain or www./apex alternate), or to a platform
+        // tenant label owned by another active tenant's code or id.
+        $altHost = strpos($host, 'www.') === 0 ? substr($host, 4) : 'www.' . $host;
+        $owner = $db->prepare("SELECT id FROM institutions WHERE LOWER(COALESCE(id, '')) <> 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(TRIM(COALESCE(domain, ''))) = ? OR LOWER(TRIM(COALESCE(domain, ''))) = ?) LIMIT 1");
+        $owner->execute([$host, $altHost]);
+        if ($owner->fetchColumn()) return null;
+        if ($kind === 'tenant_candidate') {
+            $label = '';
+            foreach (oxyfitPlatformDomainList() as $platform) {
+                $suffix = '.' . $platform;
+                if (substr($host, -strlen($suffix)) === $suffix) {
+                    $candidate = substr($host, 0, -strlen($suffix));
+                    if ($candidate !== '' && strpos($candidate, '.') === false) {
+                        $label = $candidate;
+                        break;
+                    }
+                }
+            }
+            if ($label !== '') {
+                $ownerLabel = $db->prepare("SELECT id FROM institutions WHERE LOWER(COALESCE(id, '')) <> 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' AND (LOWER(COALESCE(id, '')) = ? OR LOWER(TRIM(COALESCE(code, ''))) = ?) LIMIT 1");
+                $ownerLabel->execute([$label, $label]);
+                if ($ownerLabel->fetchColumn()) return null;
+            }
+        }
+        $upd = $db->prepare("UPDATE institutions SET domain = ?, updatedAt = ? WHERE id = 'inst_default' AND LOWER(COALESCE(status, 'active')) = 'active' AND (domain IS NULL OR TRIM(domain) = '')");
+        $upd->execute([$host, date('c')]);
+        if ($upd->rowCount() > 0) return 'inst_default';
+        // Re-read after a concurrent update or a read-only database failure.
+        $stmt->execute();
+        $row2 = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row2)) return null;
+        $bound2 = strtolower(trim((string)($row2['domain'] ?? '')));
+        if ($bound2 === '' || $bound2 === $host) return 'inst_default';
+        return null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Bind the active default tenant to its explicitly configured deployment origin
+ * (used by safe repair) when the default domain mapping is blank. Never touches
+ * a non-empty mapping, reserved/local host or demo host without an exact
+ * canonical demo origin. Returns the configured host that now resolves, or ''.
+ */
+function oxyfitRepairConfiguredDefaultHost(?PDO $db): string {
+    if (!$db instanceof PDO) return '';
+    $domain = oxyfitDomainConfig();
+    $demoHost = strtolower((string)($domain['demoHost'] ?? 'demo.oxyfit.app'));
+    $demoOrigin = oxyfitConfiguredDemoOrigin($db);
+    foreach (oxyfitConfiguredDeploymentOrigins($db) as $origin) {
+        $host = oxyfitConfiguredHostFromUrl($origin);
+        if ($host === '') continue;
+        if ($host === $demoHost && !$demoOrigin) continue;
+        $resolved = oxyfitResolveConfiguredDefaultTenantHost($db, $host, $host === $demoHost);
+        if ($resolved === 'inst_default') return $host;
+    }
+    return '';
+}
+
 /** Configured platform domains (base + public + docs + app + env overrides). */
 function oxyfitPlatformDomainList(): array {
     $c = oxyfitDomainConfig();
@@ -2008,6 +2171,21 @@ function oxyfitResolveHostContext(?PDO $db = null, $host = null): array {
                     }
                     $id = $stmt2->fetchColumn();
                     if ($id) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => (string)$id]);
+                }
+            }
+
+            // Explicitly configured deployment origin (persisted appBaseUrl or
+            // canonical OXYFIT_SITE_URL / APP_URL). Only the active default tenant
+            // with a blank or matching domain resolves; another tenant mapping is
+            // never displaced and arbitrary request hosts stay unknown.
+            if (in_array($reserved, ['unknown', 'tenant_candidate'], true)) {
+                $configuredHosts = oxyfitConfiguredDeploymentHosts($db);
+                if (!empty($configuredHosts) && in_array($normalized, $configuredHosts, true)) {
+                    $allowDemo = $isDemoHost ? oxyfitConfiguredDemoOrigin($db) : true;
+                    if ($allowDemo) {
+                        $defaultId = oxyfitResolveConfiguredDefaultTenantHost($db, $normalized, $isDemoHost);
+                        if ($defaultId) return array_merge($ctx, ['kind' => 'tenant', 'institutionId' => $defaultId]);
+                    }
                 }
             }
         } catch (Throwable $e) {}

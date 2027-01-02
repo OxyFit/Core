@@ -30,7 +30,7 @@ Open items that need an owner decision or operator action (details in sections 4
 
 - **SEC-20 (High):** two historical default passwords (ROOT and platform administrator) are in the public Core Git history (commit `6b5492edc7`, value fingerprints `912ba7aeefeb`, `7060c4640fd2`). Removing them from the latest commit does not make them safe. Any deployment that ever used them must rotate; a history rewrite needs your authorisation.
 - **SEC-21 (High) — FIXED AND VERIFIED on 2027-01-02:** MFA was optional for ROOT and administrators. Enrolment is now mandatory for privileged accounts outside local development (section 6a).
-- **SEC-34 to SEC-39 (Core 2.4.0, 2027-01-02):**
+- **SEC-34 to SEC-39 (Core 2.4.0–2.4.1, 2027-01-02):**
   - The setup wizard no longer collects the ROOT password.
   - New MySQL/MariaDB installations use a least-privilege application database account.
   - Clean reset enforces the password policy.
@@ -185,7 +185,7 @@ Values are identified by the first 12 hex characters of their SHA-256 only; they
 - **Status:** FIXED AND VERIFIED
 - **Problem:** six actions showed success without checking `res.ok`, including the ROOT institution-context switch, which changed the client's context even when the API refused. The server was always authoritative, so no authorization was bypassed, but the UI misrepresented refused actions. Details: `docs/DEEP_CLEAN_REPORT.md` DC-04.
 
-## 6c. Installation, authentication and performance pass (Core 2.4.0)
+## 6c. Installation, authentication and performance pass (Core 2.4.0–2.4.1)
 
 ### SEC-34 — The setup wizard collected the platform ROOT password
 - **Status:** FIXED AND VERIFIED
@@ -218,13 +218,12 @@ Values are identified by the first 12 hex characters of their SHA-256 only; they
 - **Fix:** supplied passwords now go through the full password policy.
 - **Tests:** `test_deployment_engine.php` (249/0).
 
-### SEC-37 — Theme cookie reflected into the page
-- **Status:** FIXED AND VERIFIED (preventive)
+### SEC-37 — Theme cookie is ignored (light-only interface)
+- **Status:** FIXED AND VERIFIED
 - **Control:**
-  - `index.php` accepts only `light`, `dark` or `system` from the `oxyfit_theme` cookie before writing it into `data-theme`. Any other value renders `light`.
-  - The cookie carries no identity and is readable by scripts by design.
-  - No inline script was added, and the Content Security Policy is unchanged.
-- **Tests:** `test_dark_theme.php` sends a hostile cookie value and confirms it is neither reflected nor applied.
+  - `index.php` renders a fixed `<html class="light" data-theme="light">` and never reads `oxyfit_theme`; the theme cookie, theme controls, dark stylesheet and OS-preference switching are removed.
+  - No cookie value can alter the rendered theme or be reflected into the page, and the Content Security Policy is unchanged.
+- **Tests:** `test_dark_theme.php` sends stored Light/Dark/System and hostile cookie values and confirms the page stays light, loads no dark stylesheet and never reflects the value.
 
 ### SEC-38 — Availability: SQLite "database is locked" under parallel sign-ins
 - **Status:** FIXED AND VERIFIED

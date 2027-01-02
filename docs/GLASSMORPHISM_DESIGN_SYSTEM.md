@@ -54,10 +54,11 @@ Loaded last, after the Tailwind build, so its targeted rules are not reset by ut
 
 ## 4. Themes
 
-### GL-01 — Dark theme
-- **Status:** NOT APPLICABLE (not in the existing architecture)
-- **Evidence:** no theme switch, no `prefers-color-scheme` rules and no dark tokens exist in the Core application. Styles are spread across `styles.css`, `enterprise.css`, `app-shell.css` and the Tailwind build, with hard-coded light colours.
-- **Note:** the brief asks for light and dark themes "if the existing application architecture supports them". It does not. A dark theme needs every hard-coded colour moved to tokens first; that is a separate project. The new glass tokens are named by role (surface, border, text), not by colour, so they can be given dark values later.
+### GL-01 — Light-only theme
+- **Status:** FIXED AND VERIFIED
+- **Requirement:** keep the Core interface light-only by default and in every session.
+- **Implementation:** the Core interface renders a fixed `<html class="light" data-theme="light">`; there is no theme switch, stored appearance cookie, dark stylesheet, generated dark layer or `prefers-color-scheme` rule. Styles remain spread across `styles.css`, `enterprise.css`, `app-shell.css`, the glass layer and the Tailwind build, with hard-coded light colours. Brand dark logo assets and the `--oxy-brand-dark` ink token are brand assets, not a UI theme.
+- **Evidence:** `tests/test_dark_theme.php`, `tests/browser_smoke.mjs` and `tests/glass_visual_qa.mjs`.
 
 ## 5. Changes to existing rules
 
