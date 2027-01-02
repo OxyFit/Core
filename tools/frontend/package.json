@@ -4,7 +4,7 @@
   "description": "Build-time only: compiles Tailwind CSS and vendors browser libraries into assets/vendor. Production hosting serves the committed output and needs no Node.js.",
   "scripts": {
     "build": "npm run build:css && npm run vendor",
-    "build:css": "tailwindcss -c tailwind.app.config.js -i tailwind.input.css -o ../../assets/vendor/tailwind-app.css --minify && tailwindcss -c tailwind.public.config.js -i tailwind.input.css -o ../../assets/vendor/tailwind-public.css --minify",
+    "build:css": "tailwindcss -c tailwind.app.config.js -i tailwind.input.css -o ../../assets/vendor/tailwind-app.css --minify && tailwindcss -c tailwind.public.config.js -i tailwind.input.css -o ../../assets/vendor/tailwind-public.css --minify && node dark-theme.mjs",
     "vendor": "node vendor.mjs"
   },
   "devDependencies": {

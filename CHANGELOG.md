@@ -3,6 +3,43 @@
 All four OxyFit projects are versioned independently and grouped by a shared ecosystem release identifier.
 Compatibility details are published at https://docs.oxyfit.org/release-compatibility.
 
+## [2.4.0] — 2027-01-02 (ecosystem 2027.01.02)
+
+### Installation, authentication, performance and dark theme
+- **Setup wizard:** no longer asks for a platform ROOT password. That step was also where the "development password cannot be used" error came from.
+  - ROOT is provisioned from `OXYFIT_ROOT_PASSWORD` when it is set and is not a known development value. Otherwise ROOT gets a generated one-time password.
+  - ROOT must change its password at first sign-in in either case.
+  - The wizard sets only the tenant administrator (`admin`), validated against the full password policy.
+  - A stale `root_password` field in a posted form is ignored.
+  - Recovery: `php scripts/provision_accounts.php --force` with `OXYFIT_ROOT_PASSWORD` set.
+- **Database account:**
+  - On MySQL/MariaDB, when the installer connects with an account that can create users, it creates a dedicated `oxyfit_app_…` account with data and additive-migration privileges on the OxyFit database only.
+  - It verifies the new account, then stores that account in `config/database.php` instead of the administrator login. If verification fails, the half-created account is removed.
+  - When the supplied account cannot create users, it is kept and nothing is created.
+  - New `includes/db_accounts.php`.
+- **Clean reset:** supplied ROOT and administrator passwords must meet the full password policy. Previously only an 8-character minimum was enforced.
+- **Performance** (see `docs/PERFORMANCE_REPORT.md`):
+  - `router.php` serves static files with `ETag`/`Last-Modified` and `304` responses. Files with the build's `?v=` parameter get `immutable` caching, so a returning sign-in transfers about 0.6 MB instead of 11 MB.
+  - `jsQR`, `html2canvas` and `html2pdf` load on demand, with unchanged SRI hashes.
+  - First-visit JavaScript fell from 6.2 MB to 1.7 MB.
+- **SQLite concurrency:**
+  - Single-row reads no longer hold the connection's WAL snapshot open. Parallel sign-ins used to fail with "database is locked" (80 of 80 in a stress test) and now succeed (200 of 200).
+  - A non-blocking lock (`GET_LOCK` or `flock`) lets only one PHP worker run request-time migrations after an update.
+  - Migration seed steps are no longer skipped under concurrent traffic.
+- **Sign-in:** submitting before the login form token had loaded (autofill + Enter) now fetches the token and signs in, instead of showing "Your session expired".
+- **Shell and theme:**
+  - The sidebar starts as a compact icon rail at every width. It expands over the content on hover or keyboard focus, and the menu button pins it.
+  - New Light, Dark and System appearance. It is chosen from a header toggle (desktop and mobile) and the profile menu, stored in a cookie, and rendered on `<html data-theme>` by the server, so the page never flashes the other theme.
+  - `assets/oxyfit-dark.css` is generated from the existing stylesheets by `tools/frontend/dark-theme.mjs`. Brand red, saturated fills, the printable ID card and email previews are unchanged.
+- **Tests:**
+  - new `tests/test_setup_mysql_account.php` and `tests/test_db_accounts.php` (MySQL 8 and MariaDB 10.6);
+  - new `tests/test_sqlite_concurrency.php`;
+  - new `tests/test_dark_theme.php`;
+  - `tests/glass_visual_qa.mjs` now also checks the dark theme and the System preference at all 8 viewports;
+  - `tests/browser_smoke.mjs` covers the theme toggle and early sign-in submission;
+  - setup wizard suites updated for the ROOT-less wizard;
+  - new benchmark `tools/perf/page_load_bench.mjs`.
+
 ## [2.3.0] — 2027-01-02 (ecosystem 2027.01.02)
 
 ### Deep clean, database integrity and glass design system

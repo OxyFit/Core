@@ -1,12 +1,15 @@
 {
-  "version": "2.3.0",
-  "releasedAt": "2027-01-02T08:07:15Z",
-  "title": "Deep clean, database integrity and glass design system",
+  "version": "2.4.0",
+  "releasedAt": "2027-01-02T11:52:05Z",
+  "title": "Installation, authentication, performance and dark theme",
   "updates": [
-    "Glass design layer on brand tokens with solid dense surfaces and accessibility fallbacks",
-    "31 tenant hot-path indexes through the existing schema sync; read-only integrity report",
-    "Actions no longer report success when the server refused; no fabricated HQ branch or 100% email rate",
-    "Verified-unused PHP and JavaScript helpers removed",
-    "Branded emails no longer block on DNS for footer and legal links"
+    "Setup wizard no longer asks for a platform ROOT password; ROOT is provisioned from OXYFIT_ROOT_PASSWORD or a one-time password and must change it at first sign-in",
+    "On MySQL/MariaDB the installer creates a dedicated least-privilege application database account instead of storing the administrator account",
+    "Clean reset enforces the full password policy for supplied ROOT and administrator passwords",
+    "Static files are cached with ETag and long-lived versioned caching on the local router; returning visits transfer about 0.6 MB instead of 11 MB",
+    "QR scanner, screenshot and PDF libraries load on demand",
+    "Parallel sign-ins on SQLite no longer fail with database is locked; only one worker runs request-time migrations",
+    "Sign-in submitted before the form token loaded now completes instead of reporting an expired session",
+    "Compact sidebar rail by default; Light, Dark and System appearance rendered server-side"
   ]
 }

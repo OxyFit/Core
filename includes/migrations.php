@@ -815,7 +815,7 @@ function oxyfitEnsureIndexes(PDO $pdo, string $driver, array $indexes): array {
             if (!oxyfitIndexColumnsPresent($pdo, $driver, $table, $cols)) continue;
             $exists = false;
             if ($driver === 'sqlite') {
-                $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?");
+                $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ? LIMIT 1");
                 $stmt->execute([$name, $table]);
                 $exists = (bool)$stmt->fetchColumn();
                 if (!$exists) {
@@ -861,7 +861,7 @@ function oxyfitMissingIndexes(PDO $pdo, string $driver, array $indexes): array {
     foreach ($indexes as [$table, $name, $cols]) {
         if (!oxyfitIndexColumnsPresent($pdo, $driver, $table, $cols)) continue;
         if ($driver === 'sqlite') {
-            $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?");
+            $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ? LIMIT 1");
             $stmt->execute([$name, $table]);
             $ok = (bool)$stmt->fetchColumn();
         } else {
@@ -1594,7 +1594,7 @@ function seedDefaultSystemData(PDO $pdo) {
             return $out;
         };
         foreach (['rbac_policies', 'rbac_granular_matrix'] as $cfgKey) {
-            $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ?");
+            $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ? LIMIT 1");
             $sel->execute([$cfgKey]);
             $rawVal = $sel->fetchColumn();
             if ($rawVal === false || $rawVal === null || $rawVal === '') continue;
@@ -1671,7 +1671,7 @@ function seedDefaultSystemData(PDO $pdo) {
             if ($changed) $updPolicy->execute([json_encode($perms), $now, $row['id']]);
         }
         foreach (['rbac_granular_matrix', 'rbac_policies'] as $cfgKey) {
-            $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ?");
+            $sel = $pdo->prepare("SELECT `value` FROM config WHERE `key` = ? LIMIT 1");
             $sel->execute([$cfgKey]);
             $decoded = json_decode((string)$sel->fetchColumn(), true);
             if (!is_array($decoded)) continue;

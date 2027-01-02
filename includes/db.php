@@ -11,6 +11,36 @@ require_once __DIR__ . '/migrations.php';
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/services/identifiers.php';
 
+/**
+ * SQLite keeps a connection's WAL read snapshot open until a SELECT is stepped to its end or reset. A
+ * single-row lookup that is fetched once and kept in a variable therefore pins the snapshot, and when
+ * another process commits meanwhile the connection's next write fails instantly with "database is
+ * locked" (busy_timeout does not apply to a stale snapshot). A query ending in LIMIT 1, or a bare
+ * aggregate without GROUP BY, cannot return a second row, so its cursor is closed once that row is read.
+ */
+class OxyfitSqliteStatement extends PDOStatement {
+    protected function __construct() {}
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed {
+        $row = parent::fetch($mode, $cursorOrientation, $cursorOffset);
+        if ($this->returnsAtMostOneRow()) $this->closeCursor();
+        return $row;
+    }
+
+    public function fetchColumn(int $column = 0): mixed {
+        $value = parent::fetchColumn($column);
+        if ($this->returnsAtMostOneRow()) $this->closeCursor();
+        return $value;
+    }
+
+    private function returnsAtMostOneRow(): bool {
+        $sql = $this->queryString;
+        if (preg_match('/\bLIMIT\s+1\s*;?\s*$/i', $sql)) return true;
+        return preg_match('/^\s*SELECT\s+(COALESCE\s*\(\s*)?(COUNT|SUM|TOTAL|MIN|MAX|AVG)\s*\(/i', $sql)
+            && !preg_match('/\b(GROUP\s+BY|UNION)\b|\bOVER\s*\(/i', $sql);
+    }
+}
+
 function getDbLastError() {
     global $__oxyfit_db_last_error;
     return $__oxyfit_db_last_error ?? null;
@@ -88,6 +118,38 @@ function oxyfitSchemaMigrationRecord(PDO $pdo): void {
     }
 }
 
+/**
+ * Non-blocking cross-process guard so that only one PHP worker runs request-time migrations after a
+ * deployment; the others serve the request without migrating instead of colliding on write locks.
+ * Returns a release callback, or null when another process holds the lock.
+ */
+function oxyfitAcquireMigrationLock(PDO $pdo): ?callable {
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        try {
+            $name = 'oxyfit_migrate_' . substr(hash('sha256', (string)$pdo->query('SELECT DATABASE()')->fetchColumn()), 0, 16);
+            $got = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+            $got->execute([$name]);
+            if ((int)$got->fetchColumn() !== 1) return null;
+            return static function () use ($pdo, $name) {
+                try { $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$name]); } catch (Throwable $e) {}
+            };
+        } catch (Throwable $e) {
+            return static function () {};
+        }
+    }
+    $path = (defined('SQLITE_FILE') ? SQLITE_FILE : (__DIR__ . '/../oxyfit_manager.sqlite')) . '.migrate.lock';
+    $fh = @fopen($path, 'c');
+    if (!$fh) return static function () {};
+    if (!flock($fh, LOCK_EX | LOCK_NB)) {
+        fclose($fh);
+        return null;
+    }
+    return static function () use ($fh) {
+        flock($fh, LOCK_UN);
+        fclose($fh);
+    };
+}
+
 function getDB($forceReconnect = false) {
     static $pdo = null;
     static $migrated = false;
@@ -140,6 +202,7 @@ function getDB($forceReconnect = false) {
             $pdo->exec('PRAGMA journal_mode = WAL;');
             $pdo->exec('PRAGMA foreign_keys = ON;');
             $pdo->exec('PRAGMA busy_timeout = 5000;');
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [OxyfitSqliteStatement::class]);
             // A deferred transaction that reads before writing fails instantly with "database is locked" when
             // another writer commits first; busy_timeout does not apply. IMMEDIATE takes the write lock up front
             // so concurrent writers queue instead. Requires PHP 8.4+; older PHP keeps deferred transactions.
@@ -157,7 +220,10 @@ function getDB($forceReconnect = false) {
     // 3. Run idempotent migrations & seed when this build's schema has not been applied yet
     if ($pdo !== null && !$migrated) {
         $migrated = true;
-        if (!oxyfitAutoMigrationsSuppressed() && oxyfitSchemaMigrationDue($pdo)) {
+        $releaseMigrationLock = null;
+        if (!oxyfitAutoMigrationsSuppressed() && oxyfitSchemaMigrationDue($pdo)
+            && ($releaseMigrationLock = oxyfitAcquireMigrationLock($pdo)) !== null
+            && oxyfitSchemaMigrationDue($pdo)) {
             try {
                 runDatabaseMigrations($pdo);
                 oxyfitSchemaMigrationRecord($pdo);
@@ -168,6 +234,7 @@ function getDB($forceReconnect = false) {
                 error_log('[DB Migration Error] ' . $me->getMessage());
             }
         }
+        if ($releaseMigrationLock) $releaseMigrationLock();
     }
 
     return $pdo;

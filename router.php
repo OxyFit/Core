@@ -228,6 +228,27 @@ if ($uri === '/form.php' || preg_match('#^/forms/([A-Za-z0-9_\-]+)\.php$#', $uri
     exit;
 }
 
+// Static assets on the local server: build-versioned URLs (?v=) are immutable, everything else
+// revalidates by ETag, so a signed-in reload does not download every script and image again.
+$staticTypes = ['css' => 'text/css; charset=UTF-8', 'js' => 'application/javascript; charset=UTF-8', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'gif' => 'image/gif', 'ico' => 'image/x-icon', 'woff' => 'font/woff', 'woff2' => 'font/woff2'];
+$staticExt = strtolower(pathinfo($uri, PATHINFO_EXTENSION));
+if ($isReadRequest && isset($staticTypes[$staticExt]) && strpos($uri, '..') === false && is_file(__DIR__ . $uri)) {
+    $staticFile = __DIR__ . $uri;
+    $staticEtag = '"' . dechex((int)filemtime($staticFile)) . '-' . dechex((int)filesize($staticFile)) . '"';
+    header('Content-Type: ' . $staticTypes[$staticExt]);
+    header('X-Content-Type-Options: nosniff');
+    header('ETag: ' . $staticEtag);
+    header('Last-Modified: ' . gmdate('D, d M Y H:i:s', (int)filemtime($staticFile)) . ' GMT');
+    header(isset($_GET['v']) && $_GET['v'] !== '' ? 'Cache-Control: public, max-age=31536000, immutable' : 'Cache-Control: no-cache');
+    if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $staticEtag) {
+        http_response_code(304);
+        exit;
+    }
+    header('Content-Length: ' . filesize($staticFile));
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') readfile($staticFile);
+    exit;
+}
+
 if ($uri !== '/' && file_exists(__DIR__ . $uri) && !is_dir(__DIR__ . $uri)) {
     return false;
 }

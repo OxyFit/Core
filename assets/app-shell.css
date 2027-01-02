@@ -194,6 +194,14 @@
 .oxy-profile-menu-item .material-symbols-outlined { font-size: 18px; color: #64748b; }
 .oxy-profile-menu-item.is-danger { color: #be123c; border-top: 1px solid #f1f5f9; border-radius: 0 0 8px 8px; margin-top: 0.25rem; }
 .oxy-profile-menu-item.is-danger .material-symbols-outlined { color: #be123c; }
+.oxy-theme-choice { padding: 0.45rem 0.65rem 0.55rem; border-top: 1px solid #f1f5f9; margin-top: 0.25rem; }
+.oxy-theme-choice-label { display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 0.35rem; }
+.oxy-theme-choice-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; background: #f1f5f9; border-radius: 8px; }
+.oxy-theme-choice-options button { display: flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0.35rem 0.25rem; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: #475569; }
+.oxy-theme-choice-options button .material-symbols-outlined { font-size: 15px; }
+.oxy-theme-choice-options button:hover { color: #0f172b; }
+.oxy-theme-choice-options button[aria-pressed="true"] { background: #ffffff; color: #0f172b; box-shadow: 0 1px 2px rgba(15, 23, 43, 0.12); }
+.oxy-theme-choice-options button:focus-visible { outline: 2px solid var(--oxy-brand, #DA092D); outline-offset: 1px; }
 
 .oxy-popover {
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 70; width: 300px; max-width: calc(100vw - 24px);

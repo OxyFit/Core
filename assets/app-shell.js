@@ -214,9 +214,8 @@
 
   /* Sidebar rail: pinned (expanded in the layout) or an icon rail whose panel expands over the
    * content on hover, keyboard focus or the menu button. The choice is remembered per user;
-   * without one, wide screens start pinned and narrower ones start as a rail. */
+   * without one, the sidebar starts as a compact rail at every width. */
   var railTimer = null;
-  var wideQuery = window.matchMedia('(min-width: 1280px)');
   var hoverQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
   function sidebarEl() { return document.getElementById('desktop-sidebar'); }
   function pinKey() { return 'oxyfit_sidebar_pinned:' + userKey(); }
@@ -238,7 +237,7 @@
     var sb = sidebarEl();
     if (!sb) return;
     var pref = storedPin();
-    var pinned = pref === null ? wideQuery.matches : pref;
+    var pinned = pref === true;
     if (pinned) { sb.removeAttribute('data-rail'); sb.removeAttribute('data-open'); }
     else sb.setAttribute('data-rail', '1');
     syncPinButton();
@@ -284,8 +283,6 @@
       }
     });
     document.addEventListener('pointerdown', function (e) { if (isRail() && !sb.contains(e.target)) setRailOpen(false); });
-    var onWidth = function () { if (storedPin() === null) applyRail(); };
-    if (wideQuery.addEventListener) wideQuery.addEventListener('change', onWidth); else if (wideQuery.addListener) wideQuery.addListener(onWidth);
   }
 
   /** Visible, authorised navigation entries of the active sidebar host (used by search and the mobile sheet). */
@@ -1132,8 +1129,44 @@
     if (mob) mob.setAttribute('placeholder', 'Search…');
   }
 
+  /* Appearance: light, dark or system. Stored in a cookie so the server renders <html data-theme> and the
+   * page never flashes the other theme; the header button flips between light and dark. */
+  var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  function themeChoice() {
+    var t = document.documentElement.getAttribute('data-theme');
+    return t === 'dark' || t === 'system' ? t : 'light';
+  }
+  function themeIsDark() { var t = themeChoice(); return t === 'dark' || (t === 'system' && darkQuery.matches); }
+  function syncThemeControls() {
+    var dark = themeIsDark(), choice = themeChoice();
+    var label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+    $$('[data-theme-toggle]').forEach(function (b) {
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      var ic = b.querySelector('.material-symbols-outlined');
+      if (ic) ic.textContent = dark ? 'light_mode' : 'dark_mode';
+    });
+    $$('[data-theme-choice]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-theme-choice') === choice ? 'true' : 'false'); });
+  }
+  function setTheme(choice) {
+    document.documentElement.setAttribute('data-theme', choice);
+    document.cookie = 'oxyfit_theme=' + choice + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    syncThemeControls();
+  }
+  function setupTheme() {
+    $$('[data-theme-toggle]').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.preventDefault(); setTheme(themeIsDark() ? 'light' : 'dark'); });
+    });
+    $$('[data-theme-choice]').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); setTheme(b.getAttribute('data-theme-choice')); });
+    });
+    if (darkQuery.addEventListener) darkQuery.addEventListener('change', syncThemeControls); else if (darkQuery.addListener) darkQuery.addListener(syncThemeControls);
+    syncThemeControls();
+  }
+
   function init() {
     if (!document.getElementById('app-wrapper')) return;
+    setupTheme();
     setupHeader();
     setupRail();
     wrap('applyRolePermissions', function () { organizeSidebar(); onRoleChange(); });

@@ -863,7 +863,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     $provision = [
         'rootName' => $reservedResetDefaults['root']['name'],
         'rootEmail' => trim((string)($_POST['reset_root_email'] ?? '')),
-        'rootPassword' => (string)($_POST['reset_root_pass'] ?? ''),
+        'rootPassword' => '',
         'adminName' => $reservedResetDefaults['admin']['name'],
         'adminEmail' => trim((string)($_POST['reset_admin_email'] ?? '')) ?: $reservedResetDefaults['admin']['email'],
         'adminPassword' => (string)($_POST['reset_admin_pass'] ?? ''),
@@ -881,15 +881,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'clean_reset') {
     if ($provision['adminEmail'] !== '' && !filter_var($provision['adminEmail'], FILTER_VALIDATE_EMAIL)) {
         setup_action_json(['success' => false, 'error' => 'Enter a valid organisation administrator email address or leave it blank.'], 400);
     }
-    if ($provision['rootPassword'] !== '' && strlen($provision['rootPassword']) < 8) {
-        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to use the platform default password).'], 400);
-    }
-    if ($provision['adminPassword'] !== '' && strlen($provision['adminPassword']) < 8) {
-        setup_action_json(['success' => false, 'error' => 'Administrator password must be at least 8 characters long (or leave blank to generate a temporary password).'], 400);
-    }
-    foreach (['rootPassword', 'adminPassword'] as $pwKey) {
-        if ($provision[$pwKey] !== '' && oxyfitIsKnownDevDefaultPassword($provision[$pwKey])) {
-            setup_action_json(['success' => false, 'error' => 'A development password cannot be used for a built-in account. Choose a different password.'], 400);
+    if ($provision['adminPassword'] !== '') {
+        require_once __DIR__ . '/includes/security_policy.php';
+        $resetAdminPolicy = validatePasswordAgainstPolicy($provision['adminPassword'], ['username' => 'admin', 'email' => $provision['adminEmail'], 'policy' => oxyfitDefaultPasswordPolicy()]);
+        if (empty($resetAdminPolicy['valid'])) {
+            setup_action_json(['success' => false, 'error' => 'Administrator password: ' . (string)$resetAdminPolicy['error'] . ' Leave it blank to generate a one-time password.'], 400);
         }
     }
     if ($provision['appBaseUrl'] !== '' && function_exists('oxyfitValidateSetupHost')) {
@@ -1536,17 +1532,21 @@ $setupEnvPass = static function (string $key): string {
     $v = (string)getEnvCredential($key);
     return ($v !== '' && !oxyfitIsKnownDevDefaultPassword($v)) ? $v : oxyfitGenerateInitialPassword();
 };
-$rootPass = $setupEnvPass('OXYFIT_ROOT_PASSWORD');
+// Platform ROOT is provisioned separately from the tenant installation: the installer is never
+// asked for its password. It comes from the protected OXYFIT_ROOT_PASSWORD environment value or
+// is generated, is delivered only through the one-time credentials download when generated, and
+// must be changed at first sign-in either way.
+$rootEnvPass = (string)getEnvCredential('OXYFIT_ROOT_PASSWORD');
+$rootPassFromEnv = $rootEnvPass !== '' && !oxyfitIsKnownDevDefaultPassword($rootEnvPass);
+$rootPass = $rootPassFromEnv ? $rootEnvPass : oxyfitGenerateInitialPassword();
+unset($rootEnvPass);
 $adminName = $reservedDefaults['admin']['name'];
 $adminEmail = $reservedDefaults['admin']['email'];
 $adminPass = $setupEnvPass('OXYFIT_ADMIN_PASSWORD');
-// Administrator step: either the installer sets both passwords now, or one-time passwords are
-// generated and delivered through the credentials download (changed at first sign-in).
+// Administrator step: either the installer sets the administrator password now, or a one-time
+// password is generated and delivered through the credentials download (changed at first sign-in).
 $accountMode = (($_POST['account_mode'] ?? '') === 'set') ? 'set' : 'generate';
-$postedRootEmail = trim((string)($_POST['root_email'] ?? ''));
 $postedAdminEmail = trim((string)($_POST['admin_email'] ?? ''));
-$postedRootPass = (string)($_POST['root_password'] ?? '');
-$postedRootPass2 = (string)($_POST['root_password_confirm'] ?? '');
 $postedAdminPass = (string)($_POST['admin_password'] ?? '');
 $postedAdminPass2 = (string)($_POST['admin_password_confirm'] ?? '');
 // Organization step. Category defaults apply; modules can be refined later in Administration.
@@ -1589,30 +1589,24 @@ if ($orgName === '') $orgName = $appTitle !== '' ? $appTitle : 'OxyFit';
 $accountError = '';
 if ($accountMode === 'set') {
     require_once __DIR__ . '/includes/security_policy.php';
-    if ($postedRootEmail !== '' && !filter_var($postedRootEmail, FILTER_VALIDATE_EMAIL)) {
-        $accountError = 'Enter a valid email address for the platform administrator (ROOT).';
-    } elseif ($postedAdminEmail !== '' && !filter_var($postedAdminEmail, FILTER_VALIDATE_EMAIL)) {
+    if ($postedAdminEmail !== '' && !filter_var($postedAdminEmail, FILTER_VALIDATE_EMAIL)) {
         $accountError = 'Enter a valid email address for the administrator.';
-    } elseif ($postedRootPass === '' || $postedAdminPass === '') {
-        $accountError = 'Enter a password for both the platform administrator (ROOT) and the administrator, or choose generated one-time passwords.';
-    } elseif (!hash_equals($postedRootPass, $postedRootPass2)) {
-        $accountError = 'The platform administrator (ROOT) passwords do not match.';
+    } elseif ($postedAdminPass === '') {
+        $accountError = 'Enter a password for the administrator, or choose a generated one-time password.';
     } elseif (!hash_equals($postedAdminPass, $postedAdminPass2)) {
         $accountError = 'The administrator passwords do not match.';
-    } elseif (hash_equals($postedRootPass, $postedAdminPass)) {
-        $accountError = 'Use different passwords for the platform administrator (ROOT) and the administrator.';
     } else {
-        $rootPolicy = validatePasswordAgainstPolicy($postedRootPass, ['forRoot' => true, 'username' => 'root', 'email' => $postedRootEmail, 'policy' => oxyfitDefaultPasswordPolicy()]);
         $adminPolicy = validatePasswordAgainstPolicy($postedAdminPass, ['username' => 'admin', 'email' => $postedAdminEmail, 'policy' => oxyfitDefaultPasswordPolicy()]);
-        if (empty($rootPolicy['valid'])) $accountError = 'Platform administrator (ROOT) password: ' . $rootPolicy['error'];
-        elseif (empty($adminPolicy['valid'])) $accountError = 'Administrator password: ' . $adminPolicy['error'];
+        if (empty($adminPolicy['valid'])) $accountError = 'Administrator password: ' . $adminPolicy['error'];
     }
     if ($accountError === '') {
-        $rootPass = $postedRootPass;
         $adminPass = $postedAdminPass;
-        if ($postedRootEmail !== '') $rootEmail = $postedRootEmail;
         if ($postedAdminEmail !== '') $adminEmail = $postedAdminEmail;
     }
+}
+if (hash_equals($rootPass, $adminPass)) {
+    $rootPass = oxyfitGenerateInitialPassword();
+    $rootPassFromEnv = false;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -1879,7 +1873,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'adminEmail' => $adminEmail,
                 'forceReset' => true,
                 'requireChange' => $accountMode !== 'set',
-                'requireRootChange' => $accountMode !== 'set',
+                'requireRootChange' => true,
                 'customerInstall' => true,
             ]);
 
@@ -1994,6 +1988,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            $appDbAccount = ['ok' => false, 'created' => false, 'reason' => 'SQLite needs no database account.'];
+            if ($dbDriver === 'mysql') {
+                require_once __DIR__ . '/includes/db_accounts.php';
+                $appDbAccount = oxyfitProvisionAppDbUser($pdo, ['host' => $dbHost, 'port' => $dbPortValue, 'name' => $dbName]);
+                if (!empty($appDbAccount['ok'])) {
+                    $dbUser = (string)$appDbAccount['username'];
+                    $dbPass = (string)$appDbAccount['password'];
+                }
+            }
+
             $sqliteExport = ($sqliteFileInput === __DIR__ . '/oxyfit_manager.sqlite')
                 ? "__DIR__ . '/../oxyfit_manager.sqlite'"
                 : var_export($sqliteFileInput, true);
@@ -2036,14 +2040,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'mode' => 'Verified Fresh Install (empty database)',
                     'tablesVerified' => $postAudit['existingCount'],
                     'repairedTables' => $preAudit['missingTables'],
-                    'repairedColumns' => $preAudit['missingColumns']
+                    'repairedColumns' => $preAudit['missingColumns'],
+                    'dedicatedAccount' => !empty($appDbAccount['created']),
+                    'accountNote' => !empty($appDbAccount['created']) ? 'Dedicated application account limited to this database; the account typed into the installer is not stored.' : (string)($appDbAccount['reason'] ?? '')
                 ],
                 'rootAccount' => [
                     'username' => $reservedDefaults['root']['username'],
                     'name' => $rootName,
                     'email' => $rootEmail,
-                    'password' => $accountMode === 'set' ? '' : $rootPass,
-                    'passwordSetByInstaller' => $accountMode === 'set'
+                    'password' => $rootPassFromEnv ? '' : $rootPass,
+                    'passwordSetByInstaller' => false,
+                    'passwordFromEnvironment' => $rootPassFromEnv
                 ],
                 'defaultAdminAccount' => [
                     'username' => $reservedDefaults['admin']['username'],
@@ -2497,17 +2504,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </div>
                   </div>
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 rounded-[10px] bg-slate-50 border border-slate-200">
-                    <div class="md:col-span-2 text-[11px] font-bold text-slate-700 uppercase tracking-wider">Re-provision built-in accounts (names and usernames are permanent; blank password uses the platform default password)</div>
+                    <div class="md:col-span-2 text-[11px] font-bold text-slate-700 uppercase tracking-wider">Re-provision built-in accounts (names and usernames are permanent; ROOT always receives a new one-time password; a blank administrator password is generated)</div>
                     <div class="md:col-span-2 p-2.5 rounded-[10px] bg-white border border-slate-200 text-slate-600">
                       Platform administrator: <strong class="font-mono">root</strong> (name <strong>ROOT</strong>) · Administrator: <strong class="font-mono">admin</strong> (name <strong>Administrator</strong>)
                     </div>
                     <div>
                       <label for="reset-root-email" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator email</label>
                       <input type="email" id="reset-root-email" name="reset_root_email" placeholder="Optional" class="w-full" />
-                    </div>
-                    <div>
-                      <label for="reset-root-pass" class="block text-xs font-semibold text-slate-700 mb-1">Platform administrator password</label>
-                      <input type="password" id="reset-root-pass" name="reset_root_pass" autocomplete="new-password" placeholder="Blank = random temporary password · min 8 characters" class="w-full font-mono" />
                     </div>
                     <div>
                       <label for="reset-admin-email" class="block text-xs font-semibold text-slate-700 mb-1">Administrator email</label>
@@ -2605,12 +2608,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="space-y-1.5">
               <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Built-in Accounts (Auto-Provisioned)</div>
               <div>Platform administrator username: <strong class="font-mono text-red-600">root</strong> · name: <strong>ROOT</strong></div>
-              <div>Platform administrator password: <strong class="font-mono text-red-600"><?= !empty($installSummary['rootAccount']['passwordSetByInstaller']) ? 'set during setup' : htmlspecialchars($installSummary['rootAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
+              <div>Platform administrator password: <strong class="font-mono text-red-600"><?= !empty($installSummary['rootAccount']['passwordFromEnvironment']) ? 'from OXYFIT_ROOT_PASSWORD' : htmlspecialchars($installSummary['rootAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
               <div>Name: <strong><?= htmlspecialchars($installSummary['rootAccount']['name']) ?></strong></div>
               <div>Email: <strong class="font-mono"><?= $installSummary['rootAccount']['email'] !== '' ? htmlspecialchars($installSummary['rootAccount']['email']) : '<span class="text-slate-400">(none provided)</span>' ?></strong></div>
               <div class="pt-1 mt-2 border-t border-slate-100">Administrator username: <strong class="font-mono">admin</strong> · name: <strong>Administrator</strong></div>
               <div>Administrator password: <strong class="font-mono text-amber-600"><?= !empty($installSummary['defaultAdminAccount']['passwordSetByInstaller']) ? 'set during setup' : htmlspecialchars($installSummary['defaultAdminAccount']['password']) ?></strong> <?php if (!empty($installSummary['credentialsVerified'])): ?><span class="text-emerald-700 font-bold inline-flex items-center gap-1 ml-1"><span class="material-symbols-outlined text-sm">verified</span>Verified</span><?php endif; ?></div>
-              <div class="text-[11px] text-slate-500 pt-1"><?= !empty($installSummary['rootAccount']['passwordSetByInstaller']) ? 'You chose both passwords in the Administrator step; they are not shown or included in the backup file.' : 'One-time passwords are masked here. Use <strong>Download Backup</strong> below to save them (one-time link, expires in 15 minutes); both must be changed at first sign-in.' ?></div>
+              <div class="text-[11px] text-slate-500 pt-1"><?php
+                $rootFromEnv = !empty($installSummary['rootAccount']['passwordFromEnvironment']);
+                $adminSet = !empty($installSummary['defaultAdminAccount']['passwordSetByInstaller']);
+                if ($rootFromEnv && $adminSet) {
+                    echo 'ROOT uses the password from the protected environment and you chose the administrator password; neither is shown or included in the backup file. ROOT must change its password at first sign-in.';
+                } elseif ($adminSet) {
+                    echo 'You chose the administrator password; it is not shown or included in the backup file. The platform ROOT one-time password is masked here: use <strong>Download Backup</strong> below to save it (available only in this browser session for 15 minutes). ROOT must change it at first sign-in.';
+                } else {
+                    echo 'One-time passwords are masked here. Use <strong>Download Backup</strong> below to save them (available only in this browser session for 15 minutes); they must be changed at first sign-in.';
+                }
+              ?></div>
             </div>
             <div class="space-y-1.5">
               <div class="font-semibold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-100 pb-1">Installation Summary</div>
@@ -2619,6 +2632,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <div>Database: <strong class="uppercase"><?= htmlspecialchars($installSummary['database']['driver']) ?></strong> — <strong class="font-mono"><?= htmlspecialchars($installSummary['database']['host']) ?> / <?= htmlspecialchars($installSummary['database']['name']) ?></strong></div>
               <div>Tables Verified: <strong><?= (int)$installSummary['database']['tablesVerified'] ?></strong> · Mode: <strong><?= htmlspecialchars($installSummary['database']['mode']) ?></strong></div>
               <div>Demo dataset: <strong><?= !empty($installSummary['demoData']['imported']) ? 'Imported (' . (int)$installSummary['demoData']['total'] . ' records)' : (!empty($installSummary['demoData']['requested']) ? htmlspecialchars($installSummary['demoData']['message']) : 'Skipped (optional)') ?></strong></div>
+              <?php if (($installSummary['database']['driver'] ?? '') === 'mysql'): ?>
+              <div id="setup-db-account">Application database account: <strong class="font-mono"><?= htmlspecialchars((string)$installSummary['database']['username']) ?></strong> — <?= htmlspecialchars((string)($installSummary['database']['accountNote'] ?? '')) ?></div>
+              <?php endif; ?>
               <div class="text-[11px] text-slate-500 pt-1">Database username and password are included in the credentials backup file only.</div>
             </div>
           </div>
@@ -3228,33 +3244,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <span class="material-symbols-outlined text-red-600 text-xl">admin_panel_settings</span>
                 <span>Administrator</span>
               </h2>
-              <p class="text-xs text-slate-500">Passwords for the two built-in accounts: <code>root</code> (platform administrator) and <code>admin</code> (organization administrator).</p>
+              <p class="text-xs text-slate-500">The organization administrator account <code>admin</code>. The platform ROOT account is provisioned separately: this wizard never asks for its password.</p>
             </div>
             <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <legend class="sr-only">How should the administrator passwords be set?</legend>
-              <label class="flex items-start gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
+              <legend class="sr-only">How should the administrator password be set?</legend>
+              <label class="flex items-start gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[10px] cursor-pointer">
                 <input type="radio" name="account_mode" value="set" class="mt-0.5 text-red-600"<?= ($accountMode === 'set' || $_SERVER['REQUEST_METHOD'] !== 'POST') ? ' checked' : '' ?> />
-                <span><strong class="block text-slate-900">Set passwords now (recommended)</strong><span class="text-slate-500 text-[11px]">You choose both passwords. Nothing secret is shown or downloaded afterwards.</span></span>
+                <span><strong class="block text-slate-900">Set the password now (recommended)</strong><span class="text-slate-500 text-[11px]">You choose the administrator password. It is never shown or downloaded afterwards.</span></span>
               </label>
-              <label class="flex items-start gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[12px] cursor-pointer">
+              <label class="flex items-start gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-[10px] cursor-pointer">
                 <input type="radio" name="account_mode" value="generate" class="mt-0.5 text-red-600"<?= ($accountMode === 'generate' && $_SERVER['REQUEST_METHOD'] === 'POST') ? ' checked' : '' ?> />
-                <span><strong class="block text-slate-900">Generate one-time passwords</strong><span class="text-slate-500 text-[11px]">Delivered once in the credentials download on the final screen; both must be changed at first sign-in.</span></span>
+                <span><strong class="block text-slate-900">Generate a one-time password</strong><span class="text-slate-500 text-[11px]">Delivered once in the credentials download on the final screen; it must be changed at first sign-in.</span></span>
               </label>
             </fieldset>
             <div id="account-set-fields" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div class="p-4 rounded-[12px] border border-slate-200 space-y-2.5">
-                <div class="font-semibold text-slate-800">Platform administrator <span class="font-mono text-slate-500">root</span></div>
-                <label class="block">Email <span class="text-slate-400">(optional, for recovery notices)</span>
-                  <input type="email" name="root_email" id="root_email" value="<?= htmlspecialchars($postedRootEmail) ?>" autocomplete="email" class="w-full mt-1" />
-                </label>
-                <label class="block">Password
-                  <input type="password" name="root_password" id="root_password" autocomplete="new-password" class="w-full mt-1 font-mono" />
-                </label>
-                <label class="block">Confirm password
-                  <input type="password" name="root_password_confirm" id="root_password_confirm" autocomplete="new-password" class="w-full mt-1 font-mono" />
-                </label>
-              </div>
-              <div class="p-4 rounded-[12px] border border-slate-200 space-y-2.5">
+              <div class="p-4 rounded-[10px] border border-slate-200 space-y-2.5">
                 <div class="font-semibold text-slate-800">Administrator <span class="font-mono text-slate-500">admin</span></div>
                 <label class="block">Email <span class="text-slate-400">(optional)</span>
                   <input type="email" name="admin_email" id="admin_email" value="<?= htmlspecialchars($postedAdminEmail) ?>" autocomplete="email" class="w-full mt-1" />
@@ -3266,7 +3270,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                   <input type="password" name="admin_password_confirm" id="admin_password_confirm" autocomplete="new-password" class="w-full mt-1 font-mono" />
                 </label>
               </div>
-              <p class="md:col-span-2 text-[11px] text-slate-500" id="account-policy-hint">Passwords must meet the platform password policy (checked on the server): <?= htmlspecialchars($setupPolicyHint) ?> The two passwords must differ; development passwords are refused.</p>
+              <p class="text-[11px] text-slate-500 self-end" id="account-policy-hint">The password must meet the platform password policy (checked on the server): <?= htmlspecialchars($setupPolicyHint) ?> Development passwords are refused.</p>
+            </div>
+            <div class="p-3 rounded-[10px] border border-slate-200 bg-slate-50 text-[11px] text-slate-600" id="root-provisioning-note">
+              <strong class="text-slate-800">Platform ROOT</strong> uses the server's protected <code>OXYFIT_ROOT_PASSWORD</code> value when one is configured; otherwise a one-time password is generated and delivered only in the credentials download. Either way ROOT must set its own password at first sign-in. To recover ROOT later, set <code>OXYFIT_ROOT_PASSWORD</code> and run <code>php scripts/provision_accounts.php --force</code> on the server.
             </div>
           </section>
 
@@ -3356,7 +3363,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       const appUrlSummary = setupVal('app_url') ? (setupVal('app_url') + (document.getElementById('is_demo')?.checked ? ' (demo)' : '')) : '';
       setText('summary-app', `${orgName}${appTitle && appTitle !== orgName ? ' (' + appTitle + ')' : ''} • ${tz}${appUrlSummary ? ' • ' + appUrlSummary : ''}`);
       const mode = document.querySelector('input[name="account_mode"]:checked')?.value || 'set';
-      setText('summary-accounts', mode === 'set' ? 'root, admin: passwords set in this wizard' : 'root, admin: one-time passwords (download after install, change at first sign-in)');
+      setText('summary-accounts', (mode === 'set' ? 'admin: password set in this wizard' : 'admin: one-time password (download after install, change at first sign-in)') + ' · root: provisioned separately (change at first sign-in)');
       setText('summary-demo', document.getElementById('demo_import')?.checked ? 'Yes — 5 records per category (marked demo batch)' : 'No — skipped (optional)');
       const brandBits = [];
       if (setupVal('brand_logo_data') || setupVal('brand_logo_url')) brandBits.push('Full logo');
@@ -3784,18 +3791,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (urlError) { document.getElementById('app_url')?.focus(); return urlError; }
       }
       if (n === 5 && setupAccountMode() === 'set') {
-        const rp = document.getElementById('root_password')?.value || '';
-        const rp2 = document.getElementById('root_password_confirm')?.value || '';
         const ap = document.getElementById('admin_password')?.value || '';
         const ap2 = document.getElementById('admin_password_confirm')?.value || '';
-        if (!rp || !ap) return 'Enter a password for both accounts, or choose generated one-time passwords.';
-        if (rp !== rp2) return 'The platform administrator (root) passwords do not match.';
+        if (!ap) return 'Enter the administrator password, or choose a generated one-time password.';
         if (ap !== ap2) return 'The administrator passwords do not match.';
-        if (rp === ap) return 'Use different passwords for the two accounts.';
-        for (const id of ['root_email', 'admin_email']) {
-          const el = document.getElementById(id);
-          if (el && el.value && !el.checkValidity()) return 'Enter a valid email address or leave it empty.';
-        }
+        const el = document.getElementById('admin_email');
+        if (el && el.value && !el.checkValidity()) return 'Enter a valid email address or leave it empty.';
       }
       return '';
     }
@@ -4551,7 +4552,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       body.set('reset_acknowledge', '1');
       body.set('confirm_phrase', phrase);
       const map = {
-        reset_root_email: 'reset-root-email', reset_root_pass: 'reset-root-pass',
+        reset_root_email: 'reset-root-email',
         reset_admin_email: 'reset-admin-email', reset_admin_pass: 'reset-admin-pass',
         reset_org_name: 'reset-org-name', reset_org_code: 'reset-org-code', reset_app_title: 'reset-app-title',
         reset_business_category: 'reset-business-category', reset_app_url: 'reset-app-url'
@@ -4576,7 +4577,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           ecoResetCompleted = true;
           const extra = `${result.backupId ? `<div class="mt-2 text-[11px]">Verified pre-reset backup: <strong class="font-mono">${ecoEsc(result.backupId)}</strong></div>` : ''}${result.droppedTableCount !== undefined ? `<div class="mt-1 text-[11px]">Tables dropped: ${Number(result.droppedTableCount) || 0} · Clean tables rebuilt: ${Number(result.tableCount) || 0}</div>` : ''}<div class="mt-2 text-[11px]">Built-in accounts were re-provisioned with permanent identities (platform administrator <strong>root</strong> / name <strong>ROOT</strong>; administrator <strong>admin</strong> / name <strong>Administrator</strong>) using supplied passwords or platform defaults.</div>${ecoRenderStepList(result.steps || [])}<div class="mt-2 text-[11px]">You have been signed out. <a href="./" class="underline font-semibold">Sign in again</a></div>`;
           ecoResultBox('eco-reset-result', true, data.message || 'Clean reset completed.', extra);
-          ['reset-root-pass', 'reset-admin-pass', 'eco-reset-password', 'eco-reset-phrase'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+          ['reset-admin-pass', 'eco-reset-password', 'eco-reset-phrase'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
           document.getElementById('reset-acknowledge').checked = false;
           document.getElementById('reset-explicit-auth').checked = false;
         }

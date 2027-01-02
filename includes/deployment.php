@@ -4915,8 +4915,12 @@ function oxyfitDeploymentCleanReset(array $opts = []): array {
     $generatedAdmin = $adminPassword === '';
     if ($generatedRoot) { $rootPassword = oxyfitGenerateInitialPassword(); }
     if ($generatedAdmin) { $adminPassword = oxyfitGenerateInitialPassword(); }
-    if (strlen($rootPassword) < 8) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 8 characters long for clean reset.'];
-    if (strlen($adminPassword) < 8) return ['ok' => false, 'status' => 'failed', 'error' => 'Administrator password must be at least 8 characters long.'];
+    require_once __DIR__ . '/security_policy.php';
+    foreach ([['ROOT', $rootPassword, $generatedRoot, true, 'root'], ['Administrator', $adminPassword, $generatedAdmin, false, 'admin']] as [$label, $pw, $generated, $forRoot, $username]) {
+        if ($generated) continue;
+        $policyCheck = validatePasswordAgainstPolicy($pw, ['forRoot' => $forRoot, 'username' => $username, 'policy' => oxyfitDefaultPasswordPolicy()]);
+        if (empty($policyCheck['valid'])) return ['ok' => false, 'status' => 'failed', 'error' => $label . ' password: ' . (string)$policyCheck['error']];
+    }
     $runId = 'reset_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4));
     $startedAt = date('c');
     $run = [

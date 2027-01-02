@@ -16,6 +16,7 @@ config/deployment.lock
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.migrate.lock
 
 # Per-installation runtime directories
 uploads/**

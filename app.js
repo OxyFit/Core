@@ -154,6 +154,32 @@ function escHtml(val) {
     .replace(/'/g, '&#39;');
 }
 
+// Heavy vendor libraries load on first use from the SRI-pinned tags in #oxy-vendor-scripts.
+const OXY_VENDOR_READY = {
+  jsQR: () => typeof jsQR !== 'undefined',
+  html2canvas: () => typeof html2canvas !== 'undefined',
+  html2pdf: () => typeof html2pdf !== 'undefined',
+};
+const _oxyVendorLoads = {};
+function loadVendorScript(name) {
+  const ready = OXY_VENDOR_READY[name];
+  if (!ready) return Promise.resolve(false);
+  if (ready()) return Promise.resolve(true);
+  if (_oxyVendorLoads[name]) return _oxyVendorLoads[name];
+  const tpl = document.getElementById('oxy-vendor-scripts');
+  const pinned = tpl && tpl.content ? tpl.content.querySelector('script[data-vendor="' + name + '"]') : null;
+  if (!pinned) return Promise.resolve(false);
+  _oxyVendorLoads[name] = new Promise(resolve => {
+    const el = document.createElement('script');
+    el.src = pinned.getAttribute('src');
+    el.integrity = pinned.getAttribute('integrity') || '';
+    el.onload = () => resolve(ready());
+    el.onerror = () => { delete _oxyVendorLoads[name]; resolve(false); };
+    document.head.appendChild(el);
+  });
+  return _oxyVendorLoads[name];
+}
+
 // Install folder ("/" or e.g. "/oxyfit/"), taken from where app.js was served so
 // sub-folder installs keep working without configuration.
 const OXY_BASE = (() => {
@@ -2224,7 +2250,7 @@ async function performLogin(username, password, mfaCode) {
   const btn = document.getElementById('btn-login-submit');
   const mfaWrap = document.getElementById('login-mfa-wrap');
   const geoNotice = document.getElementById('login-geo-notice');
-  const formTokenValue = String(document.getElementById('login-form-token')?.value || '').trim();
+  let formTokenValue = String(document.getElementById('login-form-token')?.value || '').trim();
   const honeypot = String(document.getElementById('login-hp')?.value || '').trim();
   const formTokenErr = document.getElementById('login-form-token-error');
   loginErr?.classList.add('hidden');
@@ -2236,9 +2262,13 @@ async function performLogin(username, password, mfaCode) {
     return false;
   }
   if (!usingMfaCompletion && !formTokenValue) {
+    // Submitted (e.g. autofill + Enter) before the page's form token arrived.
     await refreshLoginFormToken();
-    if (loginErr) { loginErr.textContent = 'Your session expired. Please try signing in again.'; loginErr.classList.remove('hidden'); }
-    return false;
+    formTokenValue = String(document.getElementById('login-form-token')?.value || '').trim();
+    if (!formTokenValue) {
+      if (loginErr) { loginErr.textContent = 'Sign-in could not be prepared. Check your connection and try again.'; loginErr.classList.remove('hidden'); }
+      return false;
+    }
   }
   if (mfaWrap && !mfaWrap.classList.contains('hidden') && !mfaVal) {
     if (loginErr) { loginErr.textContent = 'Enter your authentication code to continue.'; loginErr.classList.remove('hidden'); }
@@ -4905,6 +4935,7 @@ function stopCamera() {
 }
 
 function startLiveQRFrameScanner() {
+  loadVendorScript('jsQR');
   const video = document.getElementById('qr-video');
   const canvas = document.getElementById('qr-canvas');
   if (!video || !canvas) return;
@@ -5682,7 +5713,7 @@ window.openIdCardQuickView = async function (recordId, cardType = 'student') {
 
 window.downloadIDCardPNG = async function (recordIdStr, cardType = 'student') {
   const item = getIdCardEntry(recordIdStr, cardType);
-  if (!item || typeof html2canvas === 'undefined') { showToast('ID card capture unavailable.'); return; }
+  if (!item || !(await loadVendorScript('html2canvas'))) { showToast('ID card capture unavailable.'); return; }
   const qr = await generateStudentQRCodeBase64(item.code);
   const mount = document.createElement('div');
   mount.style.cssText = 'position:fixed;left:-10000px;top:0;padding:0;background:transparent;';
@@ -6198,7 +6229,7 @@ function showReceiptModal(inv, { org, canShare = true } = {}) {
       } catch (_) { /* fall back to the on-screen receipt below */ }
     }
     const el = document.getElementById('receipt-printable-content');
-    if (typeof html2pdf !== 'undefined') html2pdf().set({ margin: 10, filename: name, html2canvas: { scale: 2 }, jsPDF: { format: 'a4' } }).from(el).save();
+    if (await loadVendorScript('html2pdf')) html2pdf().set({ margin: 10, filename: name, html2canvas: { scale: 2 }, jsPDF: { format: 'a4' } }).from(el).save();
     else printDocumentHtml(name, el.outerHTML);
   };
   const printBtn = document.getElementById('btn-print-receipt');
@@ -8576,9 +8607,9 @@ window.openPayslipPreview = function (invoiceId) {
   wrapper.innerHTML = buildPayslipHtml(sal, getDocumentOrg());
   const filename = `${sal.invoiceId || sal.id || 'payslip'}.pdf`;
   const pdfBtn = document.getElementById('btn-download-payslip-pdf');
-  if (pdfBtn) pdfBtn.onclick = () => {
+  if (pdfBtn) pdfBtn.onclick = async () => {
     const el = document.getElementById('payslip-printable-content');
-    if (typeof html2pdf !== 'undefined') html2pdf().set({ margin: 10, filename, html2canvas: { scale: 2 }, jsPDF: { format: 'a4' } }).from(el).save();
+    if (await loadVendorScript('html2pdf')) html2pdf().set({ margin: 10, filename, html2canvas: { scale: 2 }, jsPDF: { format: 'a4' } }).from(el).save();
     else printDocumentHtml(filename, el.outerHTML);
   };
   const printBtn = document.getElementById('btn-print-payslip');

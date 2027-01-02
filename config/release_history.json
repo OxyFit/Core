@@ -3,6 +3,21 @@
   "note": "Append-only release history. Newest first. Maintained by scripts/bump-version.js.",
   "releases": [
     {
+      "version": "2.4.0",
+      "releasedAt": "2027-01-02T11:52:05Z",
+      "title": "Installation, authentication, performance and dark theme",
+      "updates": [
+        "Setup wizard no longer asks for a platform ROOT password; ROOT is provisioned from OXYFIT_ROOT_PASSWORD or a one-time password and must change it at first sign-in",
+        "On MySQL/MariaDB the installer creates a dedicated least-privilege application database account instead of storing the administrator account",
+        "Clean reset enforces the full password policy for supplied ROOT and administrator passwords",
+        "Static files are cached with ETag and long-lived versioned caching on the local router; returning visits transfer about 0.6 MB instead of 11 MB",
+        "QR scanner, screenshot and PDF libraries load on demand",
+        "Parallel sign-ins on SQLite no longer fail with database is locked; only one worker runs request-time migrations",
+        "Sign-in submitted before the form token loaded now completes instead of reporting an expired session",
+        "Compact sidebar rail by default; Light, Dark and System appearance rendered server-side"
+      ]
+    },
+    {
       "version": "2.3.0",
       "releasedAt": "2027-01-02T08:07:15Z",
       "title": "Deep clean, database integrity and glass design system",

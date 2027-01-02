@@ -30,6 +30,15 @@ Open items that need an owner decision or operator action (details in sections 4
 
 - **SEC-20 (High):** two historical default passwords (ROOT and platform administrator) are in the public Core Git history (commit `6b5492edc7`, value fingerprints `912ba7aeefeb`, `7060c4640fd2`). Removing them from the latest commit does not make them safe. Any deployment that ever used them must rotate; a history rewrite needs your authorisation.
 - **SEC-21 (High) — FIXED AND VERIFIED on 2027-01-02:** MFA was optional for ROOT and administrators. Enrolment is now mandatory for privileged accounts outside local development (section 6a).
+- **SEC-34 to SEC-39 (Core 2.4.0, 2027-01-02):**
+  - The setup wizard no longer collects the ROOT password.
+  - New MySQL/MariaDB installations use a least-privilege application database account.
+  - Clean reset enforces the password policy.
+  - The theme cookie is allow-listed.
+  - Parallel SQLite sign-ins no longer fail.
+  - Static caching on the local router.
+
+  Details are in section 6c.
 - **SEC-22 (Medium):** the application CSP still allows `'unsafe-inline'` scripts (about 610 inline handlers), and the bearer token is kept in Web Storage, so any future XSS would be able to read the session.
 
 Verification: a new live-HTTP security suite (`tests/test_security_audit.php`, 50 checks over 3,750+ requests) and the full regression, all passing: SQLite 2,558, MySQL 8 2,170 and MariaDB 10.6 2,170 checks with 0 failures, plus 490 browser checks (section 20).
@@ -175,6 +184,68 @@ Values are identified by the first 12 hex characters of their SHA-256 only; they
 ### SEC-33 — UI reported success for refused server actions
 - **Status:** FIXED AND VERIFIED
 - **Problem:** six actions showed success without checking `res.ok`, including the ROOT institution-context switch, which changed the client's context even when the API refused. The server was always authoritative, so no authorization was bypassed, but the UI misrepresented refused actions. Details: `docs/DEEP_CLEAN_REPORT.md` DC-04.
+
+## 6c. Installation, authentication and performance pass (Core 2.4.0)
+
+### SEC-34 — The setup wizard collected the platform ROOT password
+- **Status:** FIXED AND VERIFIED
+- **Problem:** a tenant installer chose, and therefore knew, the platform owner's password.
+- **Root cause:** ROOT provisioning and tenant installation were a single step.
+- **Fix:**
+  - ROOT comes from the protected `OXYFIT_ROOT_PASSWORD` environment value, or is generated. It must be changed at first sign-in either way.
+  - A password taken from the environment is never repeated in the credentials download.
+  - Password validation was not weakened, and no universal password exists.
+  - Details: `docs/INSTALLATION_AND_AUTHENTICATION_REPORT.md`, AUTH-01.
+- **Tests:** `test_setup_wizard_e2e.php` (33/0), `test_setup_install.php` (66/0), `setup_wizard_browser.mjs`.
+
+### SEC-35 — The application connected with the database administrator account
+- **Status:** FIXED AND VERIFIED for new MySQL/MariaDB installations. IDENTIFIED — NOT FIXED for existing installations and for the setup repair paths.
+- **Problem:** the installer stored whatever account was typed, often the database administrator, so every request ran with server-wide privileges.
+- **Fix:**
+  - The installer creates, verifies and stores a dedicated `oxyfit_app_…` account with privileges on the OxyFit database only.
+  - The typed administrator account is never written to `config/database.php`.
+  - Details: `docs/DATABASE_PRESERVATION_REPORT.md`, DBP-04.
+- **Tests:** `test_db_accounts.php` and `test_setup_mysql_account.php` on MySQL 8 and MariaDB 10.6. They check that the account cannot read `mysql.user`, create databases or create users.
+- **Residual risk:**
+  - The account holds `CREATE, ALTER, INDEX, DROP` because request-time migrations need them. This is broader than the runtime-only grants recommended in section 16.
+  - Operators who want the strict split can set `OXYFIT_SKIP_AUTO_MIGRATIONS=1` and run migrations with a separate account.
+  - The setup repair paths still save the typed account.
+
+### SEC-36 — Clean reset accepted weak supplied passwords
+- **Status:** FIXED AND VERIFIED
+- **Problem:** the deployment clean reset accepted any ROOT or administrator password of 8 or more characters.
+- **Root cause:** the reset path checked only the length and never called the password policy.
+- **Fix:** supplied passwords now go through the full password policy.
+- **Tests:** `test_deployment_engine.php` (249/0).
+
+### SEC-37 — Theme cookie reflected into the page
+- **Status:** FIXED AND VERIFIED (preventive)
+- **Control:**
+  - `index.php` accepts only `light`, `dark` or `system` from the `oxyfit_theme` cookie before writing it into `data-theme`. Any other value renders `light`.
+  - The cookie carries no identity and is readable by scripts by design.
+  - No inline script was added, and the Content Security Policy is unchanged.
+- **Tests:** `test_dark_theme.php` sends a hostile cookie value and confirms it is neither reflected nor applied.
+
+### SEC-38 — Availability: SQLite "database is locked" under parallel sign-ins
+- **Status:** FIXED AND VERIFIED
+- **Problem:** parallel sign-ins returned HTTP 500 with "database is locked". This completes SEC-30, which fixed the same fault for PT scheduling only.
+- **Root cause:** unfinished single-row statements kept a stale snapshot.
+- **Fix:**
+  - Single-row statements now release their cursor after the row is read, for every query on SQLite connections.
+  - Request-time migrations are serialised with a lock. The lock file `<database>.migrate.lock` sits beside the database, which the `.htaccess` rules already deny, and is listed in `.gitignore`.
+- **Impact:** SQLite only. MySQL and MariaDB are unaffected.
+- **Tests:** `test_sqlite_concurrency.php` (11/0); 200 of 200 parallel sign-ins succeeded (previously 80 of 80 failed).
+
+### SEC-39 — Static file caching
+- **Status:** FIXED AND VERIFIED
+- **Control:**
+  - The local development router (`router.php`) now caches static files.
+  - Caching applies only to static file types: CSS, JavaScript, images and fonts.
+  - The router's deny rules (configuration, includes, private upload folders, the database and its lock file) run before the caching block, so denied paths are still refused.
+  - Only URLs carrying the build's `?v=` parameter are marked `immutable`. Everything else, including public uploads such as logos, is `no-cache` and revalidated by `ETag`, so a replaced file is never served stale.
+  - PHP responses and API JSON are not affected by this change, so no tenant data can end up in a shared cache.
+  - Production hosts apply their own static caching through LiteSpeed/Apache; this router is for local development.
+- **Tests:** `run_tests.php`; the page-load benchmark (`docs/PERFORMANCE_REPORT.md`, PERF-01).
 
 ## 7. Authorization, RBAC, tenant and branch isolation
 

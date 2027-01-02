@@ -161,3 +161,49 @@ The first removal attempt was reviewed as a dry run before it was applied. `clos
   - `includes/services/db_integrity.php` (new), `tools/db/integrity_report.php` (new).
 - **Design:** `assets/oxyfit-tokens.css`, `assets/oxyfit-glass.css` (new), `styles.css`, `assets/app-shell.css`, `index.php`, `config/app.php`
 - **Tests:** `tests/test_db_integrity.php` (new), `tests/glass_visual_qa.mjs` (new)
+
+## 7. Core 2.4.0 pass
+
+No files were deleted in this pass. Every removal below replaces behaviour that the 2.4.0 requirements made obsolete, and each one was checked with repository-wide searches.
+
+### DC-13 — Platform ROOT password step in the setup wizard
+- **Status:** FIXED AND VERIFIED
+- **Problem:** the wizard collected, validated and echoed a platform ROOT password. The installation brief forbids that step.
+- **Root cause:** ROOT provisioning and tenant installation were a single step.
+- **Affected files:** `setup.php`
+- **Fix:**
+  - Removed the `root_email`, `root_password` and `root_password_confirm` inputs and their server-side validation.
+  - Removed the platform administrator password input from the clean-reset form (`reset_root_pass`); the optional ROOT email stays.
+  - Removed the "you chose both passwords" wording from the completion page.
+  - ROOT provisioning is described in `docs/INSTALLATION_AND_AUTHENTICATION_REPORT.md`, AUTH-01.
+- **DB impact:** none.
+- **Test:** `tests/test_setup_wizard_e2e.php` asserts the field is absent (33/0). `rg "root_password|reset_root_pass" setup.php` finds nothing.
+- **Actual result:** passed.
+- **Remaining limitation:** none.
+
+### DC-14 — Width-based sidebar expansion
+- **Status:** FIXED AND VERIFIED
+- **Problem:** at 1280px and wider, the sidebar opened fully by default. The brief requires a compact rail that expands on hover or focus.
+- **Root cause:** `assets/app-shell.js` chose the default from a `(min-width: 1280px)` media query and listened for width changes.
+- **Affected files:** `assets/app-shell.js`
+- **Fix:** removed `wideQuery` and its listener. The rail is the default at every width, and pinning is a per-user choice.
+- **DB impact:** none.
+- **Test:** `tests/browser_smoke.mjs`, `tests/test_navigation_ui.mjs`, `tests/ecosystem_visual_qa.mjs` and `tests/glass_visual_qa.mjs` expect a 64px rail on desktop.
+- **Actual result:** passed (see `docs/END_TO_END_TEST_REPORT.md`).
+- **Remaining limitation:** none.
+
+### DC-15 — Vendor libraries loaded on every page
+- **Status:** FIXED AND VERIFIED
+- **Problem:** `jsQR`, `html2canvas` and `html2pdf` (4.4 MB uncompressed) were parsed on every page load, although only the QR scanner, screenshots and PDF export use them.
+- **Root cause:** plain `<script>` tags in `index.php`.
+- **Affected files:** `index.php`, `app.js`
+- **Fix:** moved the tags into an inert `<template>`. `loadVendorScript()` injects a library with its original SRI hash the first time a feature needs it. Nothing was deleted.
+- **DB impact:** none.
+- **Test:** `tests/test_core_platform.php` checks that each library still matches its manifest and its SRI hash in `index.php`. The page-load benchmark confirms the libraries are no longer fetched on sign-in (`docs/PERFORMANCE_REPORT.md`, PERF-02).
+- **Actual result:** passed.
+- **Remaining limitation:** none.
+
+### DC-16 — Identified and kept
+- **Status:** IDENTIFIED — NOT FIXED
+- The findings in sections 4 and 5 (DC-07 to DC-12) are unchanged. They remain owner decisions or have been confirmed as false positives.
+- `assets/oxyfit-dark.css` is generated. It must be rebuilt with `npm run build:css` in `tools/frontend` whenever a source stylesheet changes. `tests/test_dark_theme.php` fails when it is stale.
